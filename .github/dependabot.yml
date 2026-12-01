@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Dependabot (SECURITY.md): the GitHub Actions the workflows use, checked daily.
+# Security updates also come from the repository's Dependabot alerts, as soon as
+# an advisory is published. `cooldown` holds a version update until a week after
+# its release, so a bad or compromised release has time to be found and pulled.
+#
+# Not Dependabot's: the libraries the packages bundle come from pinned tags and
+# commits (SDL3_TAG, tools/build/prepare_macos_deps.py, build_glslang.py,
+# package_linux_appimage.py) and from vcpkg at tools/ci/vcpkg.ref, which runs in
+# classic mode, so there is no vcpkg.json for Dependabot's vcpkg support to bump.
+# The daily Bundled libraries workflow (bundled-libraries.yml) watches those. The
+# tool pins in the workflows' env blocks (Meson, Ninja, pyflakes, actionlint) are
+# bumped by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7

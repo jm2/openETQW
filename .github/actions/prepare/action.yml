@@ -152,15 +152,29 @@ runs:
       run: |
         $ErrorActionPreference = "Stop"
         $PSNativeCommandUseErrorActionPreference = $true
-        $root = $env:VCPKG_INSTALLATION_ROOT
-        if (-not $root -or -not (Test-Path (Join-Path $root "vcpkg.exe"))) {
-          $root = Join-Path $env:RUNNER_TEMP "vcpkg"
-          git clone --depth 1 https://github.com/microsoft/vcpkg.git $root
-          & (Join-Path $root "bootstrap-vcpkg.bat") -disableMetrics
-        }
+        # vcpkg at the commit pinned in tools/ci/vcpkg.ref, not the runner image's
+        # checkout: the image's lags and changes under the build with no commit here
+        # (on 2026-11-14 it still had zlib 1.3.2#2, without 1.3.2#3's fixes for
+        # CVE-2026-76844 and CVE-2026-85091). The daily Bundled libraries workflow
+        # (tools/ci/bundled_versions.py) reports when the pin falls behind.
+        $commit = (Get-Content -Raw (Join-Path $env:GITHUB_WORKSPACE "openETQW/tools/ci/vcpkg.ref")).Trim()
+        if ($commit -notmatch '^[0-9a-f]{40}$') { throw "tools/ci/vcpkg.ref is not a full commit SHA: '$commit'" }
+        $root = Join-Path $env:RUNNER_TEMP "vcpkg"
+        git init --quiet $root
+        git -C $root fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git $commit
+        git -C $root checkout --quiet --detach FETCH_HEAD
+        $head = (git -C $root rev-parse HEAD).Trim()
+        if ($head -ne $commit) { throw "vcpkg checkout is $head, expected $commit" }
+        & (Join-Path $root "bootstrap-vcpkg.bat") -disableMetrics
+        # the image may point VCPKG_ROOT at its own checkout
+        $env:VCPKG_ROOT = $root
         $packages = @("sdl3[vulkan]", "vulkan-headers", "vulkan-loader", "zlib", "pkgconf")
         if ($env:RELEASE_TOOLS -eq "true") { $packages += "glslang[tools]" }
         & (Join-Path $root "vcpkg.exe") install --triplet $env:VCPKG_TRIPLET --clean-after-build @packages
+        # what the packages bundle from vcpkg (SDL3.dll, z.dll), in the job summary
+        $bundled = & (Join-Path $root "vcpkg.exe") list | Where-Object { $_ -match '^(sdl3|zlib):' }
+        @("### vcpkg $($commit.Substring(0, 12)) ($env:VCPKG_TRIPLET)", '```') + $bundled + '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+        $bundled | Write-Output
         $installed = (Join-Path $root "installed/$env:VCPKG_TRIPLET") -replace '\\', '/'
         "PKG_CONFIG=$installed/tools/pkgconf/pkgconf.exe" >> $env:GITHUB_ENV
         "PKG_CONFIG_PATH=$installed/lib/pkgconfig;$installed/share/pkgconfig" >> $env:GITHUB_ENV
