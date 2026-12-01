@@ -13,6 +13,8 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,6 +25,17 @@ SCRIPT = ROOT / "tools" / "ci" / "bundled_versions.py"
 
 FAILURES: list[str] = []
 CHECKS = 0
+
+GIT_ENV = dict(os.environ)
+GIT_ENV.update({
+    "GIT_AUTHOR_NAME": "openETQW test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "openETQW test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_TERMINAL_PROMPT": "0",
+})
 
 
 def check(condition: bool, label: str, detail: str = "") -> None:
@@ -109,8 +122,23 @@ def fake(bv, ports: dict | None = None, fail: bool = False, tags: dict | None = 
 def run(bv, root: Path, *args: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        status = bv.main(list(args), root=root)
+        try:
+            status = bv.main(list(args), root=root)
+        except SystemExit as e:  # argparse's usage errors
+            status = e.code
     return status, out.getvalue(), err.getvalue()
+
+
+def git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], env=GIT_ENV, check=True, capture_output=True)
+
+
+def tag_release(root: Path, tag: str) -> None:
+    """Commit the root's files and tag the commit, as a published release would be."""
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "release")
+    git(root, "tag", tag)
 
 
 def test_repository(bv) -> None:
@@ -192,11 +220,30 @@ def test_main(bv, work: Path) -> None:
 
     root = make_root(work, "write")
     (root / "tools/build/build_glslang.py").write_text('GLSLANG_TAG = "16.7.0"\n', encoding="utf-8")
+    tag_release(root, "v9.9.9")
+    # a pin bumped on main after the release must not be recorded as shipped
+    (root / "tools/build/build_glslang.py").write_text('GLSLANG_TAG = "16.8.0"\n', encoding="utf-8")
     fake(bv)
-    status, out, _ = run(bv, root, "--write")
+    status, out, err = run(bv, root, "--write", "--release", "v9.9.9")
     text = (root / "tools/ci/bundled_versions.txt").read_text(encoding="utf-8")
-    check(status == 0 and "all\tglslang\t16.7.0\n" in text and text.startswith("# SPDX-License-Identifier"),
-          "main: --write records the current pins", text)
+    check(status == 0 and "all\tglslang\t16.7.0\n" in text and text.startswith("# SPDX-License-Identifier")
+          and "# Recorded from v9.9.9." in text, "main: --write records the release tag's pins", text + err)
+
+    status, _, err = run(bv, root, "--write", "--release", "v0.0.1")
+    check(status == 2 and "no tag v0.0.1" in err, "main: --write needs the release's tag", err)
+    status, _, _ = run(bv, root, "--write")
+    check(status == 2, "main: --write without --release is a usage error")
+    status, _, _ = run(bv, root, "--check", "--release", "v9.9.9")
+    check(status == 2, "main: --release without --write is a usage error")
+
+    root = make_root(work, "tag-missing-pin")
+    (root / "tools/build/build_glslang.py").write_text("# no pin\n", encoding="utf-8")
+    tag_release(root, "v1.0.0")
+    fake(bv)
+    status, _, err = run(bv, root, "--write", "--release", "v1.0.0")
+    check(status == 2 and "glslang" in err, "main: a pin missing at the tag exits 2", err)
+    check((root / "tools/ci/bundled_versions.txt").read_text(encoding="utf-8") == BASELINE,
+          "main: the baseline is left alone")
 
     root = make_root(work, "offline")
     fake(bv, fail=True)
@@ -206,10 +253,21 @@ def test_main(bv, work: Path) -> None:
     root = make_root(work, "missing-pin")
     (root / "tools/build/build_glslang.py").write_text("# no pin\n", encoding="utf-8")
     fake(bv)
-    status, _, err = run(bv, root, "--write")
-    check(status == 2 and "glslang" in err, "main: an unreadable pin exits 2 and writes nothing", err)
-    check((root / "tools/ci/bundled_versions.txt").read_text(encoding="utf-8") == BASELINE,
-          "main: the baseline is left alone")
+    status, _, err = run(bv, root, "--check")
+    check(status == 2 and "glslang" in err, "main: an unreadable pin exits 2", err)
+
+    root = make_root(work, "no-baseline")
+    (root / "tools/ci/bundled_versions.txt").unlink()
+    fake(bv)
+    status, out, err = run(bv, root, "--check")
+    check(status == 2 and "bundled_versions.txt" in err and not out, "main: a missing baseline exits 2", err)
+
+    root = make_root(work, "bad-baseline")
+    (root / "tools/ci/bundled_versions.txt").write_text(BASELINE + "vcpkg\tzlib\n", encoding="utf-8")
+    fake(bv)
+    status, out, err = run(bv, root, "--check")
+    check(status == 2 and "bundled_versions.txt:11" in err and not out,
+          "main: a baseline row without three fields exits 2 and names the line", err)
 
 
 def main() -> int:

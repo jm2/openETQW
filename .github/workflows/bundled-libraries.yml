@@ -53,7 +53,9 @@ jobs:
           cat report.md
           # 0: no changes; 3: changes; anything else (2: a pin or a source could not be
           # read, 1: the script failed) fails the job and leaves the issue alone.
-          number=$(gh issue list --repo "${REPOSITORY}" --state open --search "in:title \"${title}\"" \
+          # The open issues listed directly, not through search: the search index lags,
+          # so a run soon after the one that opened the issue could open a second.
+          number=$(gh issue list --repo "${REPOSITORY}" --state open --limit 1000 \
                      --json number,title --jq "map(select(.title == \"${title}\")) | .[0].number // empty")
           case ${status} in
             0)
@@ -70,8 +72,8 @@ jobs:
           {
             echo "Libraries bundled in openETQW's packages moved since the last release."
             echo "When a change fixes a security problem (check the library's release notes or advisory),"
-            echo "bump its pin, release (docs/releasing.md, Making a release), and record the release's"
-            echo "versions with \`python3 tools/ci/bundled_versions.py --write\`."
+            echo "bump its pin and release (docs/releasing.md, Making a release); once the release is"
+            echo "published, record it with \`python3 tools/ci/bundled_versions.py --write --release <tag>\`."
             echo
             cat report.md
             echo

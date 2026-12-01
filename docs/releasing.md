@@ -109,20 +109,24 @@ KosmicKrisp and its SPIRV-Tools (`prepare_macos_deps.py`), glslangValidator
 commit in `tools/ci/vcpkg.ref`. A fix in one of them reaches players only with a new
 release.
 
-`tools/ci/bundled_versions.txt` records the versions the last release shipped.
-`python3 tools/ci/bundled_versions.py --check` lists every library whose pin moved since
-then, or whose upstream has a newer release than the pin, and exits 3 when there is one;
-the daily **Bundled libraries** workflow runs it and keeps one issue open with the list,
-commenting when the list changes. `--write` records the current pins. The MSVC runtime
-is not tracked: it comes with the runner image's Visual Studio.
+`tools/ci/bundled_versions.txt` records the versions the last published release
+shipped. `python3 tools/ci/bundled_versions.py --check` lists every library whose pin
+moved since then, or whose upstream has a newer release than the pin, and exits 3 when
+there is one; the daily **Bundled libraries** workflow runs it and keeps one issue open
+with the list, commenting when the list changes. `--write --release vX.Y.Z` records the
+pins at a published release's tag. The MSVC runtime is not tracked: it comes with the
+runner image's Visual Studio.
 
 ## Making a release
 
 Before the release, bring the bundled libraries up to date: `python3
 tools/ci/bundled_versions.py --check` shows what moved. Bump a pin whose new release
 fixes a security problem (a tag and its commit together, or the vcpkg commit in
-`tools/ci/vcpkg.ref`), then run `--write` and merge the updated
-`tools/ci/bundled_versions.txt` before dispatching, so it records what the release ships.
+`tools/ci/vcpkg.ref`) and merge it. Once the release is published, record what it
+shipped: `git fetch --tags`, `python3 tools/ci/bundled_versions.py --write --release
+vX.Y.Z`, and merge the updated `tools/ci/bundled_versions.txt`. Until then the daily
+issue keeps listing a bumped pin as not yet released, which a failed or still-draft
+release leaves true.
 
 Run **Manual Releases** (`manual-release.yml`) from `main`:
 
