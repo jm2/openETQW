@@ -71,7 +71,7 @@ jobs:
             echo "Libraries bundled in openETQW's packages moved since the last release."
             echo "When a change fixes a security problem (check the library's release notes or advisory),"
             echo "bump its pin, release (docs/releasing.md, Making a release), and record the release's"
-            echo 'versions with `python3 tools/ci/bundled_versions.py --write`.'
+            echo "versions with \`python3 tools/ci/bundled_versions.py --write\`."
             echo
             cat report.md
             echo
