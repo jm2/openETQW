@@ -1,0 +1,5 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+
+tools/ci/vcpkg.ref is a one-line data file (the microsoft/vcpkg commit the Windows
+builds take SDL3, zlib and the Vulkan headers and loader from) and cannot carry an
+inline header; this REUSE-style sidecar licenses it.

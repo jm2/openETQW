@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Bundled libraries: daily (docs/releasing.md, SECURITY.md).
+#
+# Every package bundles libraries a player's system does not update: SDL3, zlib on
+# Windows, the Vulkan loader, KosmicKrisp and SPIRV-Tools on macOS,
+# glslangValidator and the AppImage runtime, each from a pinned tag or commit. Daily,
+# tools/ci/bundled_versions.py compares the pins and upstream's releases with
+# tools/ci/bundled_versions.txt (recorded at the last release), and this job keeps
+# one issue open listing what moved, so the pins get bumped and the packages rebuilt
+# and released. Daily rather than weekly: an upstream security fix can then ship
+# within a day. Editing the issue notifies no one, so a change in the list is also
+# posted as a comment.
+
+name: Bundled libraries
+
+on:
+  schedule:
+    - cron: "29 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openetqw-bundled-libraries
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check for updates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Compare with the last release, and open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          title="Bundled libraries changed: bump the pins and rebuild the packages"
+          # The step's shell runs with -e: take the status in an OR-list.
+          status=0
+          python3 tools/ci/bundled_versions.py --check > report.md || status=$?
+          cat report.md
+          # 0: no changes; 3: changes; anything else (2: a pin or a source could not be
+          # read, 1: the script failed) fails the job and leaves the issue alone.
+          # The open issues listed directly, not through search: the search index lags,
+          # so a run soon after the one that opened the issue could open a second.
+          number=$(gh issue list --repo "${REPOSITORY}" --state open --limit 1000 \
+                     --json number,title --jq "map(select(.title == \"${title}\")) | .[0].number // empty")
+          case ${status} in
+            0)
+              # Nothing moved since the recorded versions: a report from before the
+              # last release is done with.
+              if [ -n "${number}" ]; then
+                gh issue close "${number}" --repo "${REPOSITORY}" \
+                  --comment "No changes remain since the versions recorded at the last release (run ${GITHUB_RUN_ID})."
+              fi
+              exit 0 ;;
+            3) ;;
+            *) echo "bundled_versions.py exited ${status}; no issue updated" >&2; exit 1 ;;
+          esac
+          {
+            echo "Libraries bundled in openETQW's packages moved since the last release."
+            echo "When a change fixes a security problem (check the library's release notes or advisory),"
+            echo "bump its pin and release (docs/releasing.md, Making a release); once the release is"
+            echo "published, record it with \`python3 tools/ci/bundled_versions.py --write --release <tag>\`."
+            echo
+            cat report.md
+            echo
+            echo "_Updated by the Bundled libraries workflow, run ${GITHUB_RUN_ID}._"
+          } > body.md
+          if [ -n "${number}" ]; then
+            # Compare only the table's rows (one per library), so a note added to the
+            # issue is not taken for a change. Comment before the edit: should the edit
+            # fail, the next run comments again rather than never.
+            rows() { tr -d '\r' | grep '^| `' || true; }
+            gh issue view "${number}" --repo "${REPOSITORY}" --json body --jq .body | rows > old-rows.md
+            if ! rows < report.md | cmp -s old-rows.md -; then
+              { echo "The list changed (run ${GITHUB_RUN_ID}):"; echo; cat report.md; } > comment.md
+              gh issue comment "${number}" --repo "${REPOSITORY}" --body-file comment.md
+            fi
+            gh issue edit "${number}" --repo "${REPOSITORY}" --body-file body.md
+          else
+            gh issue create --repo "${REPOSITORY}" --title "${title}" --body-file body.md
+          fi

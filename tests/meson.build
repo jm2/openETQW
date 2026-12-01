@@ -398,6 +398,15 @@ foreach release_tools_group : ['assets', 'provenance', 'installer']
   )
 endforeach
 
+# The daily Bundled libraries check's script: pins, series, change rows, exit codes (no network)
+test(
+  'bundled-versions',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_bundled_versions.py'],
+  suite: 'unit',
+  timeout: 30,
+)
+
 # Packaging and validation tooling: staged-payload checks, archives, AppRun
 test(
   'packaging-tools',

@@ -51,12 +51,16 @@ Options: `--sanitize address,undefined`, `--cross-file tools/cross/linux-arm64.i
 | `macos-debug.yml` | manual | a debug build through the `push` profile, host diagnostics, an optional KosmicKrisp `vulkaninfo` probe; publishes the debug payload |
 | `macos-sanitizer.yml` | manual | ASan+UBSan build, instrumentation check, unit suite and smoke |
 | `manual-release.yml` | manual | version, packages for every platform, checks, changelog, GitHub release (a draft by default) |
+| `bundled-libraries.yml` | daily, manual | the bundled libraries' pins and upstream releases against the versions recorded at the last release (`tools/ci/bundled_versions.py`); keeps one issue open listing what moved ([Bundled libraries](#bundled-libraries)) |
 
 Every build job first runs `.github/actions/prepare`: it fetches `openETQW-game` at
 the commit pinned in `tools/ci/companion.ref`; if it cannot (the companion was private
 until 2026-10-29), the job skips its build steps and stays green. The repository variable `OPENETQW_COMPANION_REQUIRED=true` makes an
-inaccessible companion an error. Legs marked `experimental: true` report failures
-without failing the run; flip one once it has passed on `main`.
+inaccessible companion an error. On Windows it installs SDL3, zlib, the Vulkan headers
+and loader and pkgconf with vcpkg at the commit pinned in `tools/ci/vcpkg.ref`, not the
+runner image's vcpkg, which lags and changes with no commit here. Legs marked
+`experimental: true` report failures without failing the run; flip one once it has
+passed on `main`.
 
 ## Packages
 
@@ -69,7 +73,7 @@ and one text per bundled binary) and a README.
 
 | Platform | Release assets | Bundled libraries |
 |---|---|---|
-| Windows x64, ARM64 | `openetqw-<v>-windows-<arch>.zip`, `openetqw-<v>-windows-<arch>-setup.exe` (Inno Setup, per-user install) | SDL3, zlib, the MSVC runtime |
+| Windows x64, ARM64 | `openetqw-<v>-windows-<arch>.zip`, `openetqw-<v>-windows-<arch>-setup.exe` (Inno Setup, per-user install) | SDL3 and zlib (vcpkg at `tools/ci/vcpkg.ref`), the MSVC runtime (the runner image's Visual Studio) |
 | Linux x64, ARM64 | `openetqw-<v>-linux-<arch>.tar.xz`, `-debug.tar.xz` (split symbols), `openetqw-<v>-<x86_64\|aarch64>.AppImage` | SDL3 (the rest is the system's: Vulkan, OpenGL, zlib) |
 | macOS arm64 | `openetqw-<v>-macos-arm64.dmg` when signed and notarized, else `openetqw-<v>-macos-arm64-unsigned.tar.gz` | SDL3 and the Vulkan loader for macOS 11.0, and the Vulkan driver, Mesa's KosmicKrisp with its SPIRV-Tools, for macOS 26.0 (it needs Metal 4; on an older macOS the engine starts on OpenGL), all built from pinned sources (`tools/build/prepare_macos_deps.py`); the packager checks that every library the app names is inside it and runs on 11.0, the driver and its SPIRV-Tools on 26.0 |
 
@@ -94,7 +98,35 @@ unsigned macOS tarball's README says how to clear the quarantine flag. Saves, co
 cache go to the per-user directory (`~/.local/share/openetqw`,
 `$env:LOCALAPPDATA\openETQW`, `~/Library/Application Support/openETQW`).
 
+## Bundled libraries
+
+Every package bundles libraries a player's system does not update, each from a pinned
+source: SDL3 (`SDL3_TAG` in the workflows for Linux, `tools/build/prepare_macos_deps.py`
+for macOS, vcpkg for Windows), zlib (vcpkg, Windows), the Vulkan loader, Mesa's
+KosmicKrisp and its SPIRV-Tools (`prepare_macos_deps.py`), glslangValidator
+(`tools/build/build_glslang.py`) and the AppImage runtime (appimagetool,
+`tools/build/package_linux_appimage.py`). Windows takes SDL3 and zlib from vcpkg at the
+commit in `tools/ci/vcpkg.ref`. A fix in one of them reaches players only with a new
+release.
+
+`tools/ci/bundled_versions.txt` records the versions the last published release
+shipped. `python3 tools/ci/bundled_versions.py --check` lists every library whose pin
+moved since then, or whose upstream has a newer release than the pin, and exits 3 when
+there is one; the daily **Bundled libraries** workflow runs it and keeps one issue open
+with the list, commenting when the list changes. `--write --release vX.Y.Z` records the
+pins at a published release's tag. The MSVC runtime is not tracked: it comes with the
+runner image's Visual Studio.
+
 ## Making a release
+
+Before the release, bring the bundled libraries up to date: `python3
+tools/ci/bundled_versions.py --check` shows what moved. Bump a pin whose new release
+fixes a security problem (a tag and its commit together, or the vcpkg commit in
+`tools/ci/vcpkg.ref`) and merge it. Once the release is published, record what it
+shipped: `git fetch --tags`, `python3 tools/ci/bundled_versions.py --write --release
+vX.Y.Z`, and merge the updated `tools/ci/bundled_versions.txt`. Until then the daily
+issue keeps listing a bumped pin as not yet released, which a failed or still-draft
+release leaves true.
 
 Run **Manual Releases** (`manual-release.yml`) from `main`:
 
