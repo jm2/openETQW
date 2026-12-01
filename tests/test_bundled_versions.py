@@ -163,9 +163,18 @@ def test_versions(bv) -> None:
 
 
 def test_upstream_parsing(bv) -> None:
-    fake(bv, tags={"https://github.com/libsdl-org/SDL.git": ["release-3.4.18"]})
+    fake(bv, tags={"https://github.com/libsdl-org/SDL.git": ["release-3.4.18", "release-3.4.19-rc1"],
+                   "https://github.com/KhronosGroup/glslang.git": ["16.7.0-rc1"],
+                   "https://github.com/KhronosGroup/Vulkan-Loader.git": ["v1.4.365-rc1"]})
     check(bv.upstream_versions("git", "https://github.com/libsdl-org/SDL.git", r"release-(\d+\.\d+\.\d+)")
           == ["2.32.10", "3.4.16", "3.4.18"], "upstream: release tags only, sorted")
+    # version_key ignores a suffix (3.4.19-rc1 would sort as 3.4.19.1), so the patterns
+    # in PINNED, matched in full, must keep release candidates out
+    for (_, package), (_, _, query) in bv.PINNED.items():
+        if query[0] == "git":
+            found = bv.upstream_versions(*query)
+            check(not any("rc" in v for v in found) and "3.4.19" not in found and "16.7.0" not in found
+                  and "1.4.365" not in found, f"upstream: no release candidate for {package}", str(found))
     check(bv.upstream_versions("mesa", "https://archive.mesa3d.org/", r"mesa-(\d+\.\d+\.\d+)\.tar\.xz")
           == ["26.2.3", "26.2.4"], "upstream: Mesa tarballs, no release candidates, no duplicates")
     try:
