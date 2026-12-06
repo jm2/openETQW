@@ -12,6 +12,7 @@
 #include "VulkanSlowCall.h"
 #include "tr_render.h"
 #include "draw_local.h"
+#include "ShadowCut.h"
 #include "Material.h"
 #include "Image.h"
 #include "VertexCache.h"
@@ -139,6 +140,13 @@ idCVar r_vkScreenshot(
 	"",
 	CVAR_RENDERER | CVAR_NOCHEAT,
 	"write the next presented frame (Vulkan or OpenGL) to this path as a 32-bit TGA, then clear itself"
+);
+
+idCVar r_vkShadowCut(
+	"r_vkShadowCut",
+	"1",
+	CVAR_RENDERER | CVAR_BOOL,
+	"end the sun's shadow volumes below everything it lights in view; 0 draws them to infinity"
 );
 
 idCVar r_vkSkipGui(
@@ -4738,12 +4746,24 @@ bool CreateShadowPipelines( sdVulkanBackendState& state ) {
 		"layout( push_constant ) uniform ShadowPushConstants {\n"
 		"    mat4 modelViewProjection;\n"
 		"    vec4 localLightOrigin;\n"
+		"    vec4 localCutPlane;\n"
 		"} pc;\n"
 		// shadowCache_t holds each vertex twice: w = 1 is the vertex, w = 0 the
-		// copy projected to infinity away from the light (id Tech 4's shadow.vp)
+		// copy projected to infinity away from the light (id Tech 4's shadow.vp), or
+		// only as far as the cut plane (ShadowCutHeight; all 0 for no cut).  A vertex
+		// already below the plane stays where it is.
 		"void main() {\n"
-		"    vec4 position = inPosition.w > 0.5 ? vec4( inPosition.xyz, 1.0 ) :\n"
-		"        vec4( inPosition.xyz - pc.localLightOrigin.xyz, 0.0 );\n"
+		"    vec4 position = vec4( inPosition.xyz, 1.0 );\n"
+		"    if ( inPosition.w <= 0.5 ) {\n"
+		"        vec3 away = inPosition.xyz - pc.localLightOrigin.xyz;\n"
+		"        float fall = -dot( pc.localCutPlane.xyz, away );\n"
+		"        if ( fall > 0.0 ) {\n"
+		"            float above = dot( pc.localCutPlane, vec4( inPosition.xyz, 1.0 ) );\n"
+		"            position.xyz += away * ( max( above, 0.0 ) / fall );\n"
+		"        } else {\n"
+		"            position = vec4( away, 0.0 );\n"
+		"        }\n"
+		"    }\n"
 		"    gl_Position = pc.modelViewProjection * position;\n"
 		"}\n";
 
@@ -10949,8 +10969,79 @@ static void BuildVulkanSurfaceTransform( const sdVulkanBackendState& state, cons
 	}
 }
 
+// The range of world z a surface spans; false if it is not known.
+bool SurfaceHeightRange( const drawSurf_s* surf, float& lowest, float& highest ) {
+	idBounds bounds = surf->geo->bounds;
+	if ( bounds.IsCleared() ) {
+		// ground cover comes without bounds
+		if ( surf->geo->verts == NULL || surf->geo->numVerts <= 0 ) {
+			return false;
+		}
+		bounds.Clear();
+		for ( int i = 0; i < surf->geo->numVerts; ++i ) {
+			bounds.AddPoint( surf->geo->verts[ i ].xyz );
+		}
+	}
+	const viewEntity_s* space = surf->space;
+	if ( space->numInsts > 0 && space->insts != NULL ) {
+		// at any rotation
+		const float radius = bounds.GetRadius();
+		lowest = idMath::INFINITY;
+		highest = -idMath::INFINITY;
+		for ( int i = 0; i < space->numInsts; ++i ) {
+			lowest = Min( lowest, space->insts[ i ].inst.origin.z - radius );
+			highest = Max( highest, space->insts[ i ].inst.origin.z + radius );
+		}
+		return true;
+	}
+	ShadowCut_HeightRange( bounds[ 0 ].ToFloatPtr(), bounds[ 1 ].ToFloatPtr(), space->modelMatrix, lowest, highest );
+	return true;
+}
+
+// The world z the sun's shadow volumes can end at instead of infinity (#475).  Only what
+// the volumes shade matters, and that is the light's interaction surfaces: with the cut
+// below all of them and the eye, the whole line from the eye to any point they shade is
+// above it, so it crosses the same faces of a cut volume as of an endless one.  Most of
+// an endless volume is underground, and drawing that cost half the frame with 4x MSAA on
+// an Apple M1 Max.  False where there is no such height: for another light, or a light
+// not well above every caster, whose shadows need not fall.
+bool ShadowCutHeight( const viewLight_s* light, const viewDef_s* view, float& height ) {
+	if ( !r_vkShadowCut.GetBool() || light->lightDef == NULL || !light->lightDef->flags.atmosphereLight ) {
+		return false;
+	}
+	float low, high;
+	// some way below the eye, for the near plane
+	float lowest = view->renderView.vieworg.z - 64.0f;
+	const drawSurf_s* const receivers[ 3 ] = { light->localInteractions, light->globalInteractions, light->mtInteractions };
+	for ( int list = 0; list < 3; ++list ) {
+		for ( const drawSurf_s* surf = receivers[ list ]; surf != NULL; surf = surf->nextOnLight ) {
+			if ( surf->geo == NULL || surf->space == NULL ) {
+				continue;
+			}
+			if ( !SurfaceHeightRange( surf, low, high ) ) {
+				return false;
+			}
+			lowest = Min( lowest, low );
+		}
+	}
+	const drawSurf_s* const casters[ 2 ] = { light->localShadows, light->globalShadows };
+	for ( int list = 0; list < 2; ++list ) {
+		for ( const drawSurf_s* surf = casters[ list ]; surf != NULL; surf = surf->nextOnLight ) {
+			if ( surf->geo == NULL || surf->space == NULL ) {
+				continue;
+			}
+			if ( !SurfaceHeightRange( surf, low, high ) || light->globalLightOrigin.z < high + 1024.0f ) {
+				return false;
+			}
+		}
+	}
+	height = lowest - 16.0f;
+	return true;
+}
+
+// cutHeight: the world z the volume ends at, or NULL for one without end
 void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* surface,
-	const viewLight_s* light, const viewDef_s* view ) {
+	const viewLight_s* light, const viewDef_s* view, const float* cutHeight ) {
 	if ( surface == NULL || surface->geo == NULL || surface->space == NULL || view == NULL ) {
 		return;
 	}
@@ -11059,7 +11150,8 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 		-r_shadowPolygonOffset.GetFloat(), 0.0f, r_shadowPolygonFactor.GetFloat() );
 	state.CmdBindVertexBuffers( frame.commandBuffer, 0, 1, &vertexResource->buffer, &vertexOffset );
 	state.CmdBindIndexBuffer( frame.commandBuffer, indexResource->buffer, indexOffset, VK_INDEX_TYPE_UINT16 );
-	float shadowConstants[ 20 ];
+	float shadowConstants[ 24 ];
+	memset( shadowConstants, 0, sizeof( shadowConstants ) );
 	memcpy( shadowConstants, mvp, sizeof( mvp ) );
 	{
 		const float* m = surface->space->modelMatrix;	// axis rows 0-2, 4-6, 8-10, origin 12-14
@@ -11068,6 +11160,13 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 		shadowConstants[ 17 ] = delta.x * m[ 4 ] + delta.y * m[ 5 ] + delta.z * m[ 6 ];
 		shadowConstants[ 18 ] = delta.x * m[ 8 ] + delta.y * m[ 9 ] + delta.z * m[ 10 ];
 		shadowConstants[ 19 ] = 1.0f;
+		if ( cutHeight != NULL ) {
+			// the height above the cut, from a model-space point
+			shadowConstants[ 20 ] = m[ 2 ];
+			shadowConstants[ 21 ] = m[ 6 ];
+			shadowConstants[ 22 ] = m[ 10 ];
+			shadowConstants[ 23 ] = m[ 14 ] - *cutHeight;
+		}
 	}
 	state.CmdPushConstants( frame.commandBuffer, state.guiPipelineLayout,
 		VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
@@ -12183,6 +12282,9 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 					( ( light->globalShadows != NULL || light->localShadows != NULL ) ||
 					  ( light->material != NULL && light->material->LightCastsShadows() &&
 					    ( light->lightDef == NULL || !light->lightDef->flags.noShadows ) ) );
+				float cutHeightValue;
+				const float* cutHeight = lightHasShadows && ShadowCutHeight( light, view, cutHeightValue ) ?
+					&cutHeightValue : NULL;
 				if ( lightHasShadows ) {
 					state->CmdSetViewport( frame.commandBuffer, 0, 1, &worldViewport );
 					VkClearAttachment clearAttachment;
@@ -12202,7 +12304,7 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 
 					if ( light->globalShadows != NULL ) {
 						for ( const drawSurf_s* surf = light->globalShadows; surf != NULL; surf = surf->nextOnLight ) {
-							DrawVulkanShadowSurface( *state, surf, light, view );
+							DrawVulkanShadowSurface( *state, surf, light, view, cutHeight );
 						}
 					} else if ( light->localShadows == NULL ) {
 						// The front end builds no shadow lists for this path's lights: every
@@ -12212,7 +12314,7 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 							const drawSurf_s* surf = view->drawSurfs[ i ];
 							if ( surf != NULL && surf->material != NULL && surf->material->SurfaceCastsShadow() &&
 								 surf->geo != NULL && ( surf->geo->verts != NULL || surf->geo->shadowVertexes != NULL || surf->geo->shadowCache != NULL ) ) {
-								DrawVulkanShadowSurface( *state, surf, light, view );
+								DrawVulkanShadowSurface( *state, surf, light, view, NULL );
 							}
 						}
 					}
@@ -12232,7 +12334,7 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 				// depth range in the viewport; each volume sets its own)
 				if ( lightHasShadows && light->localShadows != NULL ) {
 					for ( const drawSurf_s* surf = light->localShadows; surf != NULL; surf = surf->nextOnLight ) {
-						DrawVulkanShadowSurface( *state, surf, light, view );
+						DrawVulkanShadowSurface( *state, surf, light, view, cutHeight );
 					}
 				}
 

@@ -134,6 +134,15 @@ md5_deferred_mesh_test = executable(
 )
 test('md5-deferred-mesh', md5_deferred_mesh_test, suite: 'unit', timeout: 30)
 
+# 5a1d. the lowest point of a lit surface, below which the sun's shadow volumes end (#475)
+shadow_cut_test = executable(
+  'openetqw-shadow-cut-test',
+  files('ShadowCutTest.cpp'),
+  include_directories: include_directories('../src/renderer'),
+  install: false,
+)
+test('shadow-cut', shadow_cut_test, suite: 'unit', timeout: 30)
+
 # 5a1c. sound fades refuse a non-finite target or length (#458), which the mixer would
 #       turn into a NaN volume (#453)
 sound_fade_arguments_test = executable(
