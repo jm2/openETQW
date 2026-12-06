@@ -17,15 +17,57 @@ namespace {
 
 bool vidRestartRegistered = false;
 
+// the size r_mode asked for when the window last took it
+int appliedModeWidth = 0;
+int appliedModeHeight = 0;
+
+/*
+====================
+ApplyWindowedMode
+
+Gives the window the size r_mode now asks for, if that changed since it last did:
+the settings menu's Apply sets r_mode and runs vid_restart (#456). With r_mode as
+it was, the window keeps the size the player dragged it to.
+====================
+*/
+void ApplyWindowedMode( SDL_Window* window ) {
+	int width, height;
+	Com_GetVideoModeSize( width, height );
+	if ( width == appliedModeWidth && height == appliedModeHeight ) {
+		return;
+	}
+	appliedModeWidth = width;
+	appliedModeHeight = height;
+	const int askedWidth = width;
+	const int askedHeight = height;
+	sys3D->ConstrainToPrimaryMonitor( width, height );
+	if ( width != askedWidth || height != askedHeight ) {
+		common->Printf( "window: %dx%d does not fit the primary display; using %dx%d\n",
+			askedWidth, askedHeight, width, height );
+	}
+	// a maximized window takes no size
+	if ( ( SDL_GetWindowFlags( window ) & SDL_WINDOW_MAXIMIZED ) != 0 ) {
+		SDL_RestoreWindow( window );
+		SDL_SyncWindow( window );
+	}
+	if ( !SDL_SetWindowSize( window, width, height ) ) {
+		common->Warning( "vid_restart: could not make the window %dx%d: %s", width, height, SDL_GetError() );
+	}
+	SDL_SyncWindow( window );
+	SDL_GetWindowSize( window, &width, &height );
+	common->Printf( "window: %dx%d\n", width, height );
+}
+
 /*
 ====================
 VidRestart_f
 
 Applies r_fullscreen to the game window ("vid_restart windowed" clears it first,
-as retail's does). Alt+Return (Command+Return on macOS, FullscreenChord.h) flips
-r_fullscreen and runs this. The window is
+as retail's does) and, in a window, a changed r_mode. Alt+Return (Command+Return on
+macOS, FullscreenChord.h) flips r_fullscreen and runs this. The window is
 switched in place: the Vulkan swapchain follows the resize, so nothing is torn
-down. Retail 1.5 also restarts the renderer here for r_mode changes; this does not.
+down. Fullscreen is always the desktop's own size, whatever r_mode is; retail 1.5
+switches the display to r_mode.
 ====================
 */
 void VidRestart_f( const idCmdArgs& args ) {
@@ -43,6 +85,9 @@ void VidRestart_f( const idCmdArgs& args ) {
 	}
 	SDL_SyncWindow( window );
 	const bool isFullscreen = ( SDL_GetWindowFlags( window ) & SDL_WINDOW_FULLSCREEN ) != 0;
+	if ( !isFullscreen ) {
+		ApplyWindowedMode( window );
+	}
 	glimpParms_t parms = sys3D->GetGameWindowParms();
 	parms.fullScreen = isFullscreen;
 	sys3D->SetGameWindowParms( parms );
@@ -182,6 +227,7 @@ public:
 		}
 
 		gameWindowParms = parms;
+		Com_GetVideoModeSize( appliedModeWidth, appliedModeHeight );
 
 		idRenderContextParms rcParms;
 		rcParms.width = parms.width;
@@ -198,7 +244,7 @@ public:
 			sys->Mouse().GrabCursor( true );
 		}
 		if ( cmdSystem != NULL && !vidRestartRegistered ) {
-			cmdSystem->AddCommand( "vid_restart", VidRestart_f, CMD_FL_RENDERER, "applies r_fullscreen to the game window (\"windowed\" leaves fullscreen)" );
+			cmdSystem->AddCommand( "vid_restart", VidRestart_f, CMD_FL_RENDERER, "applies r_fullscreen, and r_mode in a window, to the game window (\"windowed\" leaves fullscreen)" );
 			vidRestartRegistered = true;
 		}
 		common->Printf( "SDL3 %s window created: %dx%d (fullscreen: %d)\n",

@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""vid_restart applies r_fullscreen to the game window (#365).
+"""vid_restart applies r_fullscreen and r_mode to the game window (#365, #456).
 
 Alt+Enter flips r_fullscreen and buffers "vid_restart", as retail 1.5 does, but the
 engine never registered vid_restart: every press logged "Unknown command
 'vid_restart'" and the window stayed as it was. The SDL client now registers it,
 switching the window in place ("vid_restart windowed" clears r_fullscreen first, as
-retail's does).
+retail's does). The settings menu's Apply runs it too, after setting r_mode, which it
+ignored until #456: the window kept the size it started with until the next launch.
 
 The Vulkan client starts windowed at the main menu (no map), then:
 1. set r_fullscreen 1; vid_restart  -> "vid_restart: fullscreen"
 2. vid_restart windowed             -> "vid_restart: windowed", r_fullscreen reads 0
 and no "Unknown command 'vid_restart'" appears. The reported state is the window's
-own SDL_WINDOW_FULLSCREEN flag after SDL_SyncWindow, not the cvar.
+own SDL_WINDOW_FULLSCREEN flag after SDL_SyncWindow, not the cvar. Then, in the window:
+3. set r_mode 4; vid_restart        -> "window: 800x600" (the size SDL reports), and the
+   picture drawn is 4:3 (the window starts 16:9, r_mode 12)
+4. vid_restart                      -> no "window:" line: an unchanged r_mode leaves the
+   window the size it is
 
 Usage: test_vid_restart.py [--client-binary PATH] [--port N] [--log-dir DIR]
 Exit status: 0 pass, 1 fail, 77 skip (no client binary or retail data).
@@ -29,6 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import etqw_harness as h  # noqa: E402
 from test_campaign_client_maps import find_client  # noqa: E402
 from test_client_network import VulkanClient  # noqa: E402
+from test_limbo_command_map import read_tga  # noqa: E402
+from test_menu_cursor import screenshot  # noqa: E402
+from test_reconnect_restart import Failed  # noqa: E402
 
 READY = "------------- ETQW initialized -------------"
 ATTEMPTS = 3  # vid_restart requests per state, for desktops that switch asynchronously
@@ -109,6 +117,30 @@ def main() -> int:
         expect(state[-1:] == ["vid_restart: windowed"], f"the window is windowed (reported {state})")
         expect(any('"r_fullscreen" is:"0"' in t for t in lines), "r_fullscreen reads 0")
 
+        print("3. r_mode 4, vid_restart")
+        mark = gfx.mark()
+        gfx.send("set r_mode 4")
+        gfx.send("vid_restart")
+        gfx.sync()
+        gfx.wait_for(lambda s: s.startswith("vid_restart: "), 15.0, mark)
+        sizes = [ln.text.strip() for ln in gfx.snapshot(mark) if ln.text.startswith("window: ")]
+        expect(sizes == ["window: 800x600"], f"the window takes r_mode 4's size (reported {sizes})")
+        time.sleep(1.0)  # the swapchain follows the resize
+        with h.PrivateTempDir(prefix="openetqw-vid-restart-") as tmp:
+            try:
+                width, height, _ = read_tga(screenshot(gfx, Path(tmp) / "mode4.tga"))
+                expect(width * 3 == height * 4, f"the picture is 4:3 ({width}x{height})")
+            except Failed as e:
+                expect(False, str(e))
+
+        print("4. vid_restart again")
+        mark = gfx.mark()
+        gfx.send("vid_restart")
+        gfx.sync()
+        gfx.wait_for(lambda s: s.startswith("vid_restart: "), 15.0, mark)
+        sizes = [ln.text.strip() for ln in gfx.snapshot(mark) if ln.text.startswith("window: ")]
+        expect(not sizes, f"an unchanged r_mode does not resize the window (reported {sizes})")
+
         unknown = [ln.text for ln in gfx.snapshot(0) if "Unknown command 'vid_restart'" in ln.text]
         expect(not unknown, f"no Unknown command 'vid_restart' ({len(unknown)})")
     finally:
@@ -118,7 +150,7 @@ def main() -> int:
     if failures:
         print(f"FAIL: {len(failures)} check(s) failed")
         return 1
-    print("PASS: vid_restart switches the game window to and from fullscreen")
+    print("PASS: vid_restart switches the game window to and from fullscreen and applies r_mode")
     return 0
 
 
