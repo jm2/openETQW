@@ -1554,7 +1554,7 @@ if build_engine and build_dedicated
     args: [
       meson.project_source_root() / 'tests' / 'test_gui_aspect.py',
       '--client-binary', campaign_client,
-      '--port', '29917',
+      '--port', '29918',
       '--log-dir', meson.project_build_root() / 'meson-logs' / 'gui-aspect',
     ],
     workdir: meson.project_source_root(),

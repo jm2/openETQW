@@ -81,7 +81,7 @@ def text_width(path: Path, area: tuple[float, float, float, float]) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--client-binary")
-    ap.add_argument("--port", type=int, default=29917)
+    ap.add_argument("--port", type=int, default=29918)
     ap.add_argument("--log-dir")
     args = ap.parse_args()
     try:
