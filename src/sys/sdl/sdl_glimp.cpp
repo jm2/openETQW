@@ -17,7 +17,7 @@ namespace {
 
 bool vidRestartRegistered = false;
 
-// the size r_mode asked for when the window last took it; 0 until it has
+// the size r_mode asked for when the window was last given it; 0 until it has been
 int appliedModeWidth = 0;
 int appliedModeHeight = 0;
 
@@ -45,6 +45,8 @@ void ApplyWindowedMode( SDL_Window* window ) {
 		common->Printf( "window: %dx%d does not fit the primary display; using %dx%d\n",
 			modeWidth, modeHeight, width, height );
 	}
+	// until the window has been given this one, any mode, the last one too, is a change
+	appliedModeWidth = appliedModeHeight = 0;
 	// a maximized window takes no size
 	if ( ( SDL_GetWindowFlags( window ) & SDL_WINDOW_MAXIMIZED ) != 0 ) {
 		SDL_RestoreWindow( window );
@@ -52,18 +54,16 @@ void ApplyWindowedMode( SDL_Window* window ) {
 	}
 	if ( !SDL_SetWindowSize( window, width, height ) ) {
 		common->Warning( "could not make the window %dx%d: %s", width, height, SDL_GetError() );
-	}
-	SDL_SyncWindow( window );
-	int newWidth = 0;
-	int newHeight = 0;
-	SDL_GetWindowSize( window, &newWidth, &newHeight );
-	common->Printf( "window: %dx%d\n", newWidth, newHeight );
-	if ( newWidth != width || newHeight != height ) {
-		// the desktop did not give it (yet): the next vid_restart asks again
 		return;
 	}
-	appliedModeWidth = modeWidth;
-	appliedModeHeight = modeHeight;
+	SDL_SyncWindow( window );
+	SDL_GetWindowSize( window, &width, &height );
+	common->Printf( "window: %dx%d\n", width, height );
+	if ( ( SDL_GetWindowFlags( window ) & ( SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED ) ) == 0 ) {
+		// a desktop that gives some other size has decided; otherwise the next vid_restart asks again
+		appliedModeWidth = modeWidth;
+		appliedModeHeight = modeHeight;
+	}
 
 	// growing from its top left corner can take the window off the display. On
 	// Wayland only the desktop places windows, and this does nothing
