@@ -12,6 +12,7 @@
 #include "VulkanSlowCall.h"
 #include "tr_render.h"
 #include "draw_local.h"
+#include "GuiScreen.h"
 #include "Material.h"
 #include "Image.h"
 #include "VertexCache.h"
@@ -13522,7 +13523,7 @@ bool DrawGuiFanVertices( sdVulkanBackendState& state, VkPipeline pipeline,
 		descriptorSets, 0, NULL );
 	// the third vec4 selects retail's trivialMakeAlpha* fragment program
 	float pushConstants[ 12 ] = {
-		2.0f / 640.0f, -2.0f / 480.0f, -1.0f, 1.0f,
+		2.0f / GuiScreenWidth(), -2.0f / SCREEN_HEIGHT, -1.0f, 1.0f,
 		1.0f, 1.0f, 1.0f, 1.0f,
 		makeAlpha ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f
 	};

@@ -5,6 +5,7 @@
 #pragma hdrstop
 
 #include "GuiFont.h"
+#include "GuiScreen.h"
 #include "Image.h"
 
 // stb_truetype (public domain), the copy Dear ImGui carries; static, as
@@ -439,7 +440,7 @@ int sdGuiFontManager::FindFont( const char* name ) {
 void sdGuiFontManager::ScreenScale( float& xScale, float& yScale ) {
 	xScale = yScale = 1.0f;
 	if ( renderSystem != NULL ) {
-		xScale = Max( 1, renderSystem->GetScreenWidth() ) / static_cast< float >( SCREEN_WIDTH );
+		xScale = Max( 1, renderSystem->GetScreenWidth() ) / GuiScreenWidth();
 		yScale = Max( 1, renderSystem->GetScreenHeight() ) / static_cast< float >( SCREEN_HEIGHT );
 	}
 }
