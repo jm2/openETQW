@@ -622,7 +622,12 @@ idImage* idImageManager::ImageFromFile( const char* name, imageParams_t params )
 		// load: a material naming it means that image, whatever its own filter and
 		// clamp keywords.  Matching them made a second, defaulted image of the same
 		// name, so the GUI post-process stages drew nothing (#233).
-		if ( !image->fromParams && ( image->filter != params.tf || image->repeat != params.trp || image->cubeFiles != params.cubeMap ) ) {
+		// The same goes for a built-in (_white, _black, _flat ...), which Doom 3 matches
+		// whatever the other options.  A map's material naming _white with a clamp made a
+		// defaulted copy, which MakeDefault then left with _white's own options, ahead of
+		// it in this list: after the next reparse (r_shaderQuality, the menu's Apply)
+		// every material naming _white got the copy and drew nothing (#416).
+		if ( !image->fromParams && image->generatorFunction == NULL && ( image->filter != params.tf || image->repeat != params.trp || image->cubeFiles != params.cubeMap ) ) {
 			continue;
 		}
 		image->levelLoadReferenced = true;
