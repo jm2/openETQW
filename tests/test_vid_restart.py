@@ -15,7 +15,9 @@ The Vulkan client starts windowed at the main menu (no map), then:
 and no "Unknown command 'vid_restart'" appears. The reported state is the window's
 own SDL_WINDOW_FULLSCREEN flag after SDL_SyncWindow, not the cvar. Then, in the window:
 3. set r_mode 4; vid_restart        -> "window: 800x600" (the size SDL reports), and the
-   picture drawn is 4:3 (the window starts 16:9, r_mode 12)
+   picture drawn is 4:3 (the window starts 16:9, r_mode 12); and the main menu's labels
+   are laid out for it: the top bar draws as much text as after changing r_aspectRatio and
+   back, which lays every GUI out again. Labels sized at 16:9 cut their text at 4:3
 4. vid_restart                      -> no "window:" line: an unchanged r_mode leaves the
    window the size it is
 
@@ -39,6 +41,9 @@ from test_menu_cursor import screenshot  # noqa: E402
 from test_reconnect_restart import Failed  # noqa: E402
 
 READY = "------------- ETQW initialized -------------"
+TOP_BAR = (0.02, 0.035, 0.99, 0.085)  # the main menu's top bar, in fractions of the screen
+TEXT = 90             # a channel above this in the bar is a label's text
+TEXT_TOLERANCE = 0.05
 ATTEMPTS = 3  # vid_restart requests per state, for desktops that switch asynchronously
 
 
@@ -49,6 +54,15 @@ class MenuClient(VulkanClient):
         args = super().command_line()
         assert args[-2] == "+connect"
         return args[:-2]
+
+
+def bar_text(path: Path) -> int:
+    """Pixels of text in the main menu's top bar."""
+    width, height, pixel = read_tga(path)
+    x0, y0, x1, y1 = TOP_BAR
+    return sum(max(pixel(x, y)) > TEXT
+               for y in range(int(y0 * height), int(y1 * height))
+               for x in range(int(x0 * width), int(x1 * width)))
 
 
 def main() -> int:
@@ -118,6 +132,7 @@ def main() -> int:
         expect(any('"r_fullscreen" is:"0"' in t for t in lines), "r_fullscreen reads 0")
 
         print("3. r_mode 4, vid_restart")
+        time.sleep(6.0)  # the menu fades in, laid out at 16:9
         mark = gfx.mark()
         gfx.send("set r_mode 4")
         gfx.send("vid_restart")
@@ -128,8 +143,19 @@ def main() -> int:
         time.sleep(1.0)  # the swapchain follows the resize
         with h.PrivateTempDir(prefix="openetqw-vid-restart-") as tmp:
             try:
-                width, height, _ = read_tga(screenshot(gfx, Path(tmp) / "mode4.tga"))
-                expect(width * 3 == height * 4, f"the picture is 4:3 ({width}x{height})")
+                resized = Path(tmp) / "mode4.tga"
+                width, height, _ = read_tga(screenshot(gfx, resized))
+                # a desktop scaled by a fraction rounds each side to whole pixels
+                expect(abs(width * 3 - height * 4) <= 7, f"the picture is 4:3 ({width}x{height})")
+                for aspect in (1, 0):
+                    gfx.send(f"set r_aspectRatio {aspect}")
+                    gfx.sync()
+                    time.sleep(1.0)
+                relaid = screenshot(gfx, Path(tmp) / "relaid.tga")
+                text, want = bar_text(resized), bar_text(relaid)
+                expect(want > 0 and abs(text - want) <= TEXT_TOLERANCE * want,
+                       f"the menu's labels are laid out for it ({text} and {want} pixels of text; "
+                       f"need within {TEXT_TOLERANCE:.0%})")
             except Failed as e:
                 expect(False, str(e))
 

@@ -17,7 +17,7 @@ namespace {
 
 bool vidRestartRegistered = false;
 
-// the size r_mode asked for when the window last took it
+// the size r_mode asked for when the window last took it; 0 until it has
 int appliedModeWidth = 0;
 int appliedModeHeight = 0;
 
@@ -31,19 +31,19 @@ it was, the window keeps the size the player dragged it to.
 ====================
 */
 void ApplyWindowedMode( SDL_Window* window ) {
-	int width, height;
-	Com_GetVideoModeSize( width, height );
-	if ( width == appliedModeWidth && height == appliedModeHeight ) {
+	// the display's native size is a mode (#455), and the desktop may have changed
+	sys3D->EnumerateMonitors();
+	int modeWidth, modeHeight;
+	Com_GetVideoModeSize( modeWidth, modeHeight );
+	if ( modeWidth == appliedModeWidth && modeHeight == appliedModeHeight ) {
 		return;
 	}
-	appliedModeWidth = width;
-	appliedModeHeight = height;
-	const int askedWidth = width;
-	const int askedHeight = height;
+	int width = modeWidth;
+	int height = modeHeight;
 	sys3D->ConstrainToPrimaryMonitor( width, height );
-	if ( width != askedWidth || height != askedHeight ) {
+	if ( width != modeWidth || height != modeHeight ) {
 		common->Printf( "window: %dx%d does not fit the primary display; using %dx%d\n",
-			askedWidth, askedHeight, width, height );
+			modeWidth, modeHeight, width, height );
 	}
 	// a maximized window takes no size
 	if ( ( SDL_GetWindowFlags( window ) & SDL_WINDOW_MAXIMIZED ) != 0 ) {
@@ -51,11 +51,29 @@ void ApplyWindowedMode( SDL_Window* window ) {
 		SDL_SyncWindow( window );
 	}
 	if ( !SDL_SetWindowSize( window, width, height ) ) {
-		common->Warning( "vid_restart: could not make the window %dx%d: %s", width, height, SDL_GetError() );
+		common->Warning( "could not make the window %dx%d: %s", width, height, SDL_GetError() );
 	}
 	SDL_SyncWindow( window );
-	SDL_GetWindowSize( window, &width, &height );
-	common->Printf( "window: %dx%d\n", width, height );
+	int newWidth = 0;
+	int newHeight = 0;
+	SDL_GetWindowSize( window, &newWidth, &newHeight );
+	common->Printf( "window: %dx%d\n", newWidth, newHeight );
+	if ( newWidth != width || newHeight != height ) {
+		// the desktop did not give it (yet): the next vid_restart asks again
+		return;
+	}
+	appliedModeWidth = modeWidth;
+	appliedModeHeight = modeHeight;
+
+	// growing from its top left corner can take the window off the display. On
+	// Wayland only the desktop places windows, and this does nothing
+	const SDL_DisplayID display = SDL_GetDisplayForWindow( window );
+	SDL_Rect bounds;
+	int x, y;
+	if ( SDL_GetDisplayBounds( display, &bounds ) && SDL_GetWindowPosition( window, &x, &y ) &&
+		( x < bounds.x || y < bounds.y || x + width > bounds.x + bounds.w || y + height > bounds.y + bounds.h ) ) {
+		SDL_SetWindowPosition( window, SDL_WINDOWPOS_CENTERED_DISPLAY( display ), SDL_WINDOWPOS_CENTERED_DISPLAY( display ) );
+	}
 }
 
 /*
@@ -85,7 +103,7 @@ void VidRestart_f( const idCmdArgs& args ) {
 	}
 	SDL_SyncWindow( window );
 	const bool isFullscreen = ( SDL_GetWindowFlags( window ) & SDL_WINDOW_FULLSCREEN ) != 0;
-	if ( !isFullscreen ) {
+	if ( !fullscreen && !isFullscreen ) {
 		ApplyWindowedMode( window );
 	}
 	glimpParms_t parms = sys3D->GetGameWindowParms();
@@ -227,7 +245,12 @@ public:
 		}
 
 		gameWindowParms = parms;
-		Com_GetVideoModeSize( appliedModeWidth, appliedModeHeight );
+		if ( parms.fullScreen ) {
+			// r_mode's size, fitted to the display, is for when the window leaves fullscreen
+			appliedModeWidth = appliedModeHeight = 0;
+		} else {
+			Com_GetVideoModeSize( appliedModeWidth, appliedModeHeight );
+		}
 
 		idRenderContextParms rcParms;
 		rcParms.width = parms.width;
@@ -542,4 +565,12 @@ void Sys_SDL_SetVideoHints( void ) {
 
 SDL_Window* Sys_GetGameSDLWindow( void ) {
 	return sys3DLocal.GetSDLWindow();
+}
+
+// the window has left fullscreen, which vid_restart does not always wait out
+void Sys_SDLWindowLeftFullscreen( void ) {
+	SDL_Window* window = Sys_GetGameSDLWindow();
+	if ( window != NULL && !cvarSystem->GetCVarBool( "r_fullscreen" ) ) {
+		ApplyWindowedMode( window );
+	}
 }
