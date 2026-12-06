@@ -1,24 +1,145 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// How far down the sun's shadow volumes have to reach (#475).
+
 #ifndef __RENDERER_SHADOWCUT_H__
 #define __RENDERER_SHADOWCUT_H__
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 /*
 ====================
-ShadowCut_HeightRange
+ShadowCutMap
 
-The lowest and highest world z of a box given in model space, under modelMatrix (column
-major, as viewEntity_s::modelMatrix).  The sun's shadow volumes end below the lowest
-surface it lights in the view (#475): see ShadowCutHeight in VulkanBackend.cpp.
+A coarse map, as seen from a light far above the world, of the lowest surface it lights
+in each direction.  A caster's volume can end below the lowest lit surface in the
+directions the caster covers: there is nothing further down for it to shade.  Most of an
+endless volume is underground, and drawing that took half the frame with 4x MSAA on an
+Apple M1 Max.
+
+Why the picture does not change: an endless volume is the cut one plus the part below
+the cut, which is a closed shape of its own once the cut gets a cap.  The stencil count
+between the eye and a lit point differs by that part's count, which is 0 when neither of
+them is inside it.  So the eye has to be added as something lit.
+
+Directions are a point's x and y offsets from the light over its distance below it, the
+same all along a ray.
 ====================
 */
-inline void ShadowCut_HeightRange( const float mins[ 3 ], const float maxs[ 3 ], const float modelMatrix[ 16 ],
-		float& lowest, float& highest ) {
-	lowest = highest = modelMatrix[ 14 ];
-	for ( int axis = 0; axis < 3; ++axis ) {
-		const float zPerUnit = modelMatrix[ axis * 4 + 2 ];
-		lowest += zPerUnit * ( zPerUnit >= 0.0f ? mins[ axis ] : maxs[ axis ] );
-		highest += zPerUnit * ( zPerUnit >= 0.0f ? maxs[ axis ] : mins[ axis ] );
+class ShadowCutMap {
+public:
+	static const int	SIZE = 128;
+
+	void Begin( const float lightOrigin[ 3 ] ) {
+		for ( int i = 0; i < 3; ++i ) {
+			origin[ i ] = lightOrigin[ i ];
+		}
+		receivers.clear();
+		cells.clear();
 	}
-}
+
+	// a world-space box around something lit; false if the light is not above it
+	bool AddReceiver( const float mins[ 3 ], const float maxs[ 3 ] ) {
+		receiver_t receiver;
+		if ( !Project( mins, maxs, receiver.range ) ) {
+			return false;
+		}
+		receiver.lowest = mins[ 2 ];
+		receivers.push_back( receiver );
+		return true;
+	}
+
+	void Finish() {
+		cells.assign( SIZE * SIZE, Nothing() );
+		for ( int i = 0; i < 4; ++i ) {
+			all.v[ i ] = 0.0f;
+		}
+		if ( receivers.empty() ) {
+			return;
+		}
+		all = receivers[ 0 ].range;
+		for ( const receiver_t& receiver : receivers ) {
+			for ( int axis = 0; axis < 2; ++axis ) {
+				all.v[ axis ] = std::min( all.v[ axis ], receiver.range.v[ axis ] );
+				all.v[ axis + 2 ] = std::max( all.v[ axis + 2 ], receiver.range.v[ axis + 2 ] );
+			}
+		}
+		for ( const receiver_t& receiver : receivers ) {
+			int from[ 2 ], to[ 2 ];
+			Cells( receiver.range, from, to );
+			for ( int y = from[ 1 ]; y <= to[ 1 ]; ++y ) {
+				for ( int x = from[ 0 ]; x <= to[ 0 ]; ++x ) {
+					float& cell = cells[ y * SIZE + x ];
+					cell = std::min( cell, receiver.lowest );
+				}
+			}
+		}
+	}
+
+	// The lowest lit z in the shadow of a world-space box, or Nothing(); false if the
+	// light is not above the box.
+	bool LowestInShadow( const float mins[ 3 ], const float maxs[ 3 ], float& lowest ) const {
+		lowest = Nothing();
+		range_t range;
+		if ( !Project( mins, maxs, range ) ) {
+			return false;
+		}
+		for ( int axis = 0; axis < 2; ++axis ) {
+			if ( range.v[ axis ] > all.v[ axis + 2 ] || range.v[ axis + 2 ] < all.v[ axis ] ) {
+				return true;
+			}
+		}
+		int from[ 2 ], to[ 2 ];
+		Cells( range, from, to );
+		for ( int y = from[ 1 ]; y <= to[ 1 ]; ++y ) {
+			for ( int x = from[ 0 ]; x <= to[ 0 ]; ++x ) {
+				lowest = std::min( lowest, cells[ y * SIZE + x ] );
+			}
+		}
+		return true;
+	}
+
+	static float Nothing() { return 1e30f; }
+
+private:
+	struct range_t { float v[ 4 ]; };	// least x and y, greatest x and y
+	struct receiver_t { range_t range; float lowest; };
+
+	// the directions a box covers; false unless the light is well above it
+	bool Project( const float mins[ 3 ], const float maxs[ 3 ], range_t& range ) const {
+		const float nearest = origin[ 2 ] - maxs[ 2 ];
+		const float farthest = origin[ 2 ] - mins[ 2 ];
+		if ( !( nearest >= 1024.0f ) || !( farthest >= nearest ) ) {
+			return false;
+		}
+		for ( int axis = 0; axis < 2; ++axis ) {
+			const float low = mins[ axis ] - origin[ axis ];
+			const float high = maxs[ axis ] - origin[ axis ];
+			if ( !( low <= high ) ) {
+				return false;
+			}
+			range.v[ axis ] = low < 0.0f ? low / nearest : low / farthest;
+			range.v[ axis + 2 ] = high > 0.0f ? high / nearest : high / farthest;
+		}
+		return true;
+	}
+
+	// The cells a range touches, with one more on each side for the rounding.
+	void Cells( const range_t& range, int from[ 2 ], int to[ 2 ] ) const {
+		for ( int axis = 0; axis < 2; ++axis ) {
+			const float size = std::max( all.v[ axis + 2 ] - all.v[ axis ], 1e-6f );
+			const float first = ( range.v[ axis ] - all.v[ axis ] ) / size * SIZE;
+			const float last = ( range.v[ axis + 2 ] - all.v[ axis ] ) / size * SIZE;
+			from[ axis ] = static_cast< int >( std::min( std::max( std::floor( first ) - 1.0f, 0.0f ), SIZE - 1.0f ) );
+			to[ axis ] = static_cast< int >( std::min( std::max( std::floor( last ) + 1.0f, 0.0f ), SIZE - 1.0f ) );
+		}
+	}
+
+	float						origin[ 3 ];
+	range_t						all;
+	std::vector< receiver_t >	receivers;
+	std::vector< float >		cells;
+};
 
 #endif /* !__RENDERER_SHADOWCUT_H__ */
