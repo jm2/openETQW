@@ -282,7 +282,7 @@ void RB_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rend
 		vLight->lightIndex = lightIndex;
 		vLight->occlusionIndex = 0;
 		R_DeriveLightData( *light, vLight->lightProject, vLight->globalLightOrigin, vLight->material, vLight->falloffImage );
-		vLight->globalLightDirection = light->flags.parallel ? light->lightCenter : light->axis[ 0 ];
+		vLight->globalLightDirection = light->flags.parallel ? -light->lightCenter : light->axis[ 0 ];
 		vLight->globalLightDirection.Normalize();
 		vLight->lightRadius = light->lightRadius;
 		vLight->lightRadiusLength = light->lightRadius.Length();

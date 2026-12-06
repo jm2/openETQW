@@ -4743,7 +4743,7 @@ bool CreateShadowPipelines( sdVulkanBackendState& state ) {
 		// copy projected to infinity away from the light (id Tech 4's shadow.vp)
 		"void main() {\n"
 		"    vec4 position = inPosition.w > 0.5 ? vec4( inPosition.xyz, 1.0 ) :\n"
-		"        vec4( inPosition.xyz - pc.localLightOrigin.xyz, 0.0 );\n"
+		"        vec4( inPosition.xyz * pc.localLightOrigin.w - pc.localLightOrigin.xyz, 0.0 );\n"
 		"    gl_Position = pc.modelViewProjection * position;\n"
 		"}\n";
 
@@ -11063,11 +11063,14 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 	memcpy( shadowConstants, mvp, sizeof( mvp ) );
 	{
 		const float* m = surface->space->modelMatrix;	// axis rows 0-2, 4-6, 8-10, origin 12-14
-		const idVec3 delta = light->globalLightOrigin - idVec3( m[ 12 ], m[ 13 ], m[ 14 ] );
+		// a parallel light (w = 0): the direction to it (#477)
+		const bool parallel = light->lightDef != NULL && light->lightDef->flags.parallel;
+		const idVec3 delta = parallel ? -light->globalLightDirection :
+			light->globalLightOrigin - idVec3( m[ 12 ], m[ 13 ], m[ 14 ] );
 		shadowConstants[ 16 ] = delta.x * m[ 0 ] + delta.y * m[ 1 ] + delta.z * m[ 2 ];
 		shadowConstants[ 17 ] = delta.x * m[ 4 ] + delta.y * m[ 5 ] + delta.z * m[ 6 ];
 		shadowConstants[ 18 ] = delta.x * m[ 8 ] + delta.y * m[ 9 ] + delta.z * m[ 10 ];
-		shadowConstants[ 19 ] = 1.0f;
+		shadowConstants[ 19 ] = parallel ? 0.0f : 1.0f;
 	}
 	state.CmdPushConstants( frame.commandBuffer, state.guiPipelineLayout,
 		VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
