@@ -12,9 +12,9 @@
 ====================
 ShadowCutMap
 
-A coarse map, as seen from a light far above the world, of the lowest surface it lights
-in each direction.  A caster's volume can end below the lowest lit surface in the
-directions the caster covers: there is nothing further down for it to shade.  Most of an
+A coarse map, as seen from a light above the world, of the lowest surface it lights along
+each ray.  A caster's volume can end below the lowest lit surface on the rays the caster
+is on: there is nothing further down for it to shade.  Most of an
 endless volume is underground, and drawing that took half the frame with 4x MSAA on an
 Apple M1 Max.
 
@@ -23,20 +23,22 @@ the cut, which is a closed shape of its own once the cut gets a cap.  The stenci
 between the eye and a lit point differs by that part's count, which is 0 when neither of
 them is inside it.  So the eye has to be added as something lit.
 
-Directions are a point's x and y offsets from the light over its distance below it, the
-same all along a ray.
+A ray is two numbers: for a light at a point, a point's x and y offsets from the light over
+its distance below it; for parallel rays, where the ray through the point crosses z = 0.
 ====================
 */
 class ShadowCutMap {
 public:
 	static const int	SIZE = 128;
 
+	// for a light at a point
 	void Begin( const float lightOrigin[ 3 ] ) {
-		for ( int i = 0; i < 3; ++i ) {
-			origin[ i ] = lightOrigin[ i ];
-		}
-		receivers.clear();
-		cells.clear();
+		Begin( lightOrigin, false );
+	}
+
+	// for parallel rays, from the direction to the light
+	void BeginParallel( const float toLight[ 3 ] ) {
+		Begin( toLight, true );
 	}
 
 	// a world-space box around something lit; false if the light is not above it
@@ -104,18 +106,42 @@ public:
 
 private:
 	struct range_t { float v[ 4 ]; };	// least x and y, greatest x and y
+
+	void Begin( const float lightVector[ 3 ], bool parallelRays ) {
+		for ( int i = 0; i < 3; ++i ) {
+			light[ i ] = lightVector[ i ];
+		}
+		parallel = parallelRays;
+		receivers.clear();
+		cells.clear();
+	}
+
 	struct receiver_t { range_t range; float lowest; };
 
-	// the directions a box covers; false unless the light is well above it
+	// the rays a box is on; false unless the light is well above it
 	bool Project( const float mins[ 3 ], const float maxs[ 3 ], range_t& range ) const {
-		const float nearest = origin[ 2 ] - maxs[ 2 ];
-		const float farthest = origin[ 2 ] - mins[ 2 ];
+		if ( parallel ) {
+			if ( !( light[ 2 ] >= 0.01f ) || !( mins[ 2 ] <= maxs[ 2 ] ) ) {
+				return false;
+			}
+			for ( int axis = 0; axis < 2; ++axis ) {
+				if ( !( mins[ axis ] <= maxs[ axis ] ) ) {
+					return false;
+				}
+				const float slope = light[ axis ] / light[ 2 ];
+				range.v[ axis ] = mins[ axis ] - std::max( slope * mins[ 2 ], slope * maxs[ 2 ] );
+				range.v[ axis + 2 ] = maxs[ axis ] - std::min( slope * mins[ 2 ], slope * maxs[ 2 ] );
+			}
+			return true;
+		}
+		const float nearest = light[ 2 ] - maxs[ 2 ];
+		const float farthest = light[ 2 ] - mins[ 2 ];
 		if ( !( nearest >= 1024.0f ) || !( farthest >= nearest ) ) {
 			return false;
 		}
 		for ( int axis = 0; axis < 2; ++axis ) {
-			const float low = mins[ axis ] - origin[ axis ];
-			const float high = maxs[ axis ] - origin[ axis ];
+			const float low = mins[ axis ] - light[ axis ];
+			const float high = maxs[ axis ] - light[ axis ];
 			if ( !( low <= high ) ) {
 				return false;
 			}
@@ -136,7 +162,8 @@ private:
 		}
 	}
 
-	float						origin[ 3 ];
+	float						light[ 3 ];		// where it is, or the direction to it
+	bool						parallel;
 	range_t						all;
 	std::vector< receiver_t >	receivers;
 	std::vector< float >		cells;

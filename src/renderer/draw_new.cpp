@@ -542,7 +542,7 @@ void RB_ARB2_SetupLightSpace( const renderLight_t* light, const float modelMatri
 	);
 	rbinds->lightOrigin->Set( localLightOrigin.x, localLightOrigin.y, localLightOrigin.z, 0.0f );
 
-	idVec3 globalDirection = light->flags.parallel ? light->lightCenter : light->axis[ 0 ];
+	idVec3 globalDirection = light->flags.parallel ? -light->lightCenter : light->axis[ 0 ];
 	globalDirection.Normalize();
 	const idVec3 localDirection(
 		globalDirection.x * modelMatrix[ 0 ] + globalDirection.y * modelMatrix[ 1 ] + globalDirection.z * modelMatrix[ 2 ],

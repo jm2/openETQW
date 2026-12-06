@@ -52,15 +52,24 @@ int main() {
 		map.Finish();
 		float lowest;
 		Expect( !map.LowestInShadow( ground.mins, ground.maxs, lowest ), "a low light's caster is refused" );
+		const float level[ 3 ] = { 1, 0, 0 };
+		map.BeginParallel( level );
+		Expect( !map.AddReceiver( ground.mins, ground.maxs ), "level rays have no map" );
 	}
 	// random worlds: follow rays from the light through a caster, past it into a receiver
 	std::mt19937 random( 475 );
 	auto pick = [&]( float low, float high ) { return std::uniform_real_distribution< float >( low, high )( random ); };
 	int inShadow = 0;
 	for ( int world = 0; world < 200; ++world ) {
+		// a light at a point, then parallel rays from that way
 		const float sun[ 3 ] = { pick( -90000, 90000 ), pick( -90000, 90000 ), pick( 30000, 120000 ) };
+		const bool parallel = ( world & 1 ) != 0;
 		ShadowCutMap map;
-		map.Begin( sun );
+		if ( parallel ) {
+			map.BeginParallel( sun );
+		} else {
+			map.Begin( sun );
+		}
 		box_t receivers[ 60 ], casters[ 20 ];
 		auto fill = [&]( box_t& box, float size, float height ) {
 			for ( int i = 0; i < 3; ++i ) {
@@ -86,7 +95,7 @@ int main() {
 				}
 				float enter = 0.0f, leave = 1.0f;
 				for ( int i = 0; i < 3; ++i ) {
-					const float step = sun[ i ] - point[ i ];
+					const float step = parallel ? sun[ i ] : sun[ i ] - point[ i ];
 					float a = ( caster.mins[ i ] - point[ i ] ) / step, b = ( caster.maxs[ i ] - point[ i ] ) / step;
 					enter = std::max( enter, std::min( a, b ) );
 					leave = std::min( leave, std::max( a, b ) );

@@ -4747,7 +4747,7 @@ bool CreateShadowPipelines( sdVulkanBackendState& state ) {
 		"void main() {\n"
 		"    vec4 position = vec4( inPosition.xyz, 1.0 );\n"
 		"    if ( inPosition.w <= 0.5 ) {\n"
-		"        vec3 away = inPosition.xyz - pc.localLightOrigin.xyz;\n"
+		"        vec3 away = inPosition.xyz * pc.localLightOrigin.w - pc.localLightOrigin.xyz;\n"
 		"        float fall = -dot( pc.localCutPlane.xyz, away );\n"
 		"        if ( fall > 0.0 ) {\n"
 		"            float above = dot( pc.localCutPlane, vec4( inPosition.xyz, 1.0 ) );\n"
@@ -11081,11 +11081,14 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 	memcpy( shadowConstants, mvp, sizeof( mvp ) );
 	{
 		const float* m = surface->space->modelMatrix;	// axis rows 0-2, 4-6, 8-10, origin 12-14
-		const idVec3 delta = light->globalLightOrigin - idVec3( m[ 12 ], m[ 13 ], m[ 14 ] );
+		// a parallel light (w = 0): the direction to it (#477)
+		const bool parallel = light->lightDef != NULL && light->lightDef->flags.parallel;
+		const idVec3 delta = parallel ? -light->globalLightDirection :
+			light->globalLightOrigin - idVec3( m[ 12 ], m[ 13 ], m[ 14 ] );
 		shadowConstants[ 16 ] = delta.x * m[ 0 ] + delta.y * m[ 1 ] + delta.z * m[ 2 ];
 		shadowConstants[ 17 ] = delta.x * m[ 4 ] + delta.y * m[ 5 ] + delta.z * m[ 6 ];
 		shadowConstants[ 18 ] = delta.x * m[ 8 ] + delta.y * m[ 9 ] + delta.z * m[ 10 ];
-		shadowConstants[ 19 ] = 1.0f;
+		shadowConstants[ 19 ] = parallel ? 0.0f : 1.0f;
 		if ( cut ) {
 			// a model-space point's height above the cut
 			shadowConstants[ 20 ] = m[ 2 ];

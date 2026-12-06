@@ -2247,13 +2247,35 @@ namespace {
 		return &entry.edges;
 	}
 
+	// A parallel light (the sun) shines along globalLightDirection, and the back ends
+	// project its volumes that way.  globalLightOrigin, 100000 units towards it from the
+	// light's place on the map, is several degrees off for a surface far from there (#477).
+	bool IsParallelLight( const viewLight_s* light ) {
+		return light->lightDef != NULL && light->lightDef->flags.parallel;
+	}
+
+	// the light in a space: where it is, or for a parallel light (w = 0) the direction to it
+	idVec3 LocalShadowLight( const float modelMatrix[ 16 ], const viewLight_s* light, float& w ) {
+		if ( !IsParallelLight( light ) ) {
+			w = 1.0f;
+			return GlobalPointToLocal( modelMatrix, light->globalLightOrigin );
+		}
+		w = 0.0f;
+		const idVec3 direction = -light->globalLightDirection;
+		return idVec3(
+			direction.x * modelMatrix[ 0 ] + direction.y * modelMatrix[ 1 ] + direction.z * modelMatrix[ 2 ],
+			direction.x * modelMatrix[ 4 ] + direction.y * modelMatrix[ 5 ] + direction.z * modelMatrix[ 6 ],
+			direction.x * modelMatrix[ 8 ] + direction.y * modelMatrix[ 9 ] + direction.z * modelMatrix[ 10 ] );
+	}
+
 	// the volume's indexes, appended to frontEndInteractionIndexes; the number of
 	// silhouette indexes (before the caps) in numIndexesNoCaps; false if it casts none
 	bool BuildShadowVolume( const srfTriangles_t* tri, const float modelMatrix[ 16 ], const viewLight_s* light,
 		int& numIndexesNoCaps ) {
 		numIndexesNoCaps = 0;
 		const int numFaces = tri->numIndexes / 3;
-		const idVec3 localLightOrigin = GlobalPointToLocal( modelMatrix, light->globalLightOrigin );
+		float lightW;
+		const idVec3 localLight = LocalShadowLight( modelMatrix, light, lightW );
 
 		// faces with the light in front of them (or on them) cast no shadow; the extra
 		// entry is for dangling silhouette edges to reference.  The plane is
@@ -2265,7 +2287,7 @@ namespace {
 			const glIndex_t* triangle = tri->indexes + face * 3;
 			const idVec3& v0 = tri->verts[ triangle[ 0 ] ].xyz;
 			const idVec3 normal = ( tri->verts[ triangle[ 2 ] ].xyz - v0 ).Cross( tri->verts[ triangle[ 1 ] ].xyz - v0 );
-			facing[ face ] = normal * ( localLightOrigin - v0 ) >= 0.0f ? 1 : 0;
+			facing[ face ] = normal * ( localLight - v0 * lightW ) >= 0.0f ? 1 : 0;
 		}
 		facing[ numFaces ] = 1;
 
@@ -2305,7 +2327,9 @@ namespace {
 		}
 		if ( numShadowingFaces == 0 ) return false;
 
-		// the silhouette quads, wound by which side faces the light
+		// the silhouette quads, wound by which side faces the light.  Every triangle of
+		// the volume runs the other way round from Doom 3's: ETQW's back ends count the
+		// other face up (draw_shadow.cpp), and a shadow that counts down is lit (#477)
 		const idList< shadowSilEdge_t >& silEdges = *FindSilEdges( tri );
 		const int first = frontEndInteractionIndexes.Num();
 		frontEndInteractionIndexes.AssureSize( first + ( silEdges.Num() + numShadowingFaces ) * 6 );	// keeps the 64K growth step
@@ -2317,12 +2341,12 @@ namespace {
 			if ( !( f1 ^ f2 ) ) continue;
 			const int v1 = sil->v1 << 1;
 			const int v2 = sil->v2 << 1;
-			out[ 0 ] = static_cast< glIndex_t >( v1 );
+			out[ 0 ] = static_cast< glIndex_t >( v2 ^ f2 );
 			out[ 1 ] = static_cast< glIndex_t >( v2 ^ f1 );
-			out[ 2 ] = static_cast< glIndex_t >( v2 ^ f2 );
-			out[ 3 ] = static_cast< glIndex_t >( v1 ^ f2 );
+			out[ 2 ] = static_cast< glIndex_t >( v1 );
+			out[ 3 ] = static_cast< glIndex_t >( v2 ^ 1 );
 			out[ 4 ] = static_cast< glIndex_t >( v1 ^ f1 );
-			out[ 5 ] = static_cast< glIndex_t >( v2 ^ 1 );
+			out[ 5 ] = static_cast< glIndex_t >( v1 ^ f2 );
 			out += 6;
 		}
 		numIndexesNoCaps = static_cast< int >( out - ( frontEndInteractionIndexes.Begin() + first ) );
@@ -2336,12 +2360,12 @@ namespace {
 			const int i0 = triangle[ 0 ] << 1;
 			const int i1 = triangle[ 1 ] << 1;
 			const int i2 = triangle[ 2 ] << 1;
-			out[ 0 ] = static_cast< glIndex_t >( i0 ^ 1 );
+			out[ 0 ] = static_cast< glIndex_t >( i2 ^ 1 );
 			out[ 1 ] = static_cast< glIndex_t >( i1 ^ 1 );
-			out[ 2 ] = static_cast< glIndex_t >( i2 ^ 1 );
-			front[ 0 ] = static_cast< glIndex_t >( i2 );
+			out[ 2 ] = static_cast< glIndex_t >( i0 ^ 1 );
+			front[ 0 ] = static_cast< glIndex_t >( i0 );
 			front[ 1 ] = static_cast< glIndex_t >( i1 );
-			front[ 2 ] = static_cast< glIndex_t >( i0 );
+			front[ 2 ] = static_cast< glIndex_t >( i2 );
 			out += 3;
 			front += 3;
 		}
@@ -2582,7 +2606,11 @@ namespace {
 				( light->localShadows == NULL && light->globalShadows == NULL ) ) {
 			return;
 		}
-		shadowCutMap.Begin( light->globalLightOrigin.ToFloatPtr() );
+		if ( IsParallelLight( light ) ) {
+			shadowCutMap.BeginParallel( ( -light->globalLightDirection ).ToFloatPtr() );
+		} else {
+			shadowCutMap.Begin( light->globalLightOrigin.ToFloatPtr() );
+		}
 		// the eye, with room for the near plane
 		const idVec3 room( 64.0f, 64.0f, 64.0f );
 		const idVec3 eyeMins = view->renderView.vieworg - room;
@@ -2626,7 +2654,11 @@ namespace {
 		idBounds expanded = surface->geo->bounds;
 		expanded.ExpandSelf( stretch );
 		const idVec3 localView = GlobalPointToLocal( surface->space->modelMatrix, view->renderView.vieworg );
-		const idVec3 localLight = GlobalPointToLocal( surface->space->modelMatrix, light->globalLightOrigin );
+		float lightW;
+		idVec3 localLight = LocalShadowLight( surface->space->modelMatrix, light, lightW );
+		if ( lightW == 0.0f ) {
+			localLight = localView + localLight * 262144.0f;	// past the far side of any map
+		}
 		return expanded.ContainsPoint( localView ) || expanded.LineIntersection( localView, localLight );
 	}
 
@@ -2893,6 +2925,18 @@ namespace {
 		}
 	}
 
+	// all outside one plane of the view frustum
+	bool PointsOutsideView( const idVec3 points[ 16 ], const viewDef_s* view ) {
+		for ( int planeIndex = 0; planeIndex < view->numPlanes; ++planeIndex ) {
+			int outside = 0;
+			for ( ; outside < 16; ++outside ) {
+				if ( view->frustum[ planeIndex ].Distance( points[ outside ] ) <= 0.0f ) break;
+			}
+			if ( outside == 16 ) return true;
+		}
+		return false;
+	}
+
 	// Whether the shadow of local bounds can reach the view: the box and its copy scaled
 	// about the light's origin until it holds every shadow point within the light's
 	// bounds are not all outside one view frustum plane.  A shadow point within those
@@ -2915,6 +2959,22 @@ namespace {
 			points[ corner ] = MatrixTransformPoint( modelMatrix, local );
 			world.AddPoint( points[ corner ] );
 		}
+		if ( IsParallelLight( light ) ) {
+			// the copy is the box moved along the rays to the light bounds' far end
+			const idVec3& direction = light->globalLightDirection;
+			float start = idMath::INFINITY;
+			float end = -idMath::INFINITY;
+			for ( int corner = 0; corner < 8; ++corner ) {
+				const idVec3 lightCorner( lightBounds[ ( corner >> 0 ) & 1 ].x, lightBounds[ ( corner >> 1 ) & 1 ].y,
+					lightBounds[ ( corner >> 2 ) & 1 ].z );
+				start = Min( start, points[ corner ] * direction );
+				end = Max( end, lightCorner * direction );
+			}
+			for ( int corner = 0; corner < 8; ++corner ) {
+				points[ 8 + corner ] = points[ corner ] + direction * Max( end - start, 0.0f );
+			}
+			return !PointsOutsideView( points, view );
+		}
 		// the world box holds the transformed box, so its nearest point is no farther
 		idVec3 closest;
 		for ( int axis = 0; axis < 3; ++axis ) {
@@ -2932,14 +2992,7 @@ namespace {
 		for ( int corner = 0; corner < 8; ++corner ) {
 			points[ 8 + corner ] = origin + ( points[ corner ] - origin ) * scale;
 		}
-		for ( int planeIndex = 0; planeIndex < view->numPlanes; ++planeIndex ) {
-			int outside = 0;
-			for ( ; outside < 16; ++outside ) {
-				if ( view->frustum[ planeIndex ].Distance( points[ outside ] ) <= 0.0f ) break;
-			}
-			if ( outside == 16 ) return false;
-		}
-		return true;
+		return !PointsOutsideView( points, view );
 	}
 
 	// Volumes for the light's off-view casters whose shadow may reach the view, linked
@@ -3106,8 +3159,12 @@ viewLight_s* R_SetLightDefViewLight( renderLight_t* light, int lightIndex ) {
 	vLight->frustumTris = R_PolytopeSurface( 6, vLight->frustum, NULL );
 	vLight->culled = vLight->frustumTris == NULL || vLight->frustumTris->bounds.IsCleared() ||
 		R_CullLocalBoxToViewdef( vLight->frustumTris->bounds, view->worldSpace.modelMatrix, view );
-	vLight->globalLightDirection = light->flags.parallel ? light->lightCenter : light->axis[ 0 ];
-	vLight->globalLightDirection.Normalize();
+	// a parallel light's lightCenter points to it; its rays, which the shadow programs
+	// project volumes along, run the other way (#477)
+	vLight->globalLightDirection = light->flags.parallel ? -light->lightCenter : light->axis[ 0 ];
+	if ( vLight->globalLightDirection.Normalize() == 0.0f ) {
+		vLight->globalLightDirection.Set( 0.0f, 0.0f, -1.0f );	// as R_DeriveLightData
+	}
 	vLight->lightRadius = light->lightRadius;
 	vLight->lightRadiusLength = light->lightRadius.Length();
 	// ETQW copies the derived light's rear frustum plane into viewLight::fogPlane.
