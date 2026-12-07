@@ -39,35 +39,48 @@ void rvBSEEnvelope::Clear() {
 	hasCount = false;
 	hasOffset = false;
 	hasRate = false;
+	curve = CURVE_UNKNOWN;
+	inverse = false;
 }
 
-float BSE_EvaluateNamedEnvelope( const char *name, const idDeclTable *table, float fraction ) {
+void rvBSEEnvelope::FindCurve() const {
+	curve = CURVE_LINEAR;
+	inverse = false;
+	if ( name.IsEmpty() || !name.Icmp( "linear" ) ) {
+		return;
+	}
+	idStr curveName = name;
+	curveName.ToLower();
+	inverse = curveName.Find( "inverse" ) >= 0 || curveName.Find( "1minusx" ) >= 0;
+	if ( curveName.Find( "sin" ) >= 0 ) {
+		curve = CURVE_SINE;
+	} else if ( curveName.Find( "fastin" ) >= 0 || curveName.Find( "convex" ) >= 0 ) {
+		curve = CURVE_FASTIN;
+	} else if ( curveName.Find( "slowin" ) >= 0 || curveName.Find( "concave" ) >= 0 || curveName.Find( "x2" ) >= 0 ) {
+		curve = CURVE_SLOWIN;
+	} else if ( curveName.Find( "smooth" ) >= 0 ) {
+		curve = CURVE_SMOOTH;
+	}
+}
+
+float rvBSEEnvelope::EvaluateCurve( float fraction ) const {
 	fraction = idMath::ClampFloat( 0.0f, 1.0f, fraction );
 	if ( table != NULL ) {
 		return table->TableLookup( fraction );
 	}
-	if ( name == NULL || !name[0] || !idStr::Icmp( name, "linear" ) ) {
-		return fraction;
+	if ( curve == CURVE_UNKNOWN ) {
+		FindCurve();
 	}
-
-	idStr curveName = name;
-	curveName.ToLower();
-	if ( curveName.Find( "inverse" ) >= 0 || curveName.Find( "1minusx" ) >= 0 ) {
+	if ( inverse ) {
 		fraction = 1.0f - fraction;
 	}
-	if ( curveName.Find( "sin" ) >= 0 ) {
-		return idMath::Sin( fraction * idMath::HALF_PI );
+	switch ( curve ) {
+		case CURVE_SINE:	return idMath::Sin( fraction * idMath::HALF_PI );
+		case CURVE_FASTIN:	return 1.0f - ( 1.0f - fraction ) * ( 1.0f - fraction );
+		case CURVE_SLOWIN:	return fraction * fraction;
+		case CURVE_SMOOTH:	return fraction * fraction * ( 3.0f - 2.0f * fraction );
+		default:		return fraction;
 	}
-	if ( curveName.Find( "fastin" ) >= 0 || curveName.Find( "convex" ) >= 0 ) {
-		return 1.0f - ( 1.0f - fraction ) * ( 1.0f - fraction );
-	}
-	if ( curveName.Find( "slowin" ) >= 0 || curveName.Find( "concave" ) >= 0 || curveName.Find( "x2" ) >= 0 ) {
-		return fraction * fraction;
-	}
-	if ( curveName.Find( "smooth" ) >= 0 ) {
-		return fraction * fraction * ( 3.0f - 2.0f * fraction );
-	}
-	return fraction;
 }
 
 float rvBSEEnvelope::Evaluate( float fraction, int component ) const {
@@ -91,5 +104,5 @@ float rvBSEEnvelope::Evaluate( float fraction, int component ) const {
 			phase = 1.0f;
 		}
 	}
-	return BSE_EvaluateNamedEnvelope( name, table, phase );
+	return EvaluateCurve( phase );
 }

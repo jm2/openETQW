@@ -24,6 +24,7 @@ GNU General Public License for more details.
 #pragma hdrstop
 
 #include "BSESim.h"
+#include "../framework/declManager.h"
 
 idVec2 BSE_ParseRange( idParser &src, float defaultValue ) {
 	bool error = false;
@@ -166,6 +167,23 @@ void bseSegmentTemplate::Init() {
 	attenuateEmitter = false;
 	inverseAttenuateEmitter = false;
 	particle.Init();
+	spawnTemplates.Clear();
+	spawnEpoch = -1;
+}
+
+const bseEffectTemplate *bseSegmentTemplate::SpawnEffect( int index ) const {
+	// to look one up may parse it, which frees no template but its own
+	if ( spawnEpoch != BSE_EffectTemplateEpoch() || spawnTemplates.Num() != spawnEffects.Num() ) {
+		const qhandle_t effectType = declManager->GetDeclTypeHandle( declEffectsIdentifier );
+		spawnTemplates.SetNum( spawnEffects.Num() );
+		for ( int i = 0; i < spawnEffects.Num(); i++ ) {
+			idStr declName = spawnEffects[i];
+			declName.StripFileExtension();
+			spawnTemplates[i] = BSE_EffectTemplateForDecl( BSE_EffectDeclOf( declManager->FindType( effectType, declName, false ) ) );
+		}
+		spawnEpoch = BSE_EffectTemplateEpoch();
+	}
+	return spawnTemplates[index];
 }
 
 int bseSegmentTemplate::Allocated() const {
