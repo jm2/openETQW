@@ -39,7 +39,6 @@ int main() {
 		ShadowCutMap map;
 		map.Begin( sun );
 		Expect( map.AddReceiver( near.mins, near.maxs ) && map.AddReceiver( far.mins, far.maxs ), "the sun is above the ground" );
-		map.Finish();
 		float lowest;
 		Expect( map.LowestInShadow( caster.mins, caster.maxs, lowest ) && lowest == 900.0f, "the caster's own ground" );
 		Expect( map.LowestInShadow( farCaster.mins, farCaster.maxs, lowest ) && lowest == -2500.0f, "the low ground's caster" );
@@ -52,7 +51,6 @@ int main() {
 		ShadowCutMap map;
 		map.Begin( lamp );
 		Expect( !map.AddReceiver( ground.mins, ground.maxs ), "a low light has no map" );
-		map.Finish();
 		float lowest;
 		Expect( !map.LowestInShadow( ground.mins, ground.maxs, lowest ), "a low light's caster is refused" );
 		const float level[ 3 ] = { 1, 0, 0 };
@@ -92,7 +90,6 @@ int main() {
 			fill( box, 4000, 1500 );
 			Expect( map.AddReceiver( box.mins, box.maxs ), "the sun is above every box" );
 		}
-		map.Finish();
 		for ( box_t& caster : casters ) {
 			fill( caster, 2500, 2000 );
 			float lowest;
@@ -122,6 +119,104 @@ int main() {
 		}
 	}
 	Expect( inShadow > 1000, "the random worlds have shadowed points" );
+
+	// the same with the ground as a ShadowReceiverGrid: hills, cliffs and a floor
+	int onGround = 0, tight = 0;
+	for ( int world = 0; world < 60; ++world ) {
+		const float sun[ 3 ] = { pick( -90000, 90000 ), pick( -90000, 90000 ), pick( 60000, 120000 ) };
+		const bool parallel = ( world & 1 ) != 0;
+		const float step = world % 5 == 0 ? pick( 800, 1200 ) : pick( 40, 400 ), wave = pick( 400, 3000 ), size = pick( 0, 1500 );
+		const float startX = pick( -30000, 30000 ), startY = pick( -30000, 30000 );
+		auto ground = [&]( float x, float y ) { return size * ( std::sin( x / wave ) + std::cos( y / wave * 0.7f ) ) + ( x > 1000 ? 600.0f : 0.0f ); };
+		std::vector< float > points;	// nine a triangle
+		const int cells = 24;
+		for ( int y = 0; y < cells; ++y ) {
+			for ( int x = 0; x < cells; ++x ) {
+				const float left = startX + x * step, right = startX + ( x + 1 ) * step;
+				const float bottom = startY + y * step, top = startY + ( y + 1 ) * step;
+				const float px[ 4 ] = { left, right, left, right };
+				const float py[ 4 ] = { bottom, bottom, top, top };
+				for ( const int corner : { 0, 1, 2, 2, 1, 3 } ) {
+					points.insert( points.end(), { px[ corner ], py[ corner ], ground( px[ corner ], py[ corner ] ) } );
+				}
+			}
+		}
+		for ( int i = 0; i < 40; ++i ) {
+			// a wall, then a sliver
+			const float x = startX + pick( 0, cells * step ), y = startY + pick( 0, cells * step ), z = ground( x, y );
+			const float alongX = pick( -1000, 1000 ), alongY = pick( -1000, 1000 ), up = pick( -400, 400 ), thin = pick( 0, 0.02f );
+			points.insert( points.end(), { x, y, z, x + alongX, y + alongY, z + up, x + alongX * 0.5f, y + alongY * 0.5f, z + 300.0f } );
+			points.insert( points.end(), { x, y, z, x + alongX, y + alongY, z + up, x + alongX * 0.5f + thin, y + alongY * 0.5f - thin, z + up * 0.5f + thin } );
+		}
+		float mins[ 3 ] = { 1e30f, 1e30f, 1e30f }, maxs[ 3 ] = { -1e30f, -1e30f, -1e30f };
+		for ( size_t i = 0; i < points.size(); ++i ) {
+			mins[ i % 3 ] = std::min( mins[ i % 3 ], points[ i ] );
+			maxs[ i % 3 ] = std::max( maxs[ i % 3 ], points[ i ] );
+		}
+		ShadowReceiverGrid grid;
+		grid.Begin( mins, maxs );
+		for ( size_t i = 0; i < points.size(); i += 9 ) {
+			grid.AddTriangle( &points[ i ], &points[ i + 3 ], &points[ i + 6 ] );
+		}
+		ShadowCutMap map;
+		if ( parallel ) {
+			map.BeginParallel( sun );
+		} else {
+			map.Begin( sun );
+		}
+		Expect( map.AddReceiver( grid ), "the sun is above the ground" );
+		for ( int i = 0; i < 2000; ++i ) {
+			// a point of the ground, and a caster on its way to the light
+			// (the last 80 are the walls and slivers)
+			const size_t triangles = points.size() / 9;
+			const size_t triangle = ( i & 1 ? triangles - 1 - random() % 80 : random() % triangles ) * 9;
+			const float u = pick( 0, 1 ), v = pick( 0, 1 - u ), above = pick( 0, 400 );
+			float point[ 3 ];
+			for ( int axis = 0; axis < 3; ++axis ) {
+				point[ axis ] = points[ triangle + axis ] + u * ( points[ triangle + 3 + axis ] - points[ triangle + axis ] ) +
+					v * ( points[ triangle + 6 + axis ] - points[ triangle + axis ] );
+			}
+			const float share = parallel ? above / sun[ 2 ] : above / ( sun[ 2 ] - point[ 2 ] );
+			box_t caster;
+			for ( int axis = 0; axis < 3; ++axis ) {
+				const float at = point[ axis ] + ( parallel ? sun[ axis ] : sun[ axis ] - point[ axis ] ) * share;
+				caster.mins[ axis ] = at - pick( 0, 100 );
+				caster.maxs[ axis ] = at + pick( 0, 100 );
+			}
+			float lowest;
+			Expect( map.LowestInShadow( caster.mins, caster.maxs, lowest ), "the sun is above every caster" );
+			onGround++;
+			tight += lowest > mins[ 2 ] + 100.0f;
+			if ( point[ 2 ] < lowest ) {
+				std::printf( "FAIL: shadowed ground at z %f, below %f\n", point[ 2 ], lowest );
+				failures++;
+			}
+		}
+	}
+	Expect( tight > onGround / 2, "a caster on a hill is not given the lowest ground" );
+	// a sliver alone, whose plane is mostly rounding
+	for ( int i = 0; i < 20000; ++i ) {
+		const float sun[ 3 ] = { pick( -0.6f, 0.6f ), pick( -0.6f, 0.6f ), 1.0f };
+		const float a[ 3 ] = { pick( -30000, 30000 ), pick( -30000, 30000 ), pick( -3000, 3000 ) };
+		const float b[ 3 ] = { a[ 0 ] + pick( -3000, 3000 ), a[ 1 ] + pick( -3000, 3000 ), a[ 2 ] + pick( -800, 800 ) };
+		float c[ 3 ], mins[ 3 ], maxs[ 3 ], point[ 3 ];
+		const float along = pick( 0, 1 ), at = pick( 0, 1 );
+		for ( int axis = 0; axis < 3; ++axis ) {
+			c[ axis ] = a[ axis ] + ( b[ axis ] - a[ axis ] ) * along + pick( -0.004f, 0.004f );
+			mins[ axis ] = std::min( std::min( a[ axis ], b[ axis ] ), c[ axis ] );
+			maxs[ axis ] = std::max( std::max( a[ axis ], b[ axis ] ), c[ axis ] );
+			point[ axis ] = a[ axis ] + ( b[ axis ] - a[ axis ] ) * at;
+		}
+		ShadowReceiverGrid grid;
+		grid.Begin( mins, maxs );
+		grid.AddTriangle( a, b, c );
+		ShadowCutMap map;
+		map.BeginParallel( sun );
+		const float casterMins[ 3 ] = { point[ 0 ] + sun[ 0 ] * 100 - 5, point[ 1 ] + sun[ 1 ] * 100 - 5, point[ 2 ] + 95 };
+		const float casterMaxs[ 3 ] = { casterMins[ 0 ] + 10, casterMins[ 1 ] + 10, casterMins[ 2 ] + 10 };
+		float lowest;
+		Expect( map.AddReceiver( grid ) && map.LowestInShadow( casterMins, casterMaxs, lowest ) && lowest <= point[ 2 ] + 1.0f, "a sliver in shadow" );
+	}
 
 	// ShadowScreen: an eye at 0, 0, 0 looking along +x, z up, 90 degrees across and down
 	{
@@ -173,7 +268,7 @@ int main() {
 	}
 
 	if ( failures == 0 ) {
-		std::printf( "shadow-cut: all checks passed (%d shadowed points)\n", inShadow );
+		std::printf( "shadow-cut: all checks passed (%d shadowed points, %d on the ground)\n", inShadow, onGround );
 		return 0;
 	}
 	return 1;

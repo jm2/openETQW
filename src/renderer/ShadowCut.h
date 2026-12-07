@@ -10,11 +10,134 @@
 
 /*
 ====================
+ShadowReceiverGrid
+
+Where a large surface is, as squares on the map: how low and how high it goes in each.
+====================
+*/
+class ShadowReceiverGrid {
+public:
+	// mins and maxs are round all of it
+	void Begin( const float newMins[ 3 ], const float newMaxs[ 3 ] ) {
+		const float SQUARE = 128.0f;
+		const int MOST = 128;	// squares a side
+		for ( int axis = 0; axis < 3; ++axis ) {
+			mins[ axis ] = newMins[ axis ];
+			maxs[ axis ] = newMaxs[ axis ];
+		}
+		for ( int axis = 0; axis < 2; ++axis ) {
+			const float length = std::max( maxs[ axis ] - mins[ axis ], 1.0f );
+			side[ axis ] = std::max( SQUARE, length / MOST );
+			squares[ axis ] = std::min( std::max( static_cast< int >( std::ceil( length / side[ axis ] ) ), 1 ), MOST );
+		}
+		low.assign( squares[ 0 ] * squares[ 1 ], 1e30f );
+		high.assign( squares[ 0 ] * squares[ 1 ], -1e30f );
+	}
+
+	void AddTriangle( const float a[ 3 ], const float b[ 3 ], const float c[ 3 ] ) {
+		float triangleMins[ 3 ], triangleMaxs[ 3 ], ab[ 3 ], ac[ 3 ];
+		for ( int axis = 0; axis < 3; ++axis ) {
+			triangleMins[ axis ] = std::min( std::min( a[ axis ], b[ axis ] ), c[ axis ] );
+			triangleMaxs[ axis ] = std::max( std::max( a[ axis ], b[ axis ] ), c[ axis ] );
+			ab[ axis ] = b[ axis ] - a[ axis ];
+			ac[ axis ] = c[ axis ] - a[ axis ];
+		}
+		const float normal[ 3 ] = { ab[ 1 ] * ac[ 2 ] - ab[ 2 ] * ac[ 1 ], ab[ 2 ] * ac[ 0 ] - ab[ 0 ] * ac[ 2 ],
+			ab[ 0 ] * ac[ 1 ] - ab[ 1 ] * ac[ 0 ] };
+		// the plane says little about the heights of a steep one, or of a sliver (it is less
+		// than 0.05 across)
+		const float level = normal[ 2 ] * normal[ 2 ], upright = normal[ 0 ] * normal[ 0 ] + normal[ 1 ] * normal[ 1 ];
+		const float longest = std::max( ab[ 0 ] * ab[ 0 ] + ab[ 1 ] * ab[ 1 ] + ab[ 2 ] * ab[ 2 ],
+			ac[ 0 ] * ac[ 0 ] + ac[ 1 ] * ac[ 1 ] + ac[ 2 ] * ac[ 2 ] );
+		const bool usePlane = level > 0.01f * upright && level + upright > 0.0025f * longest;
+		int from[ 2 ], to[ 2 ];
+		Squares( triangleMins, triangleMaxs, from, to );
+		for ( int y = from[ 1 ]; y <= to[ 1 ]; ++y ) {
+			for ( int x = from[ 0 ]; x <= to[ 0 ]; ++x ) {
+				float bottom = triangleMins[ 2 ], top = triangleMaxs[ 2 ];
+				if ( usePlane && ( from[ 0 ] != to[ 0 ] || from[ 1 ] != to[ 1 ] ) ) {
+					// its plane's heights over the part of its box in this square
+					float squareMins[ 2 ], squareMaxs[ 2 ];
+					Square( x, y, squareMins, squareMaxs );
+					float planeBottom = 1e30f, planeTop = -1e30f;
+					for ( int corner = 0; corner < 4; ++corner ) {
+						const float px = corner & 1 ? std::min( squareMaxs[ 0 ], triangleMaxs[ 0 ] ) : std::max( squareMins[ 0 ], triangleMins[ 0 ] );
+						const float py = corner & 2 ? std::min( squareMaxs[ 1 ], triangleMaxs[ 1 ] ) : std::max( squareMins[ 1 ], triangleMins[ 1 ] );
+						const float z = a[ 2 ] - ( normal[ 0 ] * ( px - a[ 0 ] ) + normal[ 1 ] * ( py - a[ 1 ] ) ) / normal[ 2 ];
+						planeBottom = std::min( planeBottom, z );
+						planeTop = std::max( planeTop, z );
+					}
+					bottom = std::max( bottom, std::min( planeBottom - 1.0f, top ) );
+					top = std::min( top, std::max( planeTop + 1.0f, bottom ) );
+				}
+				float& squareLow = low[ y * squares[ 0 ] + x ];
+				float& squareHigh = high[ y * squares[ 0 ] + x ];
+				squareLow = std::min( squareLow, bottom );
+				squareHigh = std::max( squareHigh, top );
+			}
+		}
+	}
+
+	// calls visit( mins, maxs ) with the box round each part of it in the squares of this one
+	// that goes below a height, which may change on the way
+	template< typename visit_t >
+	void VisitBelow( const float& height, const float boxMins[ 2 ], const float boxMaxs[ 2 ], visit_t&& visit ) const {
+		int from[ 2 ], to[ 2 ];
+		if ( low.empty() || !Squares( boxMins, boxMaxs, from, to ) ) {
+			return;
+		}
+		for ( int y = from[ 1 ]; y <= to[ 1 ]; ++y ) {
+			for ( int x = from[ 0 ]; x <= to[ 0 ]; ++x ) {
+				const int square = y * squares[ 0 ] + x;
+				if ( low[ square ] < height && low[ square ] <= high[ square ] ) {
+					float partMins[ 3 ], partMaxs[ 3 ];
+					Square( x, y, partMins, partMaxs );
+					partMins[ 2 ] = low[ square ];
+					partMaxs[ 2 ] = high[ square ];
+					visit( partMins, partMaxs );
+				}
+			}
+		}
+	}
+
+	float						mins[ 3 ], maxs[ 3 ];
+
+private:
+	// the squares a box touches, with one more each way for the rounding; false if it is
+	// beside them all, and then those nearest it
+	bool Squares( const float* boxMins, const float* boxMaxs, int from[ 2 ], int to[ 2 ] ) const {
+		bool touches = true;
+		for ( int axis = 0; axis < 2; ++axis ) {
+			const float first = std::floor( ( boxMins[ axis ] - mins[ axis ] ) / side[ axis ] - 0.01f );
+			const float last = std::floor( ( boxMaxs[ axis ] - mins[ axis ] ) / side[ axis ] + 0.01f );
+			touches = touches && last >= 0.0f && first < static_cast< float >( squares[ axis ] );
+			from[ axis ] = static_cast< int >( std::min( std::max( first, 0.0f ), squares[ axis ] - 1.0f ) );
+			to[ axis ] = static_cast< int >( std::min( std::max( last, 0.0f ), squares[ axis ] - 1.0f ) );
+		}
+		return touches;
+	}
+
+	// a little more than the square
+	void Square( int x, int y, float squareMins[ 2 ], float squareMaxs[ 2 ] ) const {
+		const int at[ 2 ] = { x, y };
+		for ( int axis = 0; axis < 2; ++axis ) {
+			const float margin = side[ axis ] * 0.02f;
+			squareMins[ axis ] = mins[ axis ] + at[ axis ] * side[ axis ] - margin;
+			squareMaxs[ axis ] = mins[ axis ] + ( at[ axis ] + 1 ) * side[ axis ] + margin;
+		}
+	}
+
+	float						side[ 2 ];
+	int							squares[ 2 ];
+	std::vector< float >		low, high;	// low is above high in a square without any
+};
+
+/*
+====================
 ShadowCutMap
 
-A coarse map, as seen from a light above the world, of the lowest surface it lights along
-each ray.  A caster's volume can end below the lowest lit surface on the rays the caster
-is on: there is nothing further down for it to shade.  Most of an
+Everything the sun lights, to find the lowest of it in a caster's shadow.  The caster's
+volume can end below that: there is nothing further down for it to shade.  Most of an
 endless volume is underground, and drawing that took half the frame with 4x MSAA on an
 Apple M1 Max.
 
@@ -29,8 +152,6 @@ its distance below it; for parallel rays, where the ray through the point crosse
 */
 class ShadowCutMap {
 public:
-	static const int	SIZE = 128;
-
 	// for a light at a point
 	void Begin( const float lightOrigin[ 3 ] ) {
 		Begin( lightOrigin, false );
@@ -52,53 +173,54 @@ public:
 		return true;
 	}
 
-	void Finish() {
-		cells.assign( SIZE * SIZE, Nothing() );
-		for ( int i = 0; i < 4; ++i ) {
-			all.v[ i ] = 0.0f;
+	// a large surface, which has to stay as it is until the last LowestInShadow
+	bool AddReceiver( const ShadowReceiverGrid& grid ) {
+		largeReceiver_t receiver;
+		if ( !Project( grid.mins, grid.maxs, receiver.range ) ) {
+			return false;
 		}
-		if ( receivers.empty() ) {
-			return;
-		}
-		all = receivers[ 0 ].range;
-		for ( const receiver_t& receiver : receivers ) {
-			for ( int axis = 0; axis < 2; ++axis ) {
-				all.v[ axis ] = std::min( all.v[ axis ], receiver.range.v[ axis ] );
-				all.v[ axis + 2 ] = std::max( all.v[ axis + 2 ], receiver.range.v[ axis + 2 ] );
-			}
-		}
-		for ( const receiver_t& receiver : receivers ) {
-			int from[ 2 ], to[ 2 ];
-			Cells( receiver.range, 0.0f, from, to );
-			for ( int y = from[ 1 ]; y <= to[ 1 ]; ++y ) {
-				for ( int x = from[ 0 ]; x <= to[ 0 ]; ++x ) {
-					float& cell = cells[ y * SIZE + x ];
-					cell = std::min( cell, receiver.lowest );
-				}
-			}
-		}
+		receiver.grid = &grid;
+		largeReceivers.push_back( receiver );
+		return true;
 	}
 
 	// The lowest lit z in the shadow of a world-space box, or Nothing(); false if the
 	// light is not above the box.
 	bool LowestInShadow( const float mins[ 3 ], const float maxs[ 3 ], float& lowest ) const {
 		lowest = Nothing();
+		float grownMins[ 3 ], grownMaxs[ 3 ];	// for the rounding
+		for ( int axis = 0; axis < 3; ++axis ) {
+			grownMins[ axis ] = mins[ axis ] - 1.0f;
+			grownMaxs[ axis ] = maxs[ axis ] + 1.0f;
+		}
 		range_t range;
-		if ( !Project( mins, maxs, range ) ) {
+		if ( !Project( grownMins, grownMaxs, range ) ) {
 			return false;
 		}
-		for ( int axis = 0; axis < 2; ++axis ) {
-			if ( range.v[ axis ] > all.v[ axis + 2 ] || range.v[ axis + 2 ] < all.v[ axis ] ) {
-				return true;
+		for ( const receiver_t& receiver : receivers ) {
+			if ( receiver.lowest < lowest && Overlap( range, receiver.range ) ) {
+				lowest = receiver.lowest;
 			}
 		}
-		int from[ 2 ], to[ 2 ];
-		// one cell more on each side, for the rounding
-		Cells( range, 1.0f, from, to );
-		for ( int y = from[ 1 ]; y <= to[ 1 ]; ++y ) {
-			for ( int x = from[ 0 ]; x <= to[ 0 ]; ++x ) {
-				lowest = std::min( lowest, cells[ y * SIZE + x ] );
+		for ( const largeReceiver_t& receiver : largeReceivers ) {
+			const ShadowReceiverGrid& grid = *receiver.grid;
+			if ( grid.mins[ 2 ] >= lowest || !Overlap( range, receiver.range ) ) {
+				continue;
 			}
+			// where the rays are between its highest and its lowest
+			float columnMins[ 2 ], columnMaxs[ 2 ];
+			for ( int axis = 0; axis < 2; ++axis ) {
+				const float ends[ 4 ] = { Along( range.v[ axis ], axis, grid.mins[ 2 ] ), Along( range.v[ axis ], axis, grid.maxs[ 2 ] ),
+					Along( range.v[ axis + 2 ], axis, grid.mins[ 2 ] ), Along( range.v[ axis + 2 ], axis, grid.maxs[ 2 ] ) };
+				columnMins[ axis ] = *std::min_element( ends, ends + 4 );
+				columnMaxs[ axis ] = *std::max_element( ends, ends + 4 );
+			}
+			grid.VisitBelow( lowest, columnMins, columnMaxs, [&]( const float* partMins, const float* partMaxs ) {
+				range_t part;
+				if ( !Project( partMins, partMaxs, part ) || Overlap( range, part ) ) {
+					lowest = partMins[ 2 ];
+				}
+			} );
 		}
 		return true;
 	}
@@ -114,10 +236,20 @@ private:
 		}
 		parallel = parallelRays;
 		receivers.clear();
-		cells.clear();
+		largeReceivers.clear();
 	}
 
 	struct receiver_t { range_t range; float lowest; };
+	struct largeReceiver_t { range_t range; const ShadowReceiverGrid* grid; };
+
+	static bool Overlap( const range_t& a, const range_t& b ) {
+		return a.v[ 0 ] <= b.v[ 2 ] && a.v[ 2 ] >= b.v[ 0 ] && a.v[ 1 ] <= b.v[ 3 ] && a.v[ 3 ] >= b.v[ 1 ];
+	}
+
+	// where a ray is at a height
+	float Along( float ray, int axis, float z ) const {
+		return parallel ? ray + light[ axis ] / light[ 2 ] * z : light[ axis ] + ray * ( light[ 2 ] - z );
+	}
 
 	// the rays a box is on; false unless the light is well above it
 	bool Project( const float mins[ 3 ], const float maxs[ 3 ], range_t& range ) const {
@@ -157,22 +289,10 @@ private:
 		return true;
 	}
 
-	// The cells a range touches, with margin more on each side.
-	void Cells( const range_t& range, float margin, int from[ 2 ], int to[ 2 ] ) const {
-		for ( int axis = 0; axis < 2; ++axis ) {
-			const float size = std::max( all.v[ axis + 2 ] - all.v[ axis ], 1e-6f );
-			const float first = ( range.v[ axis ] - all.v[ axis ] ) / size * SIZE;
-			const float last = ( range.v[ axis + 2 ] - all.v[ axis ] ) / size * SIZE;
-			from[ axis ] = static_cast< int >( std::min( std::max( std::floor( first ) - margin, 0.0f ), SIZE - 1.0f ) );
-			to[ axis ] = static_cast< int >( std::min( std::max( std::floor( last ) + margin, 0.0f ), SIZE - 1.0f ) );
-		}
-	}
-
 	float						light[ 3 ];		// where it is, or the direction to it
 	bool						parallel;
-	range_t						all;
 	std::vector< receiver_t >	receivers;
-	std::vector< float >		cells;
+	std::vector< largeReceiver_t > largeReceivers;
 };
 
 /*

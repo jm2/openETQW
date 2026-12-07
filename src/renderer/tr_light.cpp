@@ -2151,16 +2151,15 @@ namespace {
 		int						lastUsedFrame;
 	};
 	std::unordered_map< interactionCacheKey_t, shadowVolumeCacheEntry_t, interactionCacheKeyHash_t > shadowVolumeCache;
-	// What one surface adds to the sun's ShadowCutMap: world-space boxes around its parts,
-	// as a map's ground is in pieces thousands of units wide and high.  Kept as the
-	// interactions are.
+	// What one large surface adds to the sun's ShadowCutMap, as a map's ground is in pieces
+	// thousands of units wide and high.  Kept as the interactions are.
 	struct shadowReceiverCacheEntry_t {
 		float					modelMatrix[ 16 ];
 		const idDrawVert*		verts;
 		const glIndex_t*		indexes;
 		int						numVerts;
 		int						numIndexes;
-		idList< idBounds >		boxes;
+		ShadowReceiverGrid		grid;
 		int						lastUsedFrame;
 	};
 	std::unordered_map< interactionCacheKey_t, shadowReceiverCacheEntry_t, interactionCacheKeyHash_t > shadowReceiverCache;
@@ -2595,51 +2594,15 @@ namespace {
 		return true;
 	}
 
-	// World-space boxes around a surface's triangles, by where they are on the map.
-	void BuildReceiverBoxes( const srfTriangles_t* geo, const float modelMatrix[ 16 ], const idBounds& world, idList< idBounds >& boxes ) {
-		const float CELL = 512.0f;
-		const int MAX_CELLS = 64;	// a side
-		boxes.SetNum( 0, false );
-		const float cellX = Max( CELL, ( world[ 1 ].x - world[ 0 ].x ) / MAX_CELLS );
-		const float cellY = Max( CELL, ( world[ 1 ].y - world[ 0 ].y ) / MAX_CELLS );
-		const int cols = idMath::ClampInt( 1, MAX_CELLS, idMath::Ftoi( ( world[ 1 ].x - world[ 0 ].x ) / cellX ) + 1 );
-		const int rows = idMath::ClampInt( 1, MAX_CELLS, idMath::Ftoi( ( world[ 1 ].y - world[ 0 ].y ) / cellY ) + 1 );
-		std::vector< idBounds > cells( cols * rows );
-		for ( idBounds& cell : cells ) {
-			cell.Clear();
-		}
+	void BuildReceiverGrid( const srfTriangles_t* geo, const float modelMatrix[ 16 ], const idBounds& world, ShadowReceiverGrid& grid ) {
+		grid.Begin( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr() );
 		for ( int i = 0; i + 2 < geo->numIndexes; i += 3 ) {
 			if ( geo->indexes[ i ] >= geo->numVerts || geo->indexes[ i + 1 ] >= geo->numVerts || geo->indexes[ i + 2 ] >= geo->numVerts ) continue;
-			idBounds triangle;
-			triangle.Clear();
+			idVec3 corners[ 3 ];
 			for ( int corner = 0; corner < 3; ++corner ) {
-				triangle.AddPoint( LocalPointToWorld( modelMatrix, geo->verts[ geo->indexes[ i + corner ] ].xyz ) );
+				corners[ corner ] = LocalPointToWorld( modelMatrix, geo->verts[ geo->indexes[ i + corner ] ].xyz );
 			}
-			const int x0 = idMath::ClampInt( 0, cols - 1, idMath::Ftoi( ( triangle[ 0 ].x - world[ 0 ].x ) / cellX ) );
-			const int x1 = idMath::ClampInt( 0, cols - 1, idMath::Ftoi( ( triangle[ 1 ].x - world[ 0 ].x ) / cellX ) );
-			const int y0 = idMath::ClampInt( 0, rows - 1, idMath::Ftoi( ( triangle[ 0 ].y - world[ 0 ].y ) / cellY ) );
-			const int y1 = idMath::ClampInt( 0, rows - 1, idMath::Ftoi( ( triangle[ 1 ].y - world[ 0 ].y ) / cellY ) );
-			if ( x0 == x1 && y0 == y1 ) {
-				cells[ y0 * cols + x0 ].AddBounds( triangle );
-				continue;
-			}
-			for ( int y = y0; y <= y1; ++y ) {
-				for ( int x = x0; x <= x1; ++x ) {
-					// the part of the triangle's box in this cell; the outer cells take what
-					// rounding leaves outside
-					idBounds part = triangle;
-					if ( x > x0 ) part[ 0 ].x = Max( part[ 0 ].x, world[ 0 ].x + x * cellX );
-					if ( x < x1 ) part[ 1 ].x = Min( part[ 1 ].x, world[ 0 ].x + ( x + 1 ) * cellX );
-					if ( y > y0 ) part[ 0 ].y = Max( part[ 0 ].y, world[ 0 ].y + y * cellY );
-					if ( y < y1 ) part[ 1 ].y = Min( part[ 1 ].y, world[ 0 ].y + ( y + 1 ) * cellY );
-					cells[ y * cols + x ].AddBounds( part );
-				}
-			}
-		}
-		for ( const idBounds& cell : cells ) {
-			if ( !cell.IsCleared() ) {
-				boxes.Append( cell );
-			}
+			grid.AddTriangle( corners[ 0 ].ToFloatPtr(), corners[ 1 ].ToFloatPtr(), corners[ 2 ].ToFloatPtr() );
 		}
 	}
 
@@ -2697,12 +2660,9 @@ namespace {
 			entry.numVerts = geo->numVerts;
 			entry.numIndexes = geo->numIndexes;
 			memcpy( entry.modelMatrix, space->modelMatrix, sizeof( entry.modelMatrix ) );
-			BuildReceiverBoxes( geo, space->modelMatrix, world, entry.boxes );
+			BuildReceiverGrid( geo, space->modelMatrix, world, entry.grid );
 		}
-		for ( int i = 0; i < entry.boxes.Num(); ++i ) {
-			if ( !shadowCutMap.AddReceiver( entry.boxes[ i ][ 0 ].ToFloatPtr(), entry.boxes[ i ][ 1 ].ToFloatPtr() ) ) return false;
-		}
-		return true;
+		return shadowCutMap.AddReceiver( entry.grid );
 	}
 
 	// Ends each of the sun's shadow volumes below everything lit in it (ShadowCut.h has
@@ -2732,7 +2692,6 @@ namespace {
 				if ( surface->geo != NULL && surface->space != NULL && !AddShadowReceiver( surface, light, view ) ) return;
 			}
 		}
-		shadowCutMap.Finish();
 		drawSurf_s* const shadows[ 2 ] = { light->localShadows, light->globalShadows };
 		for ( int list = 0; list < 2; ++list ) {
 			for ( drawSurf_s* shadow = shadows[ list ]; shadow != NULL; shadow = shadow->nextOnLight ) {
@@ -2747,8 +2706,10 @@ namespace {
 				const float cut = Min( lowest, world[ 0 ].z ) - 16.0f;
 				// An animated model's rear cap is half its triangles, one over another, and uncut
 				// they all meet at one point on the screen: the cut has to save more than that.
+				// It does if it is not deep.
 				const renderEntity_t* entity = shadow->space->entityDef;
-				if ( entity != NULL && entity->hModel != NULL && entity->hModel->IsDynamicModel() != DM_STATIC ) {
+				if ( entity != NULL && entity->hModel != NULL && entity->hModel->IsDynamicModel() != DM_STATIC &&
+						world[ 0 ].z - cut > 512.0f ) {
 					const ShadowScreen::share_t ends = ShadowScreen::Share( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(),
 						lightVector.ToFloatPtr(), parallel, cut, worldToClip );
 					const ShadowScreen::share_t endless = ShadowScreen::Share( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(),
