@@ -1599,7 +1599,7 @@ if build_engine and build_dedicated
     args: [
       meson.project_source_root() / 'tests' / 'test_shadow_cut.py',
       '--client-binary', campaign_client,
-      '--port', '29918',
+      '--port', '29912',
       '--log-dir', meson.project_build_root() / 'meson-logs' / 'shadow-cut-picture',
     ],
     env: client_test_env,

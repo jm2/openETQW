@@ -56,7 +56,7 @@ def difference(a: Path, b: Path) -> float:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--client-binary")
-    ap.add_argument("--port", type=int, default=29918)
+    ap.add_argument("--port", type=int, default=29912)
     ap.add_argument("--log-dir")
     args = ap.parse_args()
     try:
