@@ -9,6 +9,7 @@ the frames compared differ only in the cvar.  Of the pixels, counted as differen
   S0 two frames with r_vkShadowCut 1 differ by at most 0.5%, or S1 would mean little
   S1 r_vkShadowCut 1 and 0 differ by no more than those two do, plus 0.1%
   S2 r_shadows 1 and 0 differ by at least 1%: there are shadows to compare (#477)
+  S3 the client's count of cut volumes, printed as it exits, is not 0
 The screenshots show retail content and are deleted with the test's temporary directory.
 
 Usage: test_shadow_cut.py [--client-binary PATH] [--port N] [--log-dir DIR]
@@ -18,6 +19,7 @@ Exit status: 0 pass, 1 fail, 77 skip (no client binary or retail data).
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import time
 from pathlib import Path
@@ -122,6 +124,9 @@ def main() -> int:
         finally:
             code = gfx.quit()
         expect(code == 0, f"the client exits 0 (exit {code})")
+        counts = [m.group(1) for line in gfx.snapshot()
+                  if (m := re.search(r"Vulkan shadow volumes: .* (\d+) cut$", line.text.strip()))]
+        expect(bool(counts) and int(counts[-1]) > 0, f"S3 volumes were cut ({counts[-1] if counts else 'no count'})")
 
     if failures:
         print(f"FAIL: {len(failures)} check(s) failed")

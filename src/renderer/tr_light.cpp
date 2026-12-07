@@ -1746,7 +1746,8 @@ namespace {
 		unsigned long long volumes;
 		unsigned long long indexes;
 		unsigned long long offView;		// volumes of casters the view culled (#128)
-	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0 };
+		unsigned long long cut;			// the sun's that end below everything lit in them (#475)
+	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0, 0 };
 	idList< idRenderModel* > frontEndDynamicModels;
 	struct ambientSurfaceCandidate_t {
 		viewEntity_s*			space;
@@ -2647,6 +2648,10 @@ namespace {
 		}
 		idBounds world;
 		if ( !SurfaceWorldBounds( geo, space, world ) ) return false;
+		if ( geo->hardwareSkinnedSurface ) {
+			// its bounds are its animation's, and the game also moves joints itself (a turret)
+			world.ExpandSelf( 64.0f );
+		}
 		const idVec3 size = world[ 1 ] - world[ 0 ];
 		if ( ( size.x <= 1024.0f && size.y <= 1024.0f ) || !IsFileOrWorldModel( space ) ||
 				geo->verts == NULL || geo->indexes == NULL || geo->numIndexes < 3 ||
@@ -2710,6 +2715,7 @@ namespace {
 				// with nothing lit in it, it can end at its caster
 				shadow->shadowCut = Min( lowest, world[ 0 ].z ) - 16.0f;
 				shadow->dsFlags |= DSF_SHADOW_CUT;
+				shadowVolumeStats.cut++;
 			}
 		}
 	}
@@ -3974,10 +3980,10 @@ void R_PrintInteractionCacheMetrics() {
 		interactionCacheStats.hits, interactionCacheStats.misses,
 		cached > 0 ? 100.0 * interactionCacheStats.hits / cached : 0.0,
 		interactionCacheStats.uncached, static_cast< unsigned int >( interactionCache.size() ) );
-	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached\n",
+	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached, %llu cut\n",
 		shadowVolumeStats.volumes, shadowVolumeStats.depthFail, shadowVolumeStats.offView, shadowVolumeStats.hits, shadowVolumeStats.built,
 		shadowVolumeStats.silBuilds, shadowVolumeStats.volumes > 0 ? static_cast< double >( shadowVolumeStats.indexes ) / shadowVolumeStats.volumes : 0.0,
-		static_cast< unsigned int >( shadowVolumeCache.size() ) );
+		static_cast< unsigned int >( shadowVolumeCache.size() ), shadowVolumeStats.cut );
 }
 
 void R_RemoveUnecessaryViewLights() {
