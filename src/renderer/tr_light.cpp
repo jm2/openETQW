@@ -2569,19 +2569,6 @@ namespace {
 				( space->entityDef->hModel == space->model && space->model->IsReloadable() ) );
 	}
 
-	// A world-space box around a shadow volume's caster; false if it is not known.  The
-	// bounds of a model that moves need not hold its pose, so its vertexes are measured.
-	bool CasterWorldBounds( const drawSurf_s* shadow, idBounds& world ) {
-		const srfTriangles_t* geo = shadow->geo;
-		if ( IsFileOrWorldModel( shadow->space ) ) return SurfaceWorldBounds( geo, shadow->space, world );
-		if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
-		world.Clear();
-		for ( int i = 0; i < geo->numVerts; ++i ) {
-			world.AddPoint( LocalPointToWorld( shadow->space->modelMatrix, geo->verts[ i ].xyz ) );
-		}
-		return true;
-	}
-
 	// World-space boxes around a surface's triangles, by where they are on the map.
 	void BuildReceiverBoxes( const srfTriangles_t* geo, const float modelMatrix[ 16 ], const idBounds& world, idList< idBounds >& boxes ) {
 		const float CELL = 512.0f;
@@ -2707,8 +2694,10 @@ namespace {
 			for ( drawSurf_s* shadow = shadows[ list ]; shadow != NULL; shadow = shadow->nextOnLight ) {
 				idBounds world;
 				float lowest;
-				// (a volume is drawn once, not per instance)
-				if ( shadow->space->numInsts > 0 || !CasterWorldBounds( shadow, world ) ||
+				// (a volume is drawn once, not per instance.)  A moving model's is not cut: the
+				// rear cap of so many triangles costs more than the cut saves.
+				if ( shadow->space->numInsts > 0 || !IsFileOrWorldModel( shadow->space ) ||
+						!SurfaceWorldBounds( shadow->geo, shadow->space, world ) ||
 						!shadowCutMap.LowestInShadow( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(), lowest ) ) {
 					continue;
 				}
