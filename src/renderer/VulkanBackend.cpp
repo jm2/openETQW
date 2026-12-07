@@ -11737,7 +11737,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	}
 }
 
-static void EndVulkanOverlayPass( sdVulkanBackendState& state );
+static bool EndVulkanOverlayPass( sdVulkanBackendState& state );
 
 void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 	if ( state == NULL || state->worldPipeline == VK_NULL_HANDLE || view == NULL ) {
@@ -11753,7 +11753,9 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 	if ( !state->frameActive && !BeginFrame( 0, 0 ) ) {
 		return;
 	}
-	EndVulkanOverlayPass( *state );
+	if ( !EndVulkanOverlayPass( *state ) ) {
+		return;
+	}
 	// the postprocess glow later in the frame takes this view's parameters, as
 	// OpenGL's render bindings do (a GUI world without an atmosphere keeps them)
 	if ( view->atmosphere != NULL ) {
@@ -13482,9 +13484,13 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 // Back to the main pass from the overlay pass, for a view drawn over the GUI (the limbo
 // menu's player model): the picture so far goes into the multisampled image.  The depth is
 // the scene's, as if there had been no overlay pass.
-static void EndVulkanOverlayPass( sdVulkanBackendState& state ) {
-	if ( !state.overlayPass || !CopyCurrentRender( state, false ) ) {
-		return;
+// False if it could not.
+static bool EndVulkanOverlayPass( sdVulkanBackendState& state ) {
+	if ( !state.overlayPass ) {
+		return true;
+	}
+	if ( !CopyCurrentRender( state, false ) ) {
+		return false;
 	}
 	state.overlayPass = false;
 	sdVulkanFrame& frame = state.frames[ state.frameIndex ];
@@ -13502,6 +13508,9 @@ static void EndVulkanOverlayPass( sdVulkanBackendState& state ) {
 	};
 	DrawGlowTriangle( state, frame.commandBuffer, state.glowScreenPipeline,
 		state.glowDescriptorSets[ 3 ], state.extent.width, state.extent.height, pushConstants, 24 );
+	// the glow's pipeline has no dynamic depth bias, and DrawView takes it to be set to 0
+	state.CmdSetDepthBias( frame.commandBuffer, 0.0f, 0.0f, 0.0f );
+	return true;
 }
 
 // guis/postprocess's postprocess/glow material (#233).  Retail's stages:
