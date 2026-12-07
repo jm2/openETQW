@@ -1749,7 +1749,8 @@ namespace {
 		unsigned long long indexes;
 		unsigned long long offView;		// volumes of casters the view culled (#128)
 		unsigned long long cut;			// the sun's that end below everything lit in them (#475)
-	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0, 0 };
+		unsigned long long baked;		// the sun's from the map (#485)
+	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 	idList< idRenderModel* > frontEndDynamicModels;
 	struct ambientSurfaceCandidate_t {
 		viewEntity_s*			space;
@@ -3132,6 +3133,104 @@ namespace {
 		return !PointsOutsideView( points, view );
 	}
 
+	idCVar r_vkBakedShadows( "r_vkBakedShadows", "1", CVAR_RENDERER | CVAR_BOOL,
+		"draw the sun's shadows of the world and the static entities from the volumes in the map, as retail does" );
+
+	// Whether the map has shadow volumes for this light (#485): for the sun, where the
+	// volumes' rays are its rays.
+	bool LightShadowsBaked( const viewLight_s* light ) {
+		const idRenderWorldLocal* world = RB_GetDrawWorld();
+		if ( !r_vkBakedShadows.GetBool() || !R_UseVulkanBackend() || world == NULL || world->BackendNumBakedShadows() == 0 ||
+				!light->lightDef->flags.atmosphereLight || !IsParallelLight( light ) || light->lightDef->mapId == 0 ) {
+			return false;
+		}
+		const int baked = world->BackendFindBakedShadow( light->lightDef->mapId, 0 );
+		return baked >= 0 && world->BackendBakedShadow( baked ).direction * light->globalLightDirection > 0.9999f;
+	}
+
+	// whether the map has an entity's, or the world's
+	bool EntityShadowBaked( const renderEntity_t* entity, const viewLight_s* light ) {
+		if ( entity == NULL ) return true;
+		return entity->mapId != 0 && entity->hModel != NULL && entity->callback == NULL &&
+			entity->hModel->IsDynamicModel() == DM_STATIC &&
+			RB_GetDrawWorld()->BackendFindBakedShadow( light->lightDef->mapId, entity->mapId ) >= 0;
+	}
+
+	bool SpaceShadowBaked( const viewEntity_s* space, const viewLight_s* light ) {
+		if ( space == NULL || !LightShadowsBaked( light ) ) return false;
+		viewEntity_s* mutableSpace = const_cast< viewEntity_s* >( space );
+		if ( space->shadowBaked == viewEntity_s::BAKED_UNKNOWN ) {
+			mutableSpace->shadowBaked = EntityShadowBaked( space->entityDef, light ) ?
+				viewEntity_s::BAKED_YES : viewEntity_s::BAKED_NO;
+		}
+		return space->shadowBaked == viewEntity_s::BAKED_YES;
+	}
+
+	bool AddBakedShadow( int index, viewLight_s* light, const viewDef_s* view ) {
+		bool added = false;
+		for ( ; index >= 0; index = view->renderWorld->BackendNextBakedShadow( index ) ) {
+			const bakedShadow_t& baked = view->renderWorld->BackendBakedShadow( index );
+			// it ends where its bounds do, so out of view it shades nothing in view
+			if ( R_CullLocalBoxToViewdef( baked.bounds, view->worldSpace.modelMatrix, view ) ) continue;
+			drawSurf_s source;
+			memset( &source, 0, sizeof( source ) );
+			source.geo = baked.volume;
+			source.space = &view->worldSpace;
+			source.scissorRect = light->scissorRect;
+			// with room for the near plane
+			idBounds inside = baked.bounds;
+			inside.ExpandSelf( 16.0f );
+			if ( inside.ContainsPoint( view->renderView.vieworg ) ) {
+				source.dsFlags = DSF_VIEW_INSIDE_SHADOW;
+				shadowVolumeStats.depthFail++;
+			}
+			drawSurf_s* shadow = AllocInteractionSurface( &source );
+			drawSurf_s*& head = baked.entity != 0 ? light->localShadows : light->globalShadows;
+			shadow->nextOnLight = head;
+			head = shadow;
+			shadowVolumeStats.volumes++;
+			shadowVolumeStats.baked++;
+			shadowVolumeStats.indexes += baked.volume->numIndexes;
+			added = true;
+		}
+		return added;
+	}
+
+	// The sun's shadows that the map has: the world's, and those of the static entities that
+	// would cast one now.
+	bool AddBakedShadows( viewLight_s* light, const viewDef_s* view ) {
+		if ( !LightShadowsBaked( light ) ) return false;
+		idRenderWorldLocal* world = view->renderWorld;
+		const int sun = light->lightDef->mapId;
+		bool added = AddBakedShadow( world->BackendFindBakedShadow( sun, 0 ), light, view );
+		for ( int entityIndex = 0; entityIndex < world->BackendNumEntityDefs(); ++entityIndex ) {
+			const renderEntity_t* entity = world->BackendEntityDef( entityIndex );
+			if ( entity == NULL || entity->mapId == 0 || !EntityShadowBaked( entity, light ) || !OffViewEntityCasts( entity ) ||
+					entity->drawSpec > com_gpuSpec.GetInteger() ) {
+				continue;
+			}
+			const int viewID = view->renderView.viewID;
+			if ( ( entity->suppressSurfaceInViewID != 0 && entity->suppressSurfaceInViewID == viewID ) ||
+					( entity->allowSurfaceInViewID != 0 && entity->allowSurfaceInViewID != viewID ) ||
+					( entity->suppressShadowInViewID != 0 && entity->suppressShadowInViewID == viewID ) ||
+					( entity->suppressShadowInLightID != 0 && entity->suppressShadowInLightID == light->lightDef->lightId ) ) {
+				continue;
+			}
+			if ( entity->maxVisDist > 0 && r_useMaxVisDist.GetInteger() > 0 ) {
+				// not drawn at this distance, as EntityVisibleBeforeSnapshot
+				const int maxVisDist = r_useMaxVisDist.GetInteger() > 1 ? r_useMaxVisDist.GetInteger() : entity->maxVisDist;
+				const idBounds bounds = !entity->bounds.IsCleared() ? entity->bounds : entity->hModel->Bounds( entity );
+				const idVec3 center = bounds.IsCleared() ? vec3_origin : bounds.GetCenter();
+				if ( !R_DistanceVisibility( entity->origin + center, maxVisDist, entity->minVisDist, view ) ) continue;
+			}
+			float modelMatrix[ 16 ];
+			SetEntityMatrix( entity, modelMatrix );
+			if ( !EntityShadowInRange( entity, light, modelMatrix, view ) ) continue;
+			added |= AddBakedShadow( world->BackendFindBakedShadow( sun, entity->mapId ), light, view );
+		}
+		return added;
+	}
+
 	// The shadow of one surface in view, linked into the light; false if it casts none.
 	bool AddViewShadow( const drawSurf_s* surface, viewLight_s* light, const viewDef_s* view ) {
 		// frameAlloced geometry is one frame of imposter card (#315).  The card
@@ -3141,6 +3240,7 @@ namespace {
 		// card shadow over the real one -- plainest on OpenGL, where the card
 		// itself is not drawn.  A card casts no shadow of its own.
 		if ( surface->geo == NULL || surface->geo->frameAlloced || !MaterialCastsFromLight( surface->material, light ) ) return false;
+		if ( SpaceShadowBaked( surface->space, light ) ) return false;	// AddBakedShadows has it
 		// no volume for entities that cast none (noShadow; a view weapon's depth hack
 		// implies it, RenderWorld.h) or are drawn in another depth range (a model depth
 		// hack): their volumes would not meet the world's depth
@@ -3176,6 +3276,7 @@ namespace {
 		for ( int groupIndex = 0; groupIndex < offViewGroups.Num(); ++groupIndex ) {
 			const offViewCasterGroup_t& group = offViewGroups[ groupIndex ];
 			if ( group.wholeArea && light->lightDef->flags.atmosphereLight ) continue;
+			if ( SpaceShadowBaked( group.space, light ) ) continue;
 			const viewEntity_s* space = group.space;
 			const renderEntity_t* entity = space->entityDef;
 			if ( entity != NULL && ( ( entity->suppressShadowInViewID != 0 &&
@@ -4016,6 +4117,9 @@ void R_AddLightSurfaces() {
 				hadCaster = true;
 			}
 		}
+		if ( shadowLight && AddBakedShadows( light, view ) ) {
+			hadCaster = true;
+		}
 		if ( R_UseVulkanBackend() ) {
 			RENDER_METRIC_SCOPE( "Cut sun shadows" );
 			CutSunShadows( light, view );
@@ -4042,10 +4146,10 @@ void R_PrintInteractionCacheMetrics() {
 		interactionCacheStats.hits, interactionCacheStats.misses,
 		cached > 0 ? 100.0 * interactionCacheStats.hits / cached : 0.0,
 		interactionCacheStats.uncached, static_cast< unsigned int >( interactionCache.size() ) );
-	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached, %llu cut\n",
+	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached, %llu baked, %llu cut\n",
 		shadowVolumeStats.volumes, shadowVolumeStats.depthFail, shadowVolumeStats.offView, shadowVolumeStats.hits, shadowVolumeStats.built,
 		shadowVolumeStats.silBuilds, shadowVolumeStats.volumes > 0 ? static_cast< double >( shadowVolumeStats.indexes ) / shadowVolumeStats.volumes : 0.0,
-		static_cast< unsigned int >( shadowVolumeCache.size() ), shadowVolumeStats.cut );
+		static_cast< unsigned int >( shadowVolumeCache.size() ), shadowVolumeStats.baked, shadowVolumeStats.cut );
 }
 
 void R_RemoveUnecessaryViewLights() {

@@ -8,6 +8,8 @@
 #include "RenderWorld.h"
 #include "PortalFlood.h"
 
+#include <unordered_map>
+
 extern glconfig_t glConfig;
 
 // The binary proc BSP stores only a separating plane and two child numbers
@@ -22,6 +24,15 @@ struct portalAreaState_t {
 	portalAreaState_t() : portalFlags( 0 ), ambientCubeMap( NULL ) {}
 	int portalFlags;
 	const sdDeclAmbientCubeMap* ambientCubeMap;
+};
+
+// A shadow volume of the sun's from the map (#485): the world's, or a static entity's.
+struct bakedShadow_t {
+	int				sun;		// renderLight_t::mapId
+	int				entity;		// renderEntity_t::mapId, or 0 for the world
+	idVec3			direction;	// the sun's rays'
+	idBounds		bounds;
+	srfTriangles_t*	volume;		// in world space
 };
 
 struct bseEffectState_t;
@@ -135,6 +146,7 @@ public:
 	bool ParseNodes_Binary( idFile* file );
 	bool ParseInterAreaPortals_Binary( idFile* file );
 	bool ParseMegatextureInfo_Binary( idFile* file );
+	bool ParseShadowModel_Binary( idFile* file );
 
 	// Back-end view access.  The retail front end handed drawSurf/viewLight
 	// chains to draw_common.cpp; these narrow accessors preserve ownership of
@@ -163,6 +175,12 @@ public:
 	void BackendSetSun( const idVec3& origin );
 	bool BackendSunInArea( int area ) const;
 	bool BackendSunInBox( const idBounds& bounds ) const;
+	// the map's baked shadows
+	int BackendNumBakedShadows() const { return bakedShadows.Num(); }
+	const bakedShadow_t& BackendBakedShadow( int index ) const { return bakedShadows[ index ]; }
+	// The first of a sun's for an entity (0 for the world), or -1; then each one's next.
+	int BackendFindBakedShadow( int sun, int entity ) const;
+	int BackendNextBakedShadow( int index ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMap() const { return ambientCubeMap; }
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForArea( int areaNum ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForModel( idRenderModel* model ) const;
@@ -174,6 +192,7 @@ private:
 	friend class idMegaTexture;
 
 	void Clear();
+	void ClearBakedShadows();
 	void ClearTrace( modelTrace_t &trace, const idVec3 &end ) const;
 
 	idStr mapName;
@@ -192,6 +211,9 @@ private:
 	const sdDeclAmbientCubeMap* ambientCubeMap;
 	idList< portalAreaState_t > portalAreas;
 	idList< areaNode_t > areaNodes;
+	idList< bakedShadow_t > bakedShadows;
+	std::unordered_map< unsigned long long, int > bakedShadowHeads;	// by sun and entity
+	std::vector< int > bakedShadowNext;
 	PortalFlood portalFlood;
 	PortalFlood::Sight viewSight;
 	int sunArea;						// -1: the sun is everywhere
