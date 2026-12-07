@@ -11590,6 +11590,14 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	pushConstants[ 19 ] = 1.0f;
 	pushConstants[ 20 ] = 1.0f;
 	pushConstants[ 25 ] = 1.0f;
+	if ( stage != NULL && stage->diffuseTextureMatrix != NULL && surface->materialRegisters != NULL ) {
+		// where the base pass drew the texture (#499)
+		const int ( *matrix )[ 3 ] = stage->diffuseTextureMatrix->matrix;
+		for ( int column = 0; column < 3; ++column ) {
+			pushConstants[ 20 + column ] = surface->materialRegisters[ matrix[ 0 ][ column ] ];
+			pushConstants[ 24 + column ] = surface->materialRegisters[ matrix[ 1 ][ column ] ];
+		}
+	}
 	pushConstants[ 28 ] = fog == NULL && VulkanStageUsesVertexColor( stage ) ? 1.0f : 0.0f;
 	pushConstants[ 29 ] = surface->material->TestMaterialFlag( MF_LOWRANGEUVCOMPRESS ) ?
 		ST_TO_FLOAT_LOWRANGE : ST_TO_FLOAT;
