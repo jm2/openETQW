@@ -152,10 +152,18 @@ public:
 	// Which areas a view sees through the map's portals (#483).  Without a flood, all of
 	// them: BackendSeeAllAreas undoes one.
 	void BackendFloodPortals( const idVec3& eye, int numPlanes, const idPlane* planes );
-	void BackendSeeAllAreas() { portalFlood.SeeAll(); }
+	void BackendSeeAllAreas() {
+		viewSight.SeeAll();
+		lightSight.SeeAll();
+	}
 	// whether something in a world-space box may be visible
 	bool BackendBoxVisible( const idBounds& bounds ) const;
-	// whether some of a world model may be
+	// What can stand between a light (where it is, or the direction to it) and the areas the
+	// view sees; then whether something in a world-space box can (in one area, or any).
+	void BackendLookToLight( const idVec3& light, bool parallel );
+	bool BackendMayShadeView( const idBounds& bounds, int area = -1 ) const;
+	// the area a world model is all of, or -1; and whether some of it may be visible
+	static int BackendWorldModelArea( const idRenderModel* model );
 	bool BackendWorldModelVisible( idRenderModel* model ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMap() const { return ambientCubeMap; }
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForArea( int areaNum ) const;
@@ -187,6 +195,8 @@ private:
 	idList< portalAreaState_t > portalAreas;
 	idList< areaNode_t > areaNodes;
 	PortalFlood portalFlood;
+	PortalFlood::Sight viewSight;
+	PortalFlood::Sight lightSight;
 	const sdDeclAtmosphere* atmosphere;
 	idDemoFile* writeDemo;
 	idBounds megaTextureBounds;

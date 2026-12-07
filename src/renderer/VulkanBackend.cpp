@@ -4738,12 +4738,24 @@ bool CreateShadowPipelines( sdVulkanBackendState& state ) {
 		"layout( push_constant ) uniform ShadowPushConstants {\n"
 		"    mat4 modelViewProjection;\n"
 		"    vec4 localLightOrigin;\n"
+		"    vec4 localCutPlane;\n"
 		"} pc;\n"
 		// shadowCache_t holds each vertex twice: w = 1 is the vertex, w = 0 the
-		// copy projected to infinity away from the light (id Tech 4's shadow.vp)
+		// copy projected to infinity away from the light (id Tech 4's shadow.vp), or
+		// only as far as the cut plane (DSF_SHADOW_CUT; all 0 for no cut).  A vertex
+		// already below the plane stays where it is.
 		"void main() {\n"
-		"    vec4 position = inPosition.w > 0.5 ? vec4( inPosition.xyz, 1.0 ) :\n"
-		"        vec4( inPosition.xyz - pc.localLightOrigin.xyz, 0.0 );\n"
+		"    vec4 position = vec4( inPosition.xyz, 1.0 );\n"
+		"    if ( inPosition.w <= 0.5 ) {\n"
+		"        vec3 away = inPosition.xyz * pc.localLightOrigin.w - pc.localLightOrigin.xyz;\n"
+		"        float fall = -dot( pc.localCutPlane.xyz, away );\n"
+		"        if ( fall > 0.0 ) {\n"
+		"            float above = dot( pc.localCutPlane, vec4( inPosition.xyz, 1.0 ) );\n"
+		"            position.xyz += away * ( max( above, 0.0 ) / fall );\n"
+		"        } else {\n"
+		"            position = vec4( away, 0.0 );\n"
+		"        }\n"
+		"    }\n"
 		"    gl_Position = pc.modelViewProjection * position;\n"
 		"}\n";
 
@@ -10964,6 +10976,11 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 	// draws nothing.  Drawing the surface's own triangles instead smeared them to
 	// infinity.
 	int numIndexes = ShadowIndexCount( surface, light, external );
+	const bool cut = ( surface->dsFlags & DSF_SHADOW_CUT ) != 0;
+	if ( cut ) {
+		// the cut closes the volume with its rear cap
+		numIndexes = Max( numIndexes, tri->numShadowIndexesNoFrontCaps );
+	}
 	if ( numIndexes <= 0 ) {
 		return;
 	}
@@ -11061,15 +11078,26 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 		-r_shadowPolygonOffset.GetFloat(), 0.0f, r_shadowPolygonFactor.GetFloat() );
 	state.CmdBindVertexBuffers( frame.commandBuffer, 0, 1, &vertexResource->buffer, &vertexOffset );
 	state.CmdBindIndexBuffer( frame.commandBuffer, indexResource->buffer, indexOffset, VK_INDEX_TYPE_UINT16 );
-	float shadowConstants[ 20 ];
+	float shadowConstants[ 24 ];
+	memset( shadowConstants, 0, sizeof( shadowConstants ) );
 	memcpy( shadowConstants, mvp, sizeof( mvp ) );
 	{
 		const float* m = surface->space->modelMatrix;	// axis rows 0-2, 4-6, 8-10, origin 12-14
-		const idVec3 delta = light->globalLightOrigin - idVec3( m[ 12 ], m[ 13 ], m[ 14 ] );
+		// a parallel light (w = 0): the direction to it (#477)
+		const bool parallel = light->lightDef != NULL && light->lightDef->flags.parallel;
+		const idVec3 delta = parallel ? -light->globalLightDirection :
+			light->globalLightOrigin - idVec3( m[ 12 ], m[ 13 ], m[ 14 ] );
 		shadowConstants[ 16 ] = delta.x * m[ 0 ] + delta.y * m[ 1 ] + delta.z * m[ 2 ];
 		shadowConstants[ 17 ] = delta.x * m[ 4 ] + delta.y * m[ 5 ] + delta.z * m[ 6 ];
 		shadowConstants[ 18 ] = delta.x * m[ 8 ] + delta.y * m[ 9 ] + delta.z * m[ 10 ];
-		shadowConstants[ 19 ] = 1.0f;
+		shadowConstants[ 19 ] = parallel ? 0.0f : 1.0f;
+		if ( cut ) {
+			// a model-space point's height above the cut
+			shadowConstants[ 20 ] = m[ 2 ];
+			shadowConstants[ 21 ] = m[ 6 ];
+			shadowConstants[ 22 ] = m[ 10 ];
+			shadowConstants[ 23 ] = m[ 14 ] - surface->shadowCut;
+		}
 	}
 	state.CmdPushConstants( frame.commandBuffer, state.guiPipelineLayout,
 		VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,

@@ -12,14 +12,17 @@
 ====================
 PortalFlood
 
-A map is divided into areas that can see into each other only through portals.  Flood
+A map is divided into areas that can see into each other only through portals.  Look
 starts in the area the eye is in and goes through every portal it can see, clipping each
 to what is visible of the one before, as Doom 3's FloodViewThroughArea_r does.  Each way
-into an area leaves the planes that bound what is seen of it (a window); a box is visible
+into an area leaves the planes that bound what is seen of it (a window); a box is in sight
 if it is within some window of an area it touches.
 
-Where it is not exact it sees too much, never too little: SLOP units of slack in every
-test, no clipping by a portal the eye is near, and everything visible once there are too
+LookToLight starts from everything in the areas of another sight and goes toward a light:
+what it finds is all that can stand between the light and them, and cast a shadow there.
+
+Where it is not exact it sees too much, never too little: Slop units of slack in every
+test, no clipping by a portal the eye is near, and everything in sight once there are too
 many windows.
 
 Planes are ( normal, -distance ), positive outside what is visible.
@@ -38,7 +41,7 @@ public:
 		}
 	};
 
-	static const int	MAX_WINDOWS = 1024;		// more, and everything is visible
+	static const int	MAX_WINDOWS = 1024;		// more, and everything is in sight
 	static const int	MAX_DEPTH = 64;
 
 	// how far outside a plane still counts as inside
@@ -47,11 +50,72 @@ public:
 	// through it)
 	static float NearPortal() { return 16.0f; }
 
+	// what is in sight; everything, until something looks
+	class Sight {
+	public:
+		void SeeAll() {
+			seeAll = true;
+			windows.clear();
+			areaWindows.clear();
+		}
+
+		bool SeesAll() const { return seeAll; }
+
+		bool AreaVisible( int area ) const {
+			return seeAll || area < 0 || area >= static_cast< int >( areaWindows.size() ) || !areaWindows[ area ].empty();
+		}
+
+		// whether any of a box's part in an area may be in sight
+		bool BoxVisible( int area, const vec_t& mins, const vec_t& maxs ) const {
+			if ( seeAll || area < 0 || area >= static_cast< int >( areaWindows.size() ) ) {
+				return true;
+			}
+			const std::vector< int >& ways = areaWindows[ area ];
+			for ( size_t way = 0; way < ways.size(); ++way ) {
+				const std::vector< plane_t >& planes = windows[ ways[ way ] ];
+				bool outside = false;
+				for ( size_t i = 0; i < planes.size() && !outside; ++i ) {
+					// the corner farthest inside
+					vec_t corner;
+					for ( int axis = 0; axis < 3; ++axis ) {
+						corner.v[ axis ] = planes[ i ].v[ axis ] > 0.0f ? mins.v[ axis ] : maxs.v[ axis ];
+					}
+					outside = planes[ i ].Distance( corner ) > Slop();
+				}
+				if ( !outside ) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+	private:
+		friend class PortalFlood;
+
+		bool									seeAll = true;
+		std::vector< std::vector< plane_t > >	windows;
+		std::vector< std::vector< int > >		areaWindows;
+
+		void Start( int numAreas ) {
+			seeAll = false;
+			windows.clear();
+			areaWindows.assign( numAreas, std::vector< int >() );
+		}
+
+		bool Add( int area, const std::vector< plane_t >& planes ) {
+			if ( static_cast< int >( windows.size() ) >= MAX_WINDOWS ) {
+				return false;
+			}
+			areaWindows[ area ].push_back( static_cast< int >( windows.size() ) );
+			windows.push_back( planes );
+			return true;
+		}
+	};
+
 	void Clear( int areas = 0 ) {
 		numAreas = areas;
 		portals.clear();
 		areaPortals.assign( areas, std::vector< int >() );
-		SeeAll();
 	}
 
 	int NumAreas() const { return numAreas; }
@@ -81,54 +145,35 @@ public:
 		return true;
 	}
 
-	void SeeAll() {
-		seeAll = true;
-		windows.clear();
-		areaWindows.assign( numAreas, std::vector< int >() );
-	}
-
 	// from an eye in `area` (outside the map sees everything) with a view's planes
-	void Flood( const vec_t& eye, int area, const plane_t* planes, int numPlanes ) {
-		SeeAll();
+	void Look( const vec_t& eye, int area, const plane_t* planes, int numPlanes, Sight& sight ) {
+		sight.SeeAll();
 		if ( area < 0 || area >= numAreas ) {
 			return;
 		}
-		seeAll = false;
+		sight.Start( numAreas );
 		inStack.assign( portals.size(), 0 );
-		std::vector< plane_t > view( planes, planes + numPlanes );
-		if ( !Flood_r( eye, area, view, 0 ) ) {
-			SeeAll();
+		const std::vector< plane_t > view( planes, planes + numPlanes );
+		if ( !Look_r( eye, area, view, 0, sight ) ) {
+			sight.SeeAll();
 		}
 	}
 
-	bool SeesAll() const { return seeAll; }
-
-	bool AreaVisible( int area ) const {
-		return seeAll || area < 0 || area >= numAreas || !areaWindows[ area ].empty();
-	}
-
-	// whether any of a box's part in an area may be visible
-	bool BoxVisible( int area, const vec_t& mins, const vec_t& maxs ) const {
-		if ( seeAll || area < 0 || area >= numAreas ) {
-			return true;
+	// from all of the areas in sight toward a light: where it is, or the direction to it
+	void LookToLight( const vec_t& light, bool parallel, const Sight& from, Sight& sight ) {
+		sight.SeeAll();
+		if ( from.seeAll ) {
+			return;
 		}
-		const std::vector< int >& ways = areaWindows[ area ];
-		for ( size_t way = 0; way < ways.size(); ++way ) {
-			const std::vector< plane_t >& planes = windows[ ways[ way ] ];
-			bool outside = false;
-			for ( size_t i = 0; i < planes.size() && !outside; ++i ) {
-				// the corner farthest inside
-				vec_t corner;
-				for ( int axis = 0; axis < 3; ++axis ) {
-					corner.v[ axis ] = planes[ i ].v[ axis ] > 0.0f ? mins.v[ axis ] : maxs.v[ axis ];
-				}
-				outside = planes[ i ].Distance( corner ) > Slop();
-			}
-			if ( !outside ) {
-				return true;
+		sight.Start( numAreas );
+		inStack.assign( portals.size(), 0 );
+		const std::vector< plane_t > everything;
+		for ( int area = 0; area < numAreas; ++area ) {
+			if ( from.AreaVisible( area ) && !LookToLight_r( light, parallel, area, everything, 0, sight ) ) {
+				sight.SeeAll();
+				return;
 			}
 		}
-		return false;
 	}
 
 private:
@@ -139,11 +184,8 @@ private:
 	};
 
 	int									numAreas = 0;
-	bool								seeAll = true;
 	std::vector< portal_t >				portals;		// each twice, once from each side
 	std::vector< std::vector< int > >	areaPortals;
-	std::vector< std::vector< plane_t > > windows;
-	std::vector< std::vector< int > >	areaWindows;
 	std::vector< char >					inStack;
 
 	static vec_t Sub( const vec_t& a, const vec_t& b ) {
@@ -217,12 +259,10 @@ private:
 	}
 
 	// false if there were too many windows
-	bool Flood_r( const vec_t& eye, int area, const std::vector< plane_t >& planes, int depth ) {
-		if ( static_cast< int >( windows.size() ) >= MAX_WINDOWS || depth >= MAX_DEPTH ) {
+	bool Look_r( const vec_t& eye, int area, const std::vector< plane_t >& planes, int depth, Sight& sight ) {
+		if ( depth >= MAX_DEPTH || !sight.Add( area, planes ) ) {
 			return false;
 		}
-		areaWindows[ area ].push_back( static_cast< int >( windows.size() ) );
-		windows.push_back( planes );
 
 		for ( size_t i = 0; i < areaPortals[ area ].size(); ++i ) {
 			const int index = areaPortals[ area ][ i ];
@@ -248,7 +288,7 @@ private:
 					continue;
 				}
 				inStack[ index ] = 1;
-				const bool room = Flood_r( eye, portal.into, planes, depth + 1 );
+				const bool room = Look_r( eye, portal.into, planes, depth + 1, sight );
 				inStack[ index ] = 0;
 				if ( !room ) {
 					return false;
@@ -278,7 +318,64 @@ private:
 			through.push_back( portal.plane );
 
 			inStack[ index ] = 1;
-			const bool room = Flood_r( eye, portal.into, through, depth + 1 );
+			const bool room = Look_r( eye, portal.into, through, depth + 1, sight );
+			inStack[ index ] = 0;
+			if ( !room ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool LookToLight_r( const vec_t& light, bool parallel, int area, const std::vector< plane_t >& planes, int depth,
+			Sight& sight ) {
+		if ( depth >= MAX_DEPTH || !sight.Add( area, planes ) ) {
+			return false;
+		}
+		for ( size_t i = 0; i < areaPortals[ area ].size(); ++i ) {
+			const int index = areaPortals[ area ][ i ];
+			const portal_t& portal = portals[ index ];
+			if ( inStack[ index ] || inStack[ index ^ 1 ] ) {
+				continue;
+			}
+			// the light has to be behind it
+			const float before = parallel ? portal.plane.v[ 0 ] * light.v[ 0 ] + portal.plane.v[ 1 ] * light.v[ 1 ] +
+				portal.plane.v[ 2 ] * light.v[ 2 ] : portal.plane.Distance( light );
+			if ( before > ( parallel ? 0.01f : Slop() ) ) {
+				continue;
+			}
+			std::vector< vec_t > visible = portal.points;
+			bool seen = true;
+			for ( size_t p = 0; p < planes.size() && seen; ++p ) {
+				seen = Clip( visible, planes[ p ] );
+			}
+			if ( !seen ) {
+				continue;
+			}
+			std::vector< plane_t > through;
+			const vec_t center = Center( visible );
+			for ( size_t p = 0; p < visible.size(); ++p ) {
+				const vec_t& a = visible[ p ];
+				const vec_t& b = visible[ ( p + 1 ) % visible.size() ];
+				plane_t plane;
+				if ( !MakePlane( Cross( Sub( b, a ), parallel ? light : Sub( light, a ) ), a, plane, 0.01f ) ) {
+					continue;
+				}
+				if ( plane.Distance( center ) > 0.0f ) {
+					for ( int axis = 0; axis < 4; ++axis ) {
+						plane.v[ axis ] = -plane.v[ axis ];
+					}
+				}
+				through.push_back( plane );
+			}
+			if ( before < ( parallel ? -0.01f : -Slop() ) ) {
+				through.push_back( portal.plane );
+			} else {
+				through.clear();	// edge on: too thin to clip by
+			}
+
+			inStack[ index ] = 1;
+			const bool room = LookToLight_r( light, parallel, portal.into, through, depth + 1, sight );
 			inStack[ index ] = 0;
 			if ( !room ) {
 				return false;

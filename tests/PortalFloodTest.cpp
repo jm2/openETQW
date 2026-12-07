@@ -86,9 +86,9 @@ static void Build( house_t& house, std::mt19937& random ) {
 	}
 }
 
-// the rooms a level ray from x, y passes through; marks what it sees
+// the rooms a level ray from x, y passes through, up to end; marks what it sees
 static void Trace( const house_t& house, float x, float y, float dx, float dy, bool seen[ GRID * GRID ],
-		std::vector< vec_t >& points ) {
+		std::vector< vec_t >& points, float end = 1e30f ) {
 	int room = RoomAt( x, y );
 	for ( int steps = 0; steps < 64; ++steps ) {
 		seen[ room ] = true;
@@ -96,8 +96,9 @@ static void Trace( const house_t& house, float x, float y, float dx, float dy, b
 		const int ry = room / GRID;
 		const float tx = dx > 0.0f ? ( ( rx + 1 ) * ROOM - x ) / dx : dx < 0.0f ? ( rx * ROOM - x ) / dx : 1e30f;
 		const float ty = dy > 0.0f ? ( ( ry + 1 ) * ROOM - y ) / dy : dy < 0.0f ? ( ry * ROOM - y ) / dy : 1e30f;
-		const float t = std::min( tx, ty );
+		const float t = std::min( std::min( tx, ty ), end );
 		points.push_back( vec_t{ { x + dx * t * 0.999f, y + dy * t * 0.999f, static_cast< float >( room ) } } );
+		if ( t >= end ) return;
 		const door_t* door;
 		int next;
 		float at;
@@ -123,7 +124,7 @@ int main() {
 	const float pi = 3.14159265f;
 	std::mt19937 random( 483 );
 	std::uniform_real_distribution< float > unit( 0.0f, 1.0f );
-	int hiddenRooms = 0, falselySeen = 0, views = 0;
+	int hiddenRooms = 0, falselySeen = 0, views = 0, notBetween = 0, falselyBetween = 0;
 	for ( int trial = 0; trial < 400; ++trial ) {
 		house_t house;
 		Build( house, random );
@@ -145,9 +146,10 @@ int main() {
 				planes[ i ].v[ 3 ] -= normals[ i ].v[ axis ] * eye.v[ axis ];
 			}
 		}
-		Expect( house.flood.SeesAll(), "before a flood everything is visible" );
-		house.flood.Flood( eye, RoomAt( x, y ), planes, 3 );
-		Expect( !house.flood.SeesAll(), "16 rooms are not too many" );
+		PortalFlood::Sight sight;
+		Expect( sight.SeesAll() && sight.AreaVisible( 0 ), "everything is in sight until something looks" );
+		house.flood.Look( eye, RoomAt( x, y ), planes, 3, sight );
+		Expect( !sight.SeesAll(), "16 rooms are not too many" );
 		bool seen[ GRID * GRID ] = { false };
 		std::vector< vec_t > points;
 		for ( int ray = 0; ray < 2000; ++ray ) {
@@ -158,7 +160,7 @@ int main() {
 			// a small thing where the ray ends in each room
 			const vec_t mins = { { points[ i ].v[ 0 ] - 1.0f, points[ i ].v[ 1 ] - 1.0f, 60.0f } };
 			const vec_t maxs = { { points[ i ].v[ 0 ] + 1.0f, points[ i ].v[ 1 ] + 1.0f, 70.0f } };
-			if ( !house.flood.BoxVisible( static_cast< int >( points[ i ].v[ 2 ] ), mins, maxs ) ) {
+			if ( !sight.BoxVisible( static_cast< int >( points[ i ].v[ 2 ] ), mins, maxs ) ) {
 				std::printf( "trial %d: room %d at %.0f %.0f is hidden from %.0f %.0f\n", trial,
 					static_cast< int >( points[ i ].v[ 2 ] ), points[ i ].v[ 0 ], points[ i ].v[ 1 ], x, y );
 				Expect( false, "what a ray reaches is visible" );
@@ -167,18 +169,57 @@ int main() {
 		}
 		for ( int room = 0; room < GRID * GRID; ++room ) {
 			hiddenRooms += !seen[ room ];
-			falselySeen += !seen[ room ] && house.flood.AreaVisible( room );
+			falselySeen += !seen[ room ] && sight.AreaVisible( room );
 		}
 		views++;
-		house.flood.SeeAll();
-		Expect( house.flood.AreaVisible( 0 ) && house.flood.BoxVisible( 15, eye, eye ), "SeeAll undoes a flood" );
-		house.flood.Flood( eye, -1, planes, 3 );
-		Expect( house.flood.SeesAll(), "an eye outside the map sees everything" );
+
+		// what can shade what is in sight: from anywhere in those rooms toward a light
+		for ( int kind = 0; kind < 2; ++kind ) {
+			const bool parallel = kind == 0;
+			const float lightYaw = unit( random ) * 2.0f * pi;
+			const vec_t light = parallel ? vec_t{ { std::cos( lightYaw ), std::sin( lightYaw ), 0.0f } } :
+				vec_t{ { unit( random ) * GRID * ROOM, unit( random ) * GRID * ROOM, 64.0f } };
+			PortalFlood::Sight casters;
+			house.flood.LookToLight( light, parallel, sight, casters );
+			Expect( !casters.SeesAll(), "16 rooms are not too many toward a light" );
+			bool between[ GRID * GRID ] = { false };
+			bool ok = true;
+			for ( int ray = 0; ray < 1000; ++ray ) {
+				const float fromX = 1.0f + unit( random ) * ( GRID * ROOM - 2.0f );
+				const float fromY = 1.0f + unit( random ) * ( GRID * ROOM - 2.0f );
+				if ( !sight.AreaVisible( RoomAt( fromX, fromY ) ) ) {
+					continue;
+				}
+				points.clear();
+				Trace( house, fromX, fromY, parallel ? light.v[ 0 ] : light.v[ 0 ] - fromX,
+					parallel ? light.v[ 1 ] : light.v[ 1 ] - fromY, between, points, parallel ? 1e30f : 1.0f );
+				for ( size_t i = 0; i < points.size() && ok; ++i ) {
+					const vec_t mins = { { points[ i ].v[ 0 ] - 1.0f, points[ i ].v[ 1 ] - 1.0f, 60.0f } };
+					const vec_t maxs = { { points[ i ].v[ 0 ] + 1.0f, points[ i ].v[ 1 ] + 1.0f, 70.0f } };
+					ok = casters.BoxVisible( static_cast< int >( points[ i ].v[ 2 ] ), mins, maxs );
+				}
+			}
+			Expect( ok, "what is between a light and what is in sight can shade it" );
+			for ( int room = 0; room < GRID * GRID; ++room ) {
+				notBetween += !between[ room ];
+				falselyBetween += !between[ room ] && casters.AreaVisible( room );
+			}
+			PortalFlood::Sight all;
+			house.flood.LookToLight( light, parallel, all, casters );
+			Expect( casters.SeesAll(), "with everything in sight, anything can shade it" );
+		}
+
+		sight.SeeAll();
+		Expect( sight.AreaVisible( 0 ) && sight.BoxVisible( 15, eye, eye ), "SeeAll undoes a look" );
+		house.flood.Look( eye, -1, planes, 3, sight );
+		Expect( sight.SeesAll(), "an eye outside the map sees everything" );
 	}
 	// near doorways and grazing angles may let a hidden room through, but not most
 	std::printf( "%d views: %d hidden rooms, %d of them not culled\n", views, hiddenRooms, falselySeen );
 	Expect( hiddenRooms > views, "the houses hide rooms" );
 	Expect( falselySeen * 20 < hiddenRooms, "at most 5% of the hidden rooms are drawn" );
+	std::printf( "%d rooms not between a light and what is in sight, %d of them kept\n", notBetween, falselyBetween );
+	Expect( falselyBetween * 10 < notBetween, "at most 10% of those rooms are kept" );
 
 	{
 		PortalFlood flood;
@@ -193,15 +234,16 @@ int main() {
 		Expect( flood.AddPortal( 0, 1, square, 4 ) && flood.NumPortals() == 1, "a square is a portal" );
 		const plane_t down = { { 0, 0, 1, -100 } };		// what is below z = 100
 		const vec_t above = { { 32, 32, 90 } };
-		flood.Flood( above, 0, &down, 1 );
-		Expect( flood.AreaVisible( 1 ), "seen from the front" );
+		PortalFlood::Sight sight;
+		flood.Look( above, 0, &down, 1, sight );
+		Expect( sight.AreaVisible( 1 ), "seen from the front" );
 		const vec_t below = { { 32, 32, -90 } };
 		const plane_t up = { { 0, 0, -1, -100 } };
-		flood.Flood( below, 1, &up, 1 );
-		Expect( flood.AreaVisible( 0 ), "and from the back" );
+		flood.Look( below, 1, &up, 1, sight );
+		Expect( sight.AreaVisible( 0 ), "and from the back" );
 		const vec_t mins = { { 1000, 32, 90 } };
 		const vec_t maxs = { { 1010, 40, 95 } };
-		Expect( !flood.BoxVisible( 0, mins, maxs ), "but not what is off to the side of it" );
+		Expect( !sight.BoxVisible( 0, mins, maxs ), "but not what is off to the side of it" );
 	}
 
 	if ( failures > 0 ) {

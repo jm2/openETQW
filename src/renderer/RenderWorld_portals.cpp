@@ -67,7 +67,7 @@ void R_PrintPortalMetrics() {
 }
 
 void idRenderWorldLocal::BackendFloodPortals( const idVec3& eye, int numPlanes, const idPlane* planes ) {
-	portalFlood.SeeAll();
+	BackendSeeAllAreas();
 	if ( portalFlood.NumPortals() == 0 || planes == NULL || numPlanes <= 0 || numPlanes > 6 ) {
 		return;
 	}
@@ -78,12 +78,12 @@ void idRenderWorldLocal::BackendFloodPortals( const idVec3& eye, int numPlanes, 
 		}
 	}
 	const PortalFlood::vec_t origin = { { eye.x, eye.y, eye.z } };
-	portalFlood.Flood( origin, PointInArea( eye ), view, numPlanes );
+	portalFlood.Look( origin, PointInArea( eye ), view, numPlanes, viewSight );
 
 	portalStats.floods++;
 	portalStats.areas += portalFlood.NumAreas();
 	for ( int area = 0; area < portalFlood.NumAreas(); ++area ) {
-		portalStats.visible += portalFlood.AreaVisible( area );
+		portalStats.visible += viewSight.AreaVisible( area );
 	}
 }
 
@@ -95,7 +95,7 @@ namespace {
 		BOX_VISIBLE
 	};
 
-	boxSight_t BoxSight_r( const idList< areaNode_t >& nodes, int nodeNum, const idBounds& bounds, const PortalFlood& flood ) {
+	boxSight_t BoxSight_r( const idList< areaNode_t >& nodes, int nodeNum, const idBounds& bounds, const PortalFlood::Sight& portalSight ) {
 		boxSight_t sight = BOX_IN_SOLID;
 		for ( int depth = 0; nodeNum != 0 || depth == 0; ++depth ) {
 			if ( nodeNum < 0 ) {
@@ -103,7 +103,7 @@ namespace {
 				const idVec3& maxs = bounds[ 1 ];
 				const PortalFlood::vec_t boxMins = { { mins.x, mins.y, mins.z } };
 				const PortalFlood::vec_t boxMaxs = { { maxs.x, maxs.y, maxs.z } };
-				return flood.BoxVisible( -1 - nodeNum, boxMins, boxMaxs ) ? BOX_VISIBLE : BOX_HIDDEN;
+				return portalSight.BoxVisible( -1 - nodeNum, boxMins, boxMaxs ) ? BOX_VISIBLE : BOX_HIDDEN;
 			}
 			if ( nodeNum >= nodes.Num() ) {
 				return BOX_VISIBLE;
@@ -116,7 +116,7 @@ namespace {
 				nodeNum = node.children[ 1 ];
 			} else {
 				if ( node.children[ 1 ] != 0 ) {
-					const boxSight_t back = BoxSight_r( nodes, node.children[ 1 ], bounds, flood );
+					const boxSight_t back = BoxSight_r( nodes, node.children[ 1 ], bounds, portalSight );
 					if ( back == BOX_VISIBLE ) {
 						return back;
 					}
@@ -127,7 +127,7 @@ namespace {
 				nodeNum = node.children[ 0 ];
 			}
 			if ( nodeNum < 0 ) {
-				const boxSight_t front = BoxSight_r( nodes, nodeNum, bounds, flood );
+				const boxSight_t front = BoxSight_r( nodes, nodeNum, bounds, portalSight );
 				return front == BOX_IN_SOLID ? sight : front;
 			}
 		}
@@ -139,24 +139,38 @@ namespace {
 bool idRenderWorldLocal::BackendBoxVisible( const idBounds& bounds ) const {
 	// A box wholly in solid is drawn: the tree only says what is sealed off, and something
 	// that overlaps a wall may still show.
-	return portalFlood.SeesAll() || areaNodes.Num() == 0 || bounds.IsCleared() ||
-		BoxSight_r( areaNodes, 0, bounds, portalFlood ) != BOX_HIDDEN;
+	return viewSight.SeesAll() || areaNodes.Num() == 0 || bounds.IsCleared() ||
+		BoxSight_r( areaNodes, 0, bounds, viewSight ) != BOX_HIDDEN;
+}
+
+int idRenderWorldLocal::BackendWorldModelArea( const idRenderModel* model ) {
+	// "_area12" is area 12's
+	int area = -1;
+	return model != NULL && sscanf( model->Name(), "_area%d", &area ) == 1 ? area : -1;
+}
+
+namespace {
+	bool BoundsInSight( const PortalFlood::Sight& sight, int area, const idBounds& bounds ) {
+		const PortalFlood::vec_t mins = { { bounds[ 0 ].x, bounds[ 0 ].y, bounds[ 0 ].z } };
+		const PortalFlood::vec_t maxs = { { bounds[ 1 ].x, bounds[ 1 ].y, bounds[ 1 ].z } };
+		return sight.BoxVisible( area, mins, maxs );
+	}
 }
 
 bool idRenderWorldLocal::BackendWorldModelVisible( idRenderModel* model ) const {
-	if ( portalFlood.SeesAll() || model == NULL ) {
+	return viewSight.SeesAll() || model == NULL || model->Bounds().IsCleared() ||
+		BoundsInSight( viewSight, BackendWorldModelArea( model ), model->Bounds() );
+}
+
+void idRenderWorldLocal::BackendLookToLight( const idVec3& light, bool parallel ) {
+	const PortalFlood::vec_t toward = { { light.x, light.y, light.z } };
+	portalFlood.LookToLight( toward, parallel, viewSight, lightSight );
+}
+
+bool idRenderWorldLocal::BackendMayShadeView( const idBounds& bounds, int area ) const {
+	if ( lightSight.SeesAll() || areaNodes.Num() == 0 || bounds.IsCleared() ) {
 		return true;
 	}
-	// "_area12" is area 12's
-	int area = -1;
-	if ( sscanf( model->Name(), "_area%d", &area ) != 1 ) {
-		return true;
-	}
-	const idBounds bounds = model->Bounds();
-	if ( bounds.IsCleared() ) {
-		return true;
-	}
-	const PortalFlood::vec_t mins = { { bounds[ 0 ].x, bounds[ 0 ].y, bounds[ 0 ].z } };
-	const PortalFlood::vec_t maxs = { { bounds[ 1 ].x, bounds[ 1 ].y, bounds[ 1 ].z } };
-	return portalFlood.BoxVisible( area, mins, maxs );
+	return area >= 0 ? BoundsInSight( lightSight, area, bounds ) :
+		BoxSight_r( areaNodes, 0, bounds, lightSight ) != BOX_HIDDEN;
 }
