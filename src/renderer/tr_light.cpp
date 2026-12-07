@@ -3081,8 +3081,6 @@ namespace {
 		return !PointsOutsideView( points, view );
 	}
 
-	// Volumes for the light's off-view casters whose shadow may reach the view, linked
-	// as R_AddLightSurfaces links a drawn caster's; true if any was added.
 	// The shadow of one surface in view, linked into the light; false if it casts none.
 	bool AddViewShadow( const drawSurf_s* surface, viewLight_s* light, const viewDef_s* view ) {
 		// frameAlloced geometry is one frame of imposter card (#315).  The card
@@ -3120,6 +3118,8 @@ namespace {
 		return true;
 	}
 
+	// Volumes for the light's off-view casters whose shadow may reach the view, linked
+	// as AddViewShadow links one in view; true if any was added.
 	bool AddOffViewShadows( viewLight_s* light, const viewDef_s* view ) {
 		bool added = false;
 		for ( int groupIndex = 0; groupIndex < offViewGroups.Num(); ++groupIndex ) {
