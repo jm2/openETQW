@@ -1322,6 +1322,23 @@ if build_engine and build_dedicated
     )
   endforeach
 
+  # ground cover costs only what is in view, and only when it changes
+  test(
+    'stuff-vertex-cache',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_stuff_vertex_cache.py',
+      '--client-binary', campaign_client,
+      '--port', '29948',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'stuff-vertex-cache',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 360,
+    is_parallel: false,
+  )
+
   # vid_restart switches the game window to and from fullscreen (#365; Alt+Enter)
   test(
     'vid-restart',
