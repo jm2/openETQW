@@ -123,7 +123,7 @@ const VkDeviceSize VULKAN_JOINT_PALETTE_BYTES =
 const int VULKAN_MATERIAL_TEXTURES = 5;
 // retail's front-end ambient programs (sfx/feAmbDecal and the programs built on its
 // vertex program) also read the ambient cube map's specular cube map
-const int VULKAN_FRONTEND_TEXTURES = 6;
+const int VULKAN_FRONTEND_TEXTURES = 8;	// the megatexture's six levels, detail and mask
 
 // Off by default: where the layer is installed it costs most of the frame rate
 // (56 against ~370 fps uncapped on an RX 6400), and players do not need it.
@@ -184,6 +184,10 @@ idCVar r_vkLogFrameSync(
 	"(test diagnostic)"
 );
 
+idCVar r_vkTerrainOneDraw( "r_vkTerrainOneDraw", "1", CVAR_RENDERER | CVAR_BOOL,
+	"draw the terrain's MegaTexture levels in one draw, as retail; 0 blends a draw for each" );
+idCVar r_vkTerrainScale( "r_vkTerrainScale", "1", CVAR_RENDERER | CVAR_BOOL,
+	"light the terrain under the sun by scaling the colour drawn there, as retail; 0 adds the light from a copy of the unlit scene" );
 idCVar r_vkDebugMaterials(
 	"r_vkDebugMaterials",
 	"0",
@@ -297,7 +301,7 @@ struct sdVulkanMaterialDescriptor {
 };
 
 struct sdVulkanFrontEndDescriptor {
-	const void*				owner;		// the stage, or the megatexture level
+	const void*				owner;		// the stage, the megatexture or one of its levels
 
 	const void*				imageOwners[ VULKAN_FRONTEND_TEXTURES ];
 	VkImageView				imageViews[ VULKAN_FRONTEND_TEXTURES ];
@@ -305,7 +309,7 @@ struct sdVulkanFrontEndDescriptor {
 	unsigned int			lastUsedFrame;	// frameSerial when last returned
 };
 
-// The front-end sets (6 samplers each) have their own pool, so the cube-ambient
+// The front-end sets (VULKAN_FRONTEND_TEXTURES samplers each) have their own pool, so the cube-ambient
 // pass's sets, one per stage and cube, cannot exhaust the material pool (#258).
 const int VULKAN_FRONTEND_DESCRIPTOR_SETS = 4096;
 
@@ -765,6 +769,7 @@ struct sdVulkanBackendState {
 	VkPipeline				worldAlphaAddPipeline;
 	VkPipeline				worldMultiplyPipeline;
 	VkPipeline				worldMegaPipeline;
+	VkPipeline				worldMegaLevelsPipeline;	// every level in one draw (#475)
 	VkPipeline				worldAtmospherePipeline;
 	VkPipeline				worldMaterialPipeline;
 	VkPipeline				worldMaterialAlphaPipeline;
@@ -813,6 +818,10 @@ struct sdVulkanBackendState {
 	// says shadow (ambient_cube.frag's mode 2)
 	VkPipeline				worldAmbientShadowPipeline;
 	VkPipeline				worldAmbientShadowSkinnedPipeline;
+	// MegaTexture terrain under the sun (#475), by the same blend: lit, marking the
+	// stencil, then darkened where the sun's stencil says shadow
+	VkPipeline				worldTerrainLitPipeline;
+	VkPipeline				worldTerrainShadowPipeline;
 	// set while the light block's snapshot of the opaque base is in _currentRender
 	bool					sceneAlbedoCopied;
 	VkPipeline				worldLightAmbientPipeline;
@@ -1052,6 +1061,7 @@ struct sdVulkanBackendState {
 		worldAlphaAddPipeline = VK_NULL_HANDLE;
 		worldMultiplyPipeline = VK_NULL_HANDLE;
 		worldMegaPipeline = VK_NULL_HANDLE;
+		worldMegaLevelsPipeline = VK_NULL_HANDLE;
 		worldAtmospherePipeline = VK_NULL_HANDLE;
 		worldMaterialPipeline = VK_NULL_HANDLE;
 		worldMaterialAlphaPipeline = VK_NULL_HANDLE;
@@ -1091,6 +1101,8 @@ struct sdVulkanBackendState {
 		worldAmbientCubeAddPipeline = VK_NULL_HANDLE;
 		worldAmbientCubeAddSkinnedPipeline = VK_NULL_HANDLE;
 		worldAmbientShadowPipeline = VK_NULL_HANDLE;
+		worldTerrainLitPipeline = VK_NULL_HANDLE;
+		worldTerrainShadowPipeline = VK_NULL_HANDLE;
 		worldAmbientShadowSkinnedPipeline = VK_NULL_HANDLE;
 		sceneAlbedoCopied = false;
 		worldLightAmbientPipeline = VK_NULL_HANDLE;
@@ -4229,6 +4241,10 @@ void DestroyGuiResources( sdVulkanBackendState& state ) {
 		state.DestroyPipeline( state.device, state.worldMegaPipeline, NULL );
 		state.worldMegaPipeline = VK_NULL_HANDLE;
 	}
+	if ( state.worldMegaLevelsPipeline != VK_NULL_HANDLE ) {
+		state.DestroyPipeline( state.device, state.worldMegaLevelsPipeline, NULL );
+		state.worldMegaLevelsPipeline = VK_NULL_HANDLE;
+	}
 	if ( state.worldDepthPipeline != VK_NULL_HANDLE ) {
 		state.DestroyPipeline( state.device, state.worldDepthPipeline, NULL );
 		state.worldDepthPipeline = VK_NULL_HANDLE;
@@ -4288,6 +4304,14 @@ void DestroyGuiResources( sdVulkanBackendState& state ) {
 	if ( state.worldAmbientShadowPipeline != VK_NULL_HANDLE ) {
 		state.DestroyPipeline( state.device, state.worldAmbientShadowPipeline, NULL );
 		state.worldAmbientShadowPipeline = VK_NULL_HANDLE;
+	}
+	if ( state.worldTerrainLitPipeline != VK_NULL_HANDLE ) {
+		state.DestroyPipeline( state.device, state.worldTerrainLitPipeline, NULL );
+		state.worldTerrainLitPipeline = VK_NULL_HANDLE;
+	}
+	if ( state.worldTerrainShadowPipeline != VK_NULL_HANDLE ) {
+		state.DestroyPipeline( state.device, state.worldTerrainShadowPipeline, NULL );
+		state.worldTerrainShadowPipeline = VK_NULL_HANDLE;
 	}
 	if ( state.worldAmbientShadowSkinnedPipeline != VK_NULL_HANDLE ) {
 		state.DestroyPipeline( state.device, state.worldAmbientShadowSkinnedPipeline, NULL );
@@ -4575,6 +4599,14 @@ bool CreateMegaPipeline( sdVulkanBackendState& state ) {
 			state.worldMegaPipeline, VK_COMPARE_OP_LESS_OR_EQUAL, true,
 			VK_POLYGON_MODE_FILL, false, state.frontEndPipelineLayout ) ) {
 		state.megaDetailPipeline = true;
+		// optional: without it, and until the coarsest level has its image, a draw per level
+		if ( state.pushConstantFloats >= 40 ) {
+			CreateWorldPipelineVariant( state, "vkprogs/world/mega_levels.vert",
+				"vkprogs/world/mega_levels.frag", VK_BLEND_FACTOR_ONE,
+				VK_BLEND_FACTOR_ZERO, true, true, false,
+				state.worldMegaLevelsPipeline, VK_COMPARE_OP_LESS_OR_EQUAL, true,
+				VK_POLYGON_MODE_FILL, false, state.frontEndPipelineLayout );
+		}
 		return true;
 	}
 	return CreateWorldPipelineVariant( state, "vkprogs/world/mega.vert",
@@ -5183,14 +5215,15 @@ bool CreateInteractionPipeline( sdVulkanBackendState& state ) {
 	// dst * src (the ambient rescale), else dst + src (the specular and the
 	// self-illumination).  The front-end layout: its set carries the specular cube.
 	auto CreateAmbientCubePipeline = [&]( VkPipeline& ambientPipeline, bool multiply, const char* what,
-		bool shadowScale = false ) {
-		if ( !ambientCubeShader || state.frontEndPipelineLayout == VK_NULL_HANDLE ) {
+		bool shadowScale = false, VkShaderModule flatModule = VK_NULL_HANDLE ) {
+		const bool flat = flatModule != VK_NULL_HANDLE;	// one colour, without textures
+		if ( !flat && ( !ambientCubeShader || state.frontEndPipelineLayout == VK_NULL_HANDLE ) ) {
 			return;
 		}
 		const VkShaderModule interactionModule = shaderStages[ 1 ].module;
-		shaderStages[ 1 ].module = ambientCubeModule;
+		shaderStages[ 1 ].module = flat ? flatModule : ambientCubeModule;
 		const VkPipelineLayout interactionLayout = pipelineInfo.layout;
-		pipelineInfo.layout = state.frontEndPipelineLayout;
+		pipelineInfo.layout = flat ? interactionLayout : state.frontEndPipelineLayout;
 		const VkPipelineDepthStencilStateCreateInfo interactionDepthStencil = depthStencil;
 		if ( multiply ) {
 			// 2 * src * dst, so the scale reaches twice the base; scale a pixel once
@@ -5254,6 +5287,15 @@ bool CreateInteractionPipeline( sdVulkanBackendState& state ) {
 			"vkCreateGraphicsPipelines(worldAmbientCubeAdd)" );
 		CreateAmbientCubePipeline( state.worldAmbientShadowPipeline, true,
 			"vkCreateGraphicsPipelines(worldAmbientShadow)", true );
+		VkShaderModule flatModule = VK_NULL_HANDLE;
+		if ( created && CompileVulkanShaderModule( state, "vkprogs/world/light_ambient.frag",
+			SPIRV_SHADER_STAGE_FRAGMENT, flatModule ) ) {
+			CreateAmbientCubePipeline( state.worldTerrainLitPipeline, true,
+				"vkCreateGraphicsPipelines(worldTerrainLit)", false, flatModule );
+			CreateAmbientCubePipeline( state.worldTerrainShadowPipeline, true,
+				"vkCreateGraphicsPipelines(worldTerrainShadow)", true, flatModule );
+			state.DestroyShaderModule( state.device, flatModule, NULL );
+		}
 		// GPU-skinned variants: skinned vertex shader, plus the vertWeight_t stream
 		VkShaderModule skinnedModule = VK_NULL_HANDLE;
 		if ( created && CompileVulkanShaderModule( state, "vkprogs/world/skinned_interaction.vert",
@@ -6356,7 +6398,7 @@ void SetVulkanPolygonOffset( sdVulkanBackendState& state,
 
 bool GetVulkanFrontEndLayoutDescriptor( sdVulkanBackendState& state, const void* owner,
 	idImage* images[ VULKAN_FRONTEND_TEXTURES ], idImage* fallbacks[ VULKAN_FRONTEND_TEXTURES ],
-	VkDescriptorSet& descriptorSet );
+	VkDescriptorSet& descriptorSet, bool cubeSlots = true );
 
 // The descriptor for a MegaTexture level in the terrain base pass: the level's
 // image, then retail's detail texture and its mask ($megaDetailTexture,
@@ -6376,7 +6418,9 @@ bool GetVulkanMegaDescriptor( sdVulkanBackendState& state, const void* level,
 		detailMask != NULL ? detailMask : globalImages->defaultDetailMaskImage,
 		globalImages->blackImage,
 		globalImages->blackCubeMapImage,
-		globalImages->blackCubeMapImage
+		globalImages->blackCubeMapImage,
+		globalImages->blackImage,
+		globalImages->blackImage
 	};
 	// A gray detail adds nothing (2 x 0.5 - 1 = 0), whatever the mask.
 	idImage* fallbacks[ VULKAN_FRONTEND_TEXTURES ] = {
@@ -6385,9 +6429,73 @@ bool GetVulkanMegaDescriptor( sdVulkanBackendState& state, const void* level,
 		globalImages->defaultDetailMaskImage,
 		globalImages->blackImage,
 		globalImages->blackCubeMapImage,
-		globalImages->blackCubeMapImage
+		globalImages->blackCubeMapImage,
+		globalImages->blackImage,
+		globalImages->blackImage
 	};
 	return GetVulkanFrontEndLayoutDescriptor( state, level, images, fallbacks, descriptorSet );
+}
+
+// Every level of a MegaTexture in one draw: mega_levels.frag's textures, and the levels'
+// offsets and opacities in its push constants (24 to 39).  false when a draw per level is
+// needed: there are more levels than it takes, or the coarsest has no image yet.
+bool GetVulkanMegaLevels( sdVulkanBackendState& state, idMegaTexture& megaTexture, int time,
+	int fadeMilliseconds, float* pushConstants, VkDescriptorSet& descriptorSet ) {
+	const int MAX_LEVELS = 6;
+	const int numLevels = megaTexture.GetNumLevels();
+	if ( globalImages == NULL || rbinds == NULL || numLevels < 1 || numLevels > MAX_LEVELS ) {
+		return false;
+	}
+	idImage* detail = rbinds->megaDetailTexture->GetImage();
+	idImage* detailMask = rbinds->megaDetailTextureMask->GetImage();
+	idImage* images[ VULKAN_FRONTEND_TEXTURES ];
+	idImage* fallbacks[ VULKAN_FRONTEND_TEXTURES ];
+	float offsets[ MAX_LEVELS ][ 2 ];
+	float opacities[ MAX_LEVELS ];
+	for ( int shaderLevel = 0; shaderLevel < MAX_LEVELS; ++shaderLevel ) {
+		images[ shaderLevel ] = fallbacks[ shaderLevel ] = globalImages->blackImage;
+		offsets[ shaderLevel ][ 0 ] = offsets[ shaderLevel ][ 1 ] = opacities[ shaderLevel ] = 0.0f;
+		idMegaTextureLevel* level = shaderLevel < numLevels ? megaTexture.GetLevel( numLevels - shaderLevel - 1 ) : NULL;
+		if ( level == NULL || level->GetImage() == NULL || ( shaderLevel != 0 && !level->ImageIsValid() ) ) {
+			if ( shaderLevel == 0 ) {
+				return false;
+			}
+			continue;
+		}
+		if ( !level->GetImage()->IsLoaded() ) {
+			level->GetImage()->BindFragment();
+		}
+		const float* parms = level->GetParms();
+		if ( shaderLevel != 0 && parms[ 3 ] != static_cast< float >( 1 << shaderLevel ) ) {
+			return false;	// the shader takes a level's scale from its number
+		}
+		images[ shaderLevel ] = level->GetImage();
+		offsets[ shaderLevel ][ 0 ] = parms[ 0 ];
+		offsets[ shaderLevel ][ 1 ] = parms[ 1 ];
+		opacities[ shaderLevel ] = fadeMilliseconds > 0 ? idMath::ClampFloat( 0.0f, 1.0f,
+			( time - level->GetFadeTime() ) / static_cast< float >( fadeMilliseconds ) ) : 1.0f;
+	}
+	images[ 6 ] = detail != NULL ? detail : globalImages->grayImage;
+	images[ 7 ] = detailMask != NULL ? detailMask : globalImages->defaultDetailMaskImage;
+	fallbacks[ 6 ] = globalImages->grayImage;
+	fallbacks[ 7 ] = globalImages->defaultDetailMaskImage;
+	if ( !GetVulkanFrontEndLayoutDescriptor( state, &megaTexture, images, fallbacks, descriptorSet, false ) ||
+		images[ 0 ] == globalImages->blackImage ) {
+		return false;
+	}
+	for ( int shaderLevel = 1; shaderLevel < MAX_LEVELS; ++shaderLevel ) {
+		if ( images[ shaderLevel ] == globalImages->blackImage ) {
+			opacities[ shaderLevel ] = 0.0f;	// not uploaded yet: the coarser one shows
+		}
+	}
+	memcpy( pushConstants + 24, offsets[ 1 ], sizeof( float ) * 10 );
+	pushConstants[ 34 ] = opacities[ 4 ];
+	pushConstants[ 35 ] = opacities[ 5 ];
+	pushConstants[ 36 ] = opacities[ 1 ];
+	pushConstants[ 37 ] = opacities[ 2 ];
+	pushConstants[ 38 ] = opacities[ 3 ];
+	pushConstants[ 39 ] = 0.0f;
+	return true;
 }
 
 // The descriptor for a front-end ambient program: diffuse, bump, specular and
@@ -6407,7 +6515,9 @@ bool GetVulkanFrontEndDescriptor( sdVulkanBackendState& state,
 		globalImages->blackImage,
 		globalImages->blackImage,
 		globalImages->blackCubeMapImage,
-		globalImages->blackCubeMapImage
+		globalImages->blackCubeMapImage,
+		globalImages->blackImage,
+		globalImages->blackImage
 	};
 	const sdDeclAmbientCubeMap* cubeMap = space != NULL ? space->ambientCubeMap : NULL;
 	if ( cubeMap != NULL && cubeMap->GetAmbientCubeMap() != NULL ) {
@@ -6440,12 +6550,12 @@ bool GetVulkanFrontEndDescriptor( sdVulkanBackendState& state,
 	return GetVulkanFrontEndLayoutDescriptor( state, &stage, images, fallbacks, descriptorSet );
 }
 
-// A descriptor set of the front-end layout (bindings 0-3 sampler2D, 4-5
-// samplerCube) for these images, cached per owner; an image that isn't uploaded,
+// A descriptor set of the front-end layout (sampler2D, but with cubeSlots bindings
+// 4-5 are samplerCube) for these images, cached per owner; an image that isn't uploaded,
 // or whose type doesn't fit its slot, is replaced by its fallback.
 bool GetVulkanFrontEndLayoutDescriptor( sdVulkanBackendState& state, const void* owner,
 	idImage* images[ VULKAN_FRONTEND_TEXTURES ], idImage* fallbacks[ VULKAN_FRONTEND_TEXTURES ],
-	VkDescriptorSet& descriptorSet ) {
+	VkDescriptorSet& descriptorSet, bool cubeSlots ) {
 	descriptorSet = VK_NULL_HANDLE;
 	if ( state.frontEndDescriptorSetLayout == VK_NULL_HANDLE ) {
 		return false;
@@ -6466,7 +6576,7 @@ bool GetVulkanFrontEndLayoutDescriptor( sdVulkanBackendState& state, const void*
 	// the uploaded resource: binding 4 and 5 are samplerCube, the rest sampler2D.
 	const sdVulkanImageResource* resources[ VULKAN_FRONTEND_TEXTURES ];
 	for ( int slot = 0; slot < VULKAN_FRONTEND_TEXTURES; ++slot ) {
-		const bool cubeSlot = slot >= 4;
+		const bool cubeSlot = cubeSlots && ( slot == 4 || slot == 5 );
 		resources[ slot ] = FindVulkanImageResource( state, images[ slot ] );
 		if ( resources[ slot ] == NULL || resources[ slot ]->cubeMap != cubeSlot ) {
 			images[ slot ] = fallbacks[ slot ];
@@ -11185,6 +11295,76 @@ struct vulkanExpandedSurface_t {
 	bool				rayTracingSource;
 };
 
+bool IsMegaTextureMaterial( const idMaterial* material ) {
+	for ( int stageIndex = 0; material != NULL && stageIndex < material->GetNumStages(); ++stageIndex ) {
+		const materialStage_t* stage = material->GetStage( stageIndex );
+		if ( stage != NULL && stage->megaTexture != NULL ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The light's colour; false when every stage is switched off.
+bool VulkanLightColor( const viewLight_s* light, idVec3& lightColor ) {
+	lightColor.Set( 1.0f, 1.0f, 1.0f );
+	if ( light->material == NULL || light->lightRegisters == NULL ) {
+		return false;
+	}
+	for ( int stageIndex = 0; stageIndex < light->material->GetNumStages(); ++stageIndex ) {
+		const materialStage_t* lightStage = light->material->GetStage( stageIndex );
+		if ( lightStage == NULL || lightStage->depthStage ||
+			 light->lightRegisters[ lightStage->conditionRegister ] == 0.0f ) {
+			continue;
+		}
+		const float lightScale = cvarSystem != NULL ?
+			cvarSystem->GetCVarFloat( "r_lightScale" ) * light->fadeFraction : light->fadeFraction;
+		if ( lightStage->colorVector != NULL ) {
+			// each channel limited to 1 before r_lightScale, as the OpenGL interaction (#212)
+			lightColor.Set(
+				idMath::ClampFloat( 0.0f, 1.0f, light->lightRegisters[ lightStage->colorVector->registers[ 0 ] ] ) * lightScale,
+				idMath::ClampFloat( 0.0f, 1.0f, light->lightRegisters[ lightStage->colorVector->registers[ 1 ] ] ) * lightScale,
+				idMath::ClampFloat( 0.0f, 1.0f, light->lightRegisters[ lightStage->colorVector->registers[ 2 ] ] ) * lightScale );
+		} else {
+			lightColor.Set( lightScale, lightScale, lightScale );
+		}
+		lightColor.x = idMath::ClampFloat( 0.0f, 8.0f, lightColor.x );
+		lightColor.y = idMath::ClampFloat( 0.0f, 8.0f, lightColor.y );
+		lightColor.z = idMath::ClampFloat( 0.0f, 8.0f, lightColor.z );
+		return true;
+	}
+	return false;
+}
+
+// What the sun makes of the terrain's colour, as a factor: where it shines (lit), and that
+// again where its shadow falls.  Retail's megaTexture/notlit_lit, which has no N.L: 0.65 +
+// 0.35 x the sun's colour, times minSpecShadowColor in a shadow (R_DrawMTInteractions); no
+// less than the flat ambient the rest of the world gets.  false when the terrain is not
+// drawn so, or the factor is past the 2 that the blend can reach.
+bool VulkanSunTerrainFactors( const sdVulkanBackendState& state, const viewDef_s* view, bool shadows,
+	idVec3& lit, idVec3& shadowed ) {
+	const viewLight_s* sun = view->atmosphereLight;
+	idVec3 color;
+	if ( !r_vkTerrainScale.GetBool() || r_megaDrawMethod.GetInteger() == 0 || sun == NULL || sun->lightDef == NULL ||
+		state.worldTerrainLitPipeline == VK_NULL_HANDLE || state.worldTerrainShadowPipeline == VK_NULL_HANDLE ||
+		!VulkanLightColor( sun, color ) ) {
+		return false;
+	}
+	const float ambient = cvarSystem->GetCVarFloat( "r_rayTracingAmbient" );
+	const unsigned int packed = sun->lightDef->minSpecShadowColor;	// sdColor4::PackColor
+	for ( int channel = 0; channel < 3; ++channel ) {
+		const float notLit = 0.65f + 0.35f * color[ channel ];
+		const float shadow = shadows ? ( ( packed >> ( 8 * channel ) ) & 0xFF ) / 255.0f : 1.0f;
+		const float inShadow = Max( notLit * shadow, ambient );
+		lit[ channel ] = inShadow + notLit * ( 1.0f - shadow );
+		if ( lit[ channel ] <= 0.0f || lit[ channel ] > 2.0f ) {
+			return false;
+		}
+		shadowed[ channel ] = inShadow / lit[ channel ];
+	}
+	return true;
+}
+
 // fog != NULL draws the atmosphere fog over the surface instead (no light; fog.frag,
 // #233): fog[ 0..2 ] the fog colour, fog[ 3 ] and fog[ 4 ] fogDepths' z and w.
 void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* surface,
@@ -11192,6 +11372,9 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	const float* ambient, bool amblitShadowSplit ) {
 	// fog (fog.frag) and ambient (ambient_cube.frag) redraw the surface without a light
 	const bool lightPass = fog == NULL && ambient == NULL;
+	// ambient[ 2 ] 3 and 4: the terrain's colour under the sun, and in its shadow, as a flat
+	// factor (ambient[ 4..6 ])
+	const bool terrainScale = ambient != NULL && ambient[ 2 ] > 2.5f;
 	if ( surface == NULL || surface->geo == NULL || surface->space == NULL ||
 		 surface->material == NULL || ( light == NULL && lightPass ) || view == NULL ) {
 		return;
@@ -11298,7 +11481,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		selectedImage = globalImages->whiteImage;
 	}
 	VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
-	if ( stage != NULL && selectedImage != NULL ) {
+	if ( stage != NULL && selectedImage != NULL && !terrainScale ) {
 		// the ambient pass takes the front-end set, which adds the specular cube
 		if ( ambient != NULL ) {
 			GetVulkanFrontEndDescriptor( state, *stage, selectedImage, surface->space, descriptorSet );
@@ -11306,7 +11489,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 			GetVulkanMaterialDescriptor( state, *stage, selectedImage, surface->space, descriptorSet );
 		}
 	}
-	if ( ambient != NULL && descriptorSet == VK_NULL_HANDLE ) {
+	if ( ambient != NULL && !terrainScale && descriptorSet == VK_NULL_HANDLE ) {
 		return;	// the fallback sets carry a black cube: keep the flat ambient
 	}
 	if ( descriptorSet == VK_NULL_HANDLE && selectedImage != NULL ) {
@@ -11329,15 +11512,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	}
 
 	const bool litInteraction = state.worldInteractionUnshadowedPipeline != VK_NULL_HANDLE;
-	bool megaTextureSurface = false;
-	for ( int stageIndex = 0; surface->material != NULL &&
-		stageIndex < surface->material->GetNumStages(); ++stageIndex ) {
-		const materialStage_t* megaStage = surface->material->GetStage( stageIndex );
-		if ( megaStage != NULL && megaStage->megaTexture != NULL ) {
-			megaTextureSurface = true;
-			break;
-		}
-	}
+	const bool megaTextureSurface = IsMegaTextureMaterial( surface->material );
 	// MegaTexture terrain reads its albedo from the light block's snapshot
 	VkDescriptorSet sceneAlbedoSet = VK_NULL_HANDLE;
 	const bool sceneAlbedoInteraction = lightPass && litInteraction && megaTextureSurface &&
@@ -11372,6 +11547,11 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		if ( !litInteraction || pipeline == VK_NULL_HANDLE ) {
 			return;
 		}
+	} else if ( terrainScale ) {
+		pipeline = ambient[ 2 ] > 3.5f ? state.worldTerrainShadowPipeline : state.worldTerrainLitPipeline;
+		if ( !litInteraction || hardwareSkinned || pipeline == VK_NULL_HANDLE ) {
+			return;
+		}
 	} else if ( ambient != NULL ) {
 		const bool selfIllumAdd = ambient[ 2 ] > 0.5f && ambient[ 2 ] < 1.5f;
 		pipeline = hardwareSkinned ?
@@ -11400,32 +11580,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	memset( pushConstants, 0, sizeof( pushConstants ) );
 	memcpy( pushConstants, mvp, sizeof( mvp ) );
 	idVec3 lightColor( 1.0f, 1.0f, 1.0f );
-	bool lightColorResolved = !lightPass;
-	if ( lightPass && light->material != NULL && light->lightRegisters != NULL ) {
-		for ( int stageIndex = 0; stageIndex < light->material->GetNumStages(); ++stageIndex ) {
-			const materialStage_t* lightStage = light->material->GetStage( stageIndex );
-			if ( lightStage == NULL || lightStage->depthStage ||
-				 light->lightRegisters[ lightStage->conditionRegister ] == 0.0f ) {
-				continue;
-			}
-			const float lightScale = cvarSystem != NULL ?
-				cvarSystem->GetCVarFloat( "r_lightScale" ) * light->fadeFraction : light->fadeFraction;
-			if ( lightStage->colorVector != NULL ) {
-				// each channel limited to 1 before r_lightScale, as the OpenGL interaction (#212)
-				lightColor.Set(
-					idMath::ClampFloat( 0.0f, 1.0f, light->lightRegisters[ lightStage->colorVector->registers[ 0 ] ] ) * lightScale,
-					idMath::ClampFloat( 0.0f, 1.0f, light->lightRegisters[ lightStage->colorVector->registers[ 1 ] ] ) * lightScale,
-					idMath::ClampFloat( 0.0f, 1.0f, light->lightRegisters[ lightStage->colorVector->registers[ 2 ] ] ) * lightScale );
-			} else {
-				lightColor.Set( lightScale, lightScale, lightScale );
-			}
-			lightColor.x = idMath::ClampFloat( 0.0f, 8.0f, lightColor.x );
-			lightColor.y = idMath::ClampFloat( 0.0f, 8.0f, lightColor.y );
-			lightColor.z = idMath::ClampFloat( 0.0f, 8.0f, lightColor.z );
-			lightColorResolved = true;
-			break;
-		}
-	}
+	const bool lightColorResolved = !lightPass || VulkanLightColor( light, lightColor );
 	if ( litInteraction && !lightColorResolved ) {
 		return;	// every stage switched off: as the ray path, the light adds nothing
 	}
@@ -11612,6 +11767,13 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 			pushConstants[ 38 ] = ambient[ 6 ];
 			pushConstants[ 39 ] = ambient[ 7 ];
 		}
+		if ( terrainScale ) {
+			// light_ambient.frag's colour, halved for the 2 * src * dst blend
+			for ( int channel = 0; channel < 3; ++channel ) {
+				pushConstants[ 16 + channel ] = ambient[ 4 + channel ] * 0.5f;
+			}
+			pushConstants[ 19 ] = 1.0f;
+		}
 	}
 
 	sdVulkanFrame& frame = state.frames[ state.frameIndex ];
@@ -11619,7 +11781,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	state.CmdSetScissor( frame.commandBuffer, 0, 1, &vkScissor );
 	state.CmdSetDepthBias( frame.commandBuffer, 0.0f, 0.0f, 0.0f );
 	state.CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
-	const VkPipelineLayout pipelineLayout = ambient != NULL ? state.frontEndPipelineLayout :
+	const VkPipelineLayout pipelineLayout = ambient != NULL && !terrainScale ? state.frontEndPipelineLayout :
 		state.guiPipelineLayout;
 	state.CmdBindDescriptorSets( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
 		pipelineLayout, 0, 1, sceneAlbedoInteraction ? &sceneAlbedoSet : &descriptorSet,
@@ -11701,7 +11863,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		sizeof( float ) * ( litInteraction ? 40 : 32 ), pushConstants );
 	state.CmdDrawIndexed( frame.commandBuffer, tri->numIndexes, 1, 0, 0, 0 );
 	state.worldDrawCalls++;
-	if ( lightPass ) {
+	if ( lightPass || terrainScale ) {
 		state.worldInteractionDrawCalls++;
 	}
 }
@@ -12062,17 +12224,48 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 		stencilRect.layerCount = 1;
 		state->CmdClearAttachments( frame.commandBuffer, 1, &stencilClear, 1, &stencilRect );
 	};
+	// the lights that the raster light block draws, and their shadows
+	auto LightDraws = []( const viewLight_s* light ) {
+		return !light->culled && light->material != NULL && !light->material->IsFogLight() &&
+			!light->material->IsBlendLight() && !( light->lightDef != NULL &&
+			light->lightDef->flags.atmosphereLight && r_skipAtmosInteractions.GetBool() );
+	};
+	auto LightHasShadows = []( const viewLight_s* light ) {
+		return r_shadows.GetBool() && r_shadowPass.GetBool() &&
+			( ( light->globalShadows != NULL || light->localShadows != NULL ) ||
+			  ( light->material != NULL && light->material->LightCastsShadows() &&
+			    ( light->lightDef == NULL || !light->lightDef->flags.noShadows ) ) );
+	};
+	auto AnyTerrain = []( const drawSurf_s* surf ) {
+		while ( surf != NULL && !IsMegaTextureMaterial( surf->material ) ) {
+			surf = surf->nextOnLight;
+		}
+		return surf != NULL;
+	};
 	bool rasterLightingDone = false;
 	auto RunRasterLighting = [&]() {
 		if ( view->viewLights != NULL && !R_RayTracingIsInitialized() ) {
 			RENDER_METRIC_SCOPE( "Vulkan light interactions" );
-			// Snapshot the unlit opaque base for MegaTexture terrain before the ambient
-			// pass scales it (CopyCurrentRender restarts rendering; dynamic state stays).
-			state->sceneAlbedoCopied = state->worldInteractionUnshadowedPipeline != VK_NULL_HANDLE &&
-				CopyCurrentRender( *state );
-			if ( state->sceneAlbedoCopied ) {
-				currentRenderCopied = true;
+			// The sun lights the terrain by scaling the colour that is there, in place of
+			// the flat ambient scale.  Any other light takes the terrain's own colour from
+			// a snapshot of the unlit opaque base, made here before anything scales it
+			// (CopyCurrentRender restarts rendering; dynamic state stays).  That costs a
+			// tile-based GPU a store and a load of the whole screen, about 0.75 ms of a
+			// frame on an Apple M1 Max at 3456x2104 with 4x MSAA (#475).
+			idVec3 terrainLit;
+			idVec3 terrainShadowed;
+			const viewLight_s* terrainSun = view->atmosphereLight != NULL && LightDraws( view->atmosphereLight ) &&
+				VulkanSunTerrainFactors( *state, view, LightHasShadows( view->atmosphereLight ),
+					terrainLit, terrainShadowed ) ? view->atmosphereLight : NULL;
+			bool terrainColorNeeded = false;
+			for ( const viewLight_s* light = view->viewLights; light != NULL; light = light->next ) {
+				terrainColorNeeded = terrainColorNeeded || ( LightDraws( light ) &&
+					( AnyTerrain( light->localInteractions ) || AnyTerrain( light->globalInteractions ) ||
+					AnyTerrain( light->translucentInteractions ) ||
+					( light != terrainSun && AnyTerrain( light->mtInteractions ) ) ) );
 			}
+			state->sceneAlbedoCopied = terrainColorNeeded &&
+				state->worldInteractionUnshadowedPipeline != VK_NULL_HANDLE && CopyCurrentRender( *state );
 			// Shadow volumes, the ambient scale and world interactions use the world's
 			// depth range; the last base-pass draw may have left a weapon's.
 			VkViewport worldViewport = viewport;
@@ -12096,6 +12289,14 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 				// terrain, whose retail ambient (megatexture/ambient_fragment.inc,
 				// bakedamb) takes no cube, and surfaces without a cube.
 				ClearViewStencil();
+				if ( terrainSun != NULL ) {
+					const float litTerms[ 8 ] = { 1.0f, 1.0f, 3.0f, 0.0f, terrainLit.x, terrainLit.y, terrainLit.z, 1.0f };
+					for ( const drawSurf_s* surf = terrainSun->mtInteractions; surf != NULL; surf = surf->nextOnLight ) {
+						if ( IsMegaTextureMaterial( surf->material ) ) {
+							DrawVulkanLightInteraction( *state, surf, terrainSun, view, true, NULL, litTerms );
+						}
+					}
+				}
 				const float ambientScale = cvarSystem->GetCVarFloat( "r_ambientScale" );
 				for ( int surfaceIndex = 0; state->worldAmbientCubePipeline != VK_NULL_HANDLE &&
 					surfaceIndex < view->numDrawSurfs; ++surfaceIndex ) {
@@ -12113,19 +12314,17 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 						!material->ReceivesLighting() ) {
 						continue;
 					}
-					bool megaTexture = false;
 					bool selfIllum = false;
 					bool specular = false;
 					for ( int stageIndex = 0; stageIndex < material->GetNumStages(); ++stageIndex ) {
 						const materialStage_t* stage = material->GetStage( stageIndex );
-						megaTexture |= stage->megaTexture != NULL;
 						for ( int textureIndex = 0; textureIndex < stage->numTextures; ++textureIndex ) {
 							const sdDeclRenderBinding* binding = stage->textures[ textureIndex ].renderBinding;
 							selfIllum |= binding != NULL && idStr::Icmp( binding->GetName(), "selfillummap" ) == 0;
 							specular |= binding != NULL && rbinds != NULL && binding == rbinds->specularMap;
 						}
 					}
-					if ( megaTexture ) {
+					if ( IsMegaTextureMaterial( material ) ) {
 						continue;
 					}
 					// Under the sun with r_megaDrawMethod != 0, retail draws the ambient of
@@ -12178,17 +12377,14 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 				state->CmdDraw( frame.commandBuffer, 3, 1, 0, 0 );
 				submittedPipeline = VK_NULL_HANDLE;
 			}
-			for ( const viewLight_s* light = view->viewLights; light != NULL; light = light->next ) {
-				if ( light->culled || light->material == NULL || light->material->IsFogLight() || light->material->IsBlendLight() ) {
-					continue;
-				}
-				if ( light->lightDef != NULL && light->lightDef->flags.atmosphereLight && r_skipAtmosInteractions.GetBool() ) {
-					continue;
+			auto DrawLight = [&]( const viewLight_s* light ) {
+				if ( !LightDraws( light ) ) {
+					return;
 				}
 				if ( light->localInteractions == NULL && light->globalInteractions == NULL &&
 					 light->translucentInteractions == NULL && light->globalShadows == NULL &&
 					 light->localShadows == NULL && light->mtInteractions == NULL ) {
-					continue;
+					return;
 				}
 
 				// Intersect light scissor with viewport
@@ -12196,7 +12392,7 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 				int scissorWidth = Max( 0, lightScissor.x2 - lightScissor.x1 + 1 );
 				int scissorHeight = Max( 0, lightScissor.y2 - lightScissor.y1 + 1 );
 				if ( scissorWidth <= 0 || scissorHeight <= 0 ) {
-					continue;
+					return;
 				}
 				VkRect2D vkLightScissor;
 				vkLightScissor.offset.x = view->viewport.x1 + lightScissor.x1;
@@ -12215,15 +12411,12 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 				scissorHeight = Min( scissorHeight,
 					static_cast< int >( state->extent.height ) - vkLightScissor.offset.y );
 				if ( scissorWidth <= 0 || scissorHeight <= 0 ) {
-					continue;
+					return;
 				}
 				vkLightScissor.extent.width = static_cast< uint32_t >( scissorWidth );
 				vkLightScissor.extent.height = static_cast< uint32_t >( scissorHeight );
 
-				const bool lightHasShadows = r_shadows.GetBool() && r_shadowPass.GetBool() &&
-					( ( light->globalShadows != NULL || light->localShadows != NULL ) ||
-					  ( light->material != NULL && light->material->LightCastsShadows() &&
-					    ( light->lightDef == NULL || !light->lightDef->flags.noShadows ) ) );
+				const bool lightHasShadows = LightHasShadows( light );
 				if ( lightHasShadows ) {
 					state->CmdSetViewport( frame.commandBuffer, 0, 1, &worldViewport );
 					VkClearAttachment clearAttachment;
@@ -12294,21 +12487,27 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 						( ( packed >> 8 ) & 0xFF ) / 255.0f, ( ( packed >> 16 ) & 0xFF ) / 255.0f, 1.0f };
 					for ( const drawSurf_s* surf = light->mtInteractions; surf != NULL; surf = surf->nextOnLight ) {
 						const idMaterial* material = surf->material;
-						if ( material == NULL || material->GetSort() >= static_cast< float >( SS_DECAL ) ) {
-							continue;
-						}
-						bool megaTexture = false;
-						for ( int stageIndex = 0; stageIndex < material->GetNumStages(); ++stageIndex ) {
-							megaTexture |= material->GetStage( stageIndex )->megaTexture != NULL;
-						}
-						if ( megaTexture ) {
+						if ( material == NULL || material->GetSort() >= static_cast< float >( SS_DECAL ) ||
+							IsMegaTextureMaterial( material ) ) {
 							continue;
 						}
 						vulkanInstanceSurfaces.ForEach( surf, [&]( const drawSurf_s* drawSurf ) {
 							DrawVulkanLightInteraction( *state, drawSurf, light, view, true, NULL, shadowTerms ); } );
 					}
 				}
+				if ( light == terrainSun && lightHasShadows ) {
+					const float shadowTerms[ 8 ] = { 1.0f, 1.0f, 4.0f, 0.0f,
+						terrainShadowed.x, terrainShadowed.y, terrainShadowed.z, 1.0f };
+					for ( const drawSurf_s* surf = light->mtInteractions; surf != NULL; surf = surf->nextOnLight ) {
+						if ( IsMegaTextureMaterial( surf->material ) ) {
+							DrawVulkanLightInteraction( *state, surf, light, view, true, NULL, shadowTerms );
+						}
+					}
+				}
 				for ( const drawSurf_s* surf = light->mtInteractions; surf != NULL; surf = surf->nextOnLight ) {
+					if ( light == terrainSun && IsMegaTextureMaterial( surf->material ) ) {
+						continue;	// lit already
+					}
 					vulkanInstanceSurfaces.ForEach( surf, [&]( const drawSurf_s* drawSurf ) {
 						DrawVulkanLightInteraction( *state, drawSurf, light, view, !lightHasShadows,
 							NULL, NULL, amblitShadow ); } );
@@ -12324,6 +12523,17 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 				for ( const drawSurf_s* surf = light->translucentInteractions; surf != NULL; surf = surf->nextOnLight ) {
 					vulkanInstanceSurfaces.ForEach( surf, [&]( const drawSurf_s* drawSurf ) {
 						DrawVulkanLightInteraction( *state, drawSurf, light, view, true ); } );
+				}
+			};
+			// The sun first, as retail (R_DrawMTInteractions goes before
+			// RB_ARB2_DrawInteractions): its shadow darkens what is there, which should not
+			// be another light's.
+			if ( view->atmosphereLight != NULL ) {
+				DrawLight( view->atmosphereLight );
+			}
+			for ( const viewLight_s* light = view->viewLights; light != NULL; light = light->next ) {
+				if ( light != view->atmosphereLight ) {
+					DrawLight( light );
 				}
 			}
 			// The atmosphere fog (#233).  Retail fogs inside its lit programs: the
@@ -12365,12 +12575,9 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 						DrawVulkanLightInteraction( *state, drawSurf, NULL, view, true, fog ); } );
 				}
 			}
-			// _currentRender now holds the unlit snapshot: a later refraction
-			// surface must copy the lit scene again.  Without a snapshot the
-			// weapon-boundary copy, if any, is still the right one.
-			if ( state->sceneAlbedoCopied ) {
-				currentRenderCopied = false;
-			}
+			// _currentRender holds an unlit scene if anything: a later refraction surface
+			// must copy the lit one.
+			currentRenderCopied = currentRenderCopied && state->worldInteractionUnshadowedPipeline == VK_NULL_HANDLE;
 			state->sceneAlbedoCopied = false;
 			// Shadow volumes leave their slope bias set; every world pipeline
 			// enables depth bias, so clear it for the surfaces that follow.
@@ -12986,18 +13193,18 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 			hardwareSkinned ? weightResource->buffer : VK_NULL_HANDLE,
 			weightOffset,
 			indexResource->buffer, indexCacheBlock->offset );
-		// the raster light block will run, and take its own snapshot
-		const bool lightSnapshot = !rasterLightingDone && view->viewLights != NULL &&
+		// the raster light block will run
+		const bool lightsFollow = !rasterLightingDone && view->viewLights != NULL &&
 			!R_RayTracingIsInitialized() &&
 			state->worldInteractionUnshadowedPipeline != VK_NULL_HANDLE;
-		if ( surface->space->weaponDepthHack && !currentRenderCopied && !lightSnapshot &&
+		if ( surface->space->weaponDepthHack && !currentRenderCopied && !lightsFollow &&
 			CopyCurrentRender( *state ) ) {
 			// Refraction is sorted after ordinary opaque surfaces, including the
 			// first-person model.  Snapshot at the boundary before weapon-depth-hack
 			// geometry so the gun draws normally in front of the finished water but
 			// is not baked into the distorted scene texture.  Not where the raster
-			// light block follows: it snapshots the unlit scene over this one, so
-			// refraction re-copies with the gun in, and this copy would only cost a
+			// light block follows: the scene is unlit here, so refraction copies it
+			// again after that, with the gun in, and this copy would only cost a
 			// restart of the rendering (#475).
 			currentRenderCopied = true;
 		}
@@ -13019,7 +13226,31 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 			state->worldDrawCalls++;
 			state->worldDepthDrawCalls++;
 		}
-		if ( selectedMegaTexture != NULL && state->worldMegaPipeline != VK_NULL_HANDLE ) {
+		float megaLevelsConstants[ 40 ];
+		VkDescriptorSet megaLevelsDescriptorSet = VK_NULL_HANDLE;
+		if ( selectedMegaTexture != NULL && state->worldMegaLevelsPipeline != VK_NULL_HANDLE &&
+			r_vkTerrainOneDraw.GetBool() && !submitHardwareSkinning &&
+			GetVulkanMegaLevels( *state, *selectedMegaTexture, view->renderView.time, megaFadeMilliseconds,
+				megaLevelsConstants, megaLevelsDescriptorSet ) ) {
+			memcpy( megaLevelsConstants, pushConstants, sizeof( float ) * 20 );
+			megaLevelsConstants[ 20 ] = pushConstants[ 28 ];
+			megaLevelsConstants[ 21 ] = pushConstants[ 29 ];
+			megaLevelsConstants[ 22 ] = idMegaTexture::r_detailTexture.GetBool() && rbinds != NULL ?
+				rbinds->megaDetailTextureParams->GetVector()[ 0 ] : 0.0f;
+			megaLevelsConstants[ 23 ] = 0.0f;
+			BindPipeline( state->worldMegaLevelsPipeline );
+			state->CmdBindDescriptorSets( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				state->frontEndPipelineLayout, 0, 1, &megaLevelsDescriptorSet, 0, NULL );
+			// a set 0 of another layout disturbs the material set and the joint palette
+			submittedDescriptorSet = VK_NULL_HANDLE;
+			submittedJointOffset = UINT_MAX;
+			state->CmdPushConstants( frame.commandBuffer, state->frontEndPipelineLayout,
+				VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+				sizeof( megaLevelsConstants ), megaLevelsConstants );
+			state->CmdDrawIndexed( frame.commandBuffer, surface->geo->numIndexes, 1, 0, 0, 0 );
+			state->worldDrawCalls++;
+			state->worldMegaDrawCalls++;
+		} else if ( selectedMegaTexture != NULL && state->worldMegaPipeline != VK_NULL_HANDLE ) {
 			BindPipeline( state->worldMegaPipeline );
 			const int shaderLevels = Min( selectedMegaTexture->GetNumLevels(), 6 );
 			for ( int shaderLevel = 0; shaderLevel < shaderLevels; ++shaderLevel ) {
