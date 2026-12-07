@@ -2572,14 +2572,10 @@ namespace {
 				( space->entityDef->hModel == space->model && space->model->IsReloadable() ) );
 	}
 
-	// A world-space box around a shadow volume's caster; false if it is not known, or not
-	// worth knowing: the rear cap of an animated model, half its triangles one over another,
-	// costs more than the cut saves.  A model made by the map has no bounds to rely on, so
-	// its vertexes are measured.
+	// A world-space box around a shadow volume's caster; false if it is not known.  The
+	// bounds of a model that moves need not hold its pose, so its vertexes are measured.
 	bool CasterWorldBounds( const drawSurf_s* shadow, idBounds& world ) {
 		const srfTriangles_t* geo = shadow->geo;
-		const renderEntity_t* entity = shadow->space->entityDef;
-		if ( entity != NULL && entity->hModel != NULL && entity->hModel->IsDynamicModel() != DM_STATIC ) return false;
 		if ( IsFileOrWorldModel( shadow->space ) ) return SurfaceWorldBounds( geo, shadow->space, world );
 		if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
 		world.Clear();
@@ -2717,6 +2713,13 @@ namespace {
 				// (a volume is drawn once, not per instance)
 				if ( shadow->space->numInsts > 0 || !CasterWorldBounds( shadow, world ) ||
 						!shadowCutMap.LowestInShadow( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(), lowest ) ) {
+					continue;
+				}
+				// An animated model's rear cap is half its triangles, one over another, so a deep
+				// cut costs more than it saves.  (Uncut, they all meet at one point on the screen.)
+				const renderEntity_t* entity = shadow->space->entityDef;
+				if ( entity != NULL && entity->hModel != NULL && entity->hModel->IsDynamicModel() != DM_STATIC &&
+						world[ 0 ].z - lowest > 512.0f ) {
 					continue;
 				}
 				// with nothing lit in it, it can end at its caster
