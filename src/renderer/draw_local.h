@@ -44,6 +44,9 @@ struct viewEntity_s {
 	// whether the sun reaches it (tr_light.cpp's SpaceInSun)
 	enum { SUN_UNKNOWN = 0, SUN_IN, SUN_OUT };
 	int inSun;
+	// whether the map has its shadow from the sun (tr_light.cpp's SpaceShadowBaked)
+	enum { BAKED_UNKNOWN = 0, BAKED_YES, BAKED_NO };
+	int shadowBaked;
 };
 
 struct drawSurf_s {

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "totalFiles": 5664,
+  "totalFiles": 5665,
   "counts": {
     "SDK": 1070,
     "Doom3_GPL": 309,
@@ -9,7 +9,7 @@
     "Reconstruction_original": 394
   },
   "postSplitCounts": {
-    "Reconstruction_original": 380,
+    "Reconstruction_original": 381,
     "ThirdParty": 2,
     "Retail_asset": 4,
     "Doom3_GPL": 2,
@@ -49753,9 +49753,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "19fba2e5fd2a8ac7f67ed2db6a65689fae156be1279cb2f429b657c49f5aa8ad",
-      "canonicalSha256": "19fba2e5fd2a8ac7f67ed2db6a65689fae156be1279cb2f429b657c49f5aa8ad",
-      "bytes": 69007,
+      "rawSha256": "6bb4a6d56471a0e1b26aac89b9a0f79d3fec097ea9fe88634ab421cdeeb9ea59",
+      "canonicalSha256": "6bb4a6d56471a0e1b26aac89b9a0f79d3fec097ea9fe88634ab421cdeeb9ea59",
+      "bytes": 69615,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": "GPL-3.0-or-later"
@@ -49854,6 +49854,18 @@
       "bytes": 50577,
       "addedAfterSplit": true,
       "addedIn": "96be8171ffa1e6299cb40d4423a3e10c3a54cd81",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/test_baked_shadows.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "8a90aa746dfa55a8fef0929644d1799cdcee279b0857897f7c516c96bed9d799",
+      "canonicalSha256": "8a90aa746dfa55a8fef0929644d1799cdcee279b0857897f7c516c96bed9d799",
+      "bytes": 5227,
+      "addedAfterSplit": true,
+      "addedIn": "771640c5a6ea570a1bcd667d9f813e78061dedbe",
       "spdx": "GPL-3.0-or-later"
     },
     {
@@ -50821,9 +50833,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "5cb7dc6a04692bc1086d09ea8670afc2fad4a987a2889c584cb5e3b428a45732",
-      "canonicalSha256": "5cb7dc6a04692bc1086d09ea8670afc2fad4a987a2889c584cb5e3b428a45732",
-      "bytes": 5838,
+      "rawSha256": "d638d13ee72f8cf41601f171990d2f6b985d18d220fd22448544c352eb80973d",
+      "canonicalSha256": "d638d13ee72f8cf41601f171990d2f6b985d18d220fd22448544c352eb80973d",
+      "bytes": 5974,
       "addedAfterSplit": true,
       "addedIn": "8293cc1c36208bb354282b23924298323cf71967",
       "spdx": "GPL-3.0-or-later"

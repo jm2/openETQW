@@ -207,6 +207,7 @@ void idRenderWorldLocal::Clear() {
 	portalAreas.Clear();
 	areaNodes.Clear();
 	portalFlood.Clear();
+	ClearBakedShadows();
 	BackendSeeAllAreas();
 	sunArea = -1;
 	portalAreas.SetNum( 1 );
