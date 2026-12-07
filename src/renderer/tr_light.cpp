@@ -2493,8 +2493,8 @@ namespace {
 	bool SurfaceWorldBounds( const srfTriangles_t* geo, const viewEntity_s* space, idBounds& world ) {
 		idBounds local = geo->bounds;
 		if ( local.IsCleared() ) {
-			// ground cover has no bounds (#478)
-			if ( geo->verts == NULL || geo->numVerts <= 0 ) return false;
+			// ground cover has no bounds (#478); a GPU-skinned surface's verts are unposed
+			if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
 			local.Clear();
 			for ( int i = 0; i < geo->numVerts; ++i ) {
 				local.AddPoint( geo->verts[ i ].xyz );
@@ -2532,6 +2532,7 @@ namespace {
 			cell.Clear();
 		}
 		for ( int i = 0; i + 2 < geo->numIndexes; i += 3 ) {
+			if ( geo->indexes[ i ] >= geo->numVerts || geo->indexes[ i + 1 ] >= geo->numVerts || geo->indexes[ i + 2 ] >= geo->numVerts ) continue;
 			idBounds triangle;
 			triangle.Clear();
 			for ( int corner = 0; corner < 3; ++corner ) {
@@ -2628,7 +2629,8 @@ namespace {
 			for ( drawSurf_s* shadow = shadows[ list ]; shadow != NULL; shadow = shadow->nextOnLight ) {
 				idBounds world;
 				float lowest;
-				if ( !SurfaceWorldBounds( shadow->geo, shadow->space, world ) ||
+				// (a volume is drawn once, not per instance)
+				if ( shadow->space->numInsts > 0 || !SurfaceWorldBounds( shadow->geo, shadow->space, world ) ||
 						!shadowCutMap.LowestInShadow( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(), lowest ) ) {
 					continue;
 				}

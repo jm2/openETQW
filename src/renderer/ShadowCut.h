@@ -120,6 +120,11 @@ private:
 
 	// the rays a box is on; false unless the light is well above it
 	bool Project( const float mins[ 3 ], const float maxs[ 3 ], range_t& range ) const {
+		for ( int i = 0; i < 3; ++i ) {
+			if ( !std::isfinite( mins[ i ] ) || !std::isfinite( maxs[ i ] ) ) {
+				return false;
+			}
+		}
 		if ( parallel ) {
 			if ( !( light[ 2 ] >= 0.01f ) || !( mins[ 2 ] <= maxs[ 2 ] ) ) {
 				return false;

@@ -10975,9 +10975,9 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 	// infinity.
 	int numIndexes = ShadowIndexCount( surface, light, external );
 	const bool cut = ( surface->dsFlags & DSF_SHADOW_CUT ) != 0;
-	if ( cut && external ) {
+	if ( cut ) {
 		// the cut closes the volume with its rear cap
-		numIndexes = tri->numShadowIndexesNoFrontCaps;
+		numIndexes = Max( numIndexes, tri->numShadowIndexesNoFrontCaps );
 	}
 	if ( numIndexes <= 0 ) {
 		return;

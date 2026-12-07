@@ -6,7 +6,8 @@ Each of the sun's shadow volumes ends below everything lit in it, instead of at 
 (src/renderer/ShadowCut.h; r_vkShadowCut 0 draws them to infinity).  Vulkan, without ray
 tracing.  The client runs quarry and looks over the GDF spawn from above; the game is paused, so
 the frames compared differ only in the cvar.  Of the pixels, counted as different above 8 of 255:
-  S1 r_vkShadowCut 1 and 0 differ by no more than two frames with 1 do, plus 0.1%
+  S0 two frames with r_vkShadowCut 1 differ by at most 0.5%, or S1 would mean little
+  S1 r_vkShadowCut 1 and 0 differ by no more than those two do, plus 0.1%
   S2 r_shadows 1 and 0 differ by at least 1%: there are shadows to compare (#477)
 The screenshots show retail content and are deleted with the test's temporary directory.
 
@@ -31,6 +32,7 @@ from test_reconnect_restart import Failed, spawn  # noqa: E402
 
 VIEW = "4371.7 8523.5 3402.5 248.0 15 0"
 CHANGED = 8
+MAX_NOISE = 0.5      # percent
 MAX_EXTRA = 0.1      # percent
 MIN_SHADOWS = 1.0    # percent
 
@@ -77,7 +79,7 @@ def main() -> int:
     with h.PrivateTempDir(prefix="openetqw-shadow-cut-") as tmp:
         gfx = DevmapClient(client, data, args.port, map_name="quarry", log_path=log,
                            cvars={"si_rules": "sdGameRulesObjective", "r_vkValidation": "0", "r_rayTracing": "0",
-                                  "r_multiSamples": "0", "g_showHud": "0", "r_skipStuff": "1"})
+                                  "r_multiSamples": "0", "g_showHud": "0"})
         gfx.name = "VulkanClient"
         gfx.slot = 0
         try:
@@ -108,6 +110,7 @@ def main() -> int:
             noise = difference(cut, again)
             extra = difference(cut, endless)
             shadows = difference(cut, none)
+            expect(noise <= MAX_NOISE, f"S0 the scene holds still ({noise:.3f}% of pixels differ; need <= {MAX_NOISE}%)")
             expect(extra <= noise + MAX_EXTRA,
                    f"S1 cut and endless volumes draw the same shadows ({extra:.3f}% of pixels differ, "
                    f"{noise:.3f}% between two frames; need within {MAX_EXTRA}%)")

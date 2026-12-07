@@ -11,6 +11,7 @@ light; and it must not simply give the lowest of everything.
 #include "ShadowCut.h"
 
 #include <cstdio>
+#include <limits>
 #include <random>
 
 static int failures = 0;
@@ -55,6 +56,14 @@ int main() {
 		const float level[ 3 ] = { 1, 0, 0 };
 		map.BeginParallel( level );
 		Expect( !map.AddReceiver( ground.mins, ground.maxs ), "level rays have no map" );
+	}
+	// a box with no end
+	{
+		const float sun[ 3 ] = { 0.3f, 0.2f, 1.0f };
+		const box_t endless = { { -100, -100, -100 }, { std::numeric_limits< float >::infinity(), 100, 100 } };
+		ShadowCutMap map;
+		map.BeginParallel( sun );
+		Expect( !map.AddReceiver( endless.mins, endless.maxs ), "an infinite box is refused" );
 	}
 	// random worlds: follow rays from the light through a caster, past it into a receiver
 	std::mt19937 random( 475 );
