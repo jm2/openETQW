@@ -1776,6 +1776,15 @@ namespace {
 	materialRegisterCacheEntry_t materialRegisterCache[
 		MATERIAL_REGISTER_CACHE_SIZE ];
 
+	// Whether a surface is out of view.  An instanced entity's (trees, shrubs, rain) is not
+	// tested: its bounds are the model's, at the world origin.  Each instance is culled
+	// where it stands when it is drawn.
+	bool AmbientSurfaceCulled( const viewEntity_s* space, const srfTriangles_t* geometry,
+		const viewDef_s* view ) {
+		return space->numInsts <= 0 &&
+			R_CullLocalBoxToViewdef( geometry->bounds, space->modelMatrix, view );
+	}
+
 	void AnalyzeAmbientSurfaceCandidates( void* opaqueContext, int firstItem,
 		int itemCount, int workerIndex ) {
 		ambientSurfaceAnalysisContext_t* context =
@@ -1786,8 +1795,7 @@ namespace {
 			const modelSurface_t* modelSurface = candidate.modelSurface;
 			candidate.visible = space != NULL && !space->culled &&
 				modelSurface != NULL && modelSurface->geometry != NULL &&
-				!R_CullLocalBoxToViewdef( modelSurface->geometry->bounds,
-					space->modelMatrix, context->view );
+				!AmbientSurfaceCulled( space, modelSurface->geometry, context->view );
 			if ( candidate.visible && space->entityDef != NULL &&
 				modelSurface->id >= 0 && modelSurface->id < MAX_SURFACE_BITS - 1 &&
 				space->entityDef->hideSurfaceMask.Get( modelSurface->id ) != 0 ) {
@@ -3665,8 +3673,7 @@ void R_AddAmbientDrawsurfs( viewEntity_s* space ) {
 	for ( int surfaceIndex = 0; surfaceIndex < space->model->NumSurfaces(); ++surfaceIndex ) {
 		const modelSurface_t* modelSurface = space->model->Surface( surfaceIndex );
 		if ( modelSurface == NULL || modelSurface->geometry == NULL ) continue;
-		if ( R_CullLocalBoxToViewdef( modelSurface->geometry->bounds,
-			space->modelMatrix, view ) ) continue;
+		if ( AmbientSurfaceCulled( space, modelSurface->geometry, view ) ) continue;
 		if ( space->entityDef != NULL && modelSurface->id >= 0 &&
 			modelSurface->id < MAX_SURFACE_BITS - 1 &&
 			space->entityDef->hideSurfaceMask.Get( modelSurface->id ) != 0 ) continue;
