@@ -7397,29 +7397,33 @@ void BarrierMultisampleColor( const sdVulkanBackendState& state,
 	state.CmdPipelineBarrier2( commandBuffer, &dependencyInfo );
 }
 
-// Restarts the frame's rendering on the swapchain image, keeping its colour,
-// depth and stencil (after a copy or an offscreen pass ended it).
-void BeginSwapchainRendering( sdVulkanBackendState& state, VkCommandBuffer commandBuffer ) {
+// Restarts the frame's rendering on the swapchain image (after a copy or an offscreen
+// pass ended it), keeping its colour, depth and stencil; or, for a caller about to draw
+// over all of it, clearing them: a tile-based GPU would load them back from memory.
+void BeginSwapchainRendering( sdVulkanBackendState& state, VkCommandBuffer commandBuffer, bool clear = false ) {
+	const VkAttachmentLoadOp load = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
 	BarrierMultisampleColor( state, commandBuffer, false );
 	VkRenderingAttachmentInfo colorAttachment;
 	memset( &colorAttachment, 0, sizeof( colorAttachment ) );
 	colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	SetMainColorAttachment( state, colorAttachment );
-	colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	colorAttachment.loadOp = load;
+	colorAttachment.clearValue.color.float32[ 3 ] = 1.0f;
 	colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 	VkRenderingAttachmentInfo depthAttachment;
 	memset( &depthAttachment, 0, sizeof( depthAttachment ) );
 	depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	depthAttachment.imageView = state.depthViews[ state.imageIndex ];
 	depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-	depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	depthAttachment.loadOp = load;
+	depthAttachment.clearValue.depthStencil.depth = 1.0f;
 	depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 	VkRenderingAttachmentInfo stencilAttachment;
 	memset( &stencilAttachment, 0, sizeof( stencilAttachment ) );
 	stencilAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	stencilAttachment.imageView = state.depthViews[ state.imageIndex ];
 	stencilAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-	stencilAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	stencilAttachment.loadOp = load;
 	stencilAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 	VkRenderingInfo renderingInfo;
 	memset( &renderingInfo, 0, sizeof( renderingInfo ) );
@@ -7433,7 +7437,9 @@ void BeginSwapchainRendering( sdVulkanBackendState& state, VkCommandBuffer comma
 	state.CmdBeginRendering( commandBuffer, &renderingInfo );
 }
 
-bool CopyCurrentRender( sdVulkanBackendState& state ) {
+// Copies the frame so far to _currentRender, and restarts its rendering unless
+// the caller is about to do something outside it first.
+bool CopyCurrentRender( sdVulkanBackendState& state, bool restart = true ) {
 	if ( !state.frameActive || !state.swapchainTransferSource ||
 		state.currentRenderResource.image == VK_NULL_HANDLE ||
 		state.CmdCopyImage == NULL ) {
@@ -7540,7 +7546,9 @@ bool CopyCurrentRender( sdVulkanBackendState& state ) {
 	dependencyInfo.pMemoryBarriers = &depthBarrier;
 	state.CmdPipelineBarrier2( frame.commandBuffer, &dependencyInfo );
 
-	BeginSwapchainRendering( state, frame.commandBuffer );
+	if ( restart ) {
+		BeginSwapchainRendering( state, frame.commandBuffer );
+	}
 	MarkInitializedInFrame( state, state.currentRenderInitialized );
 	return true;
 }
@@ -12977,14 +12985,19 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 			hardwareSkinned ? weightResource->buffer : VK_NULL_HANDLE,
 			weightOffset,
 			indexResource->buffer, indexCacheBlock->offset );
-		if ( surface->space->weaponDepthHack && !currentRenderCopied &&
+		// the raster light block will run, and take its own snapshot
+		const bool lightSnapshot = !rasterLightingDone && view->viewLights != NULL &&
+			!R_RayTracingIsInitialized() &&
+			state->worldInteractionUnshadowedPipeline != VK_NULL_HANDLE;
+		if ( surface->space->weaponDepthHack && !currentRenderCopied && !lightSnapshot &&
 			CopyCurrentRender( *state ) ) {
 			// Refraction is sorted after ordinary opaque surfaces, including the
 			// first-person model.  Snapshot at the boundary before weapon-depth-hack
 			// geometry so the gun draws normally in front of the finished water but
-			// is not baked into the distorted scene texture.  The raster light
-			// block runs after the gun and snapshots the unlit scene, so on a
-			// device without ray queries refraction re-copies with the gun in.
+			// is not baked into the distorted scene texture.  Not where the raster
+			// light block follows: it snapshots the unlit scene over this one, so
+			// refraction re-copies with the gun in, and this copy would only cost a
+			// restart of the rendering (#475).
 			currentRenderCopied = true;
 		}
 		// Each material vertex program is compiled independently. Requiring the
@@ -13449,7 +13462,10 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 		state->currentRenderResource.sampler == VK_NULL_HANDLE ) {
 		return false;
 	}
-	if ( !EnsureGlowBuffers( *state ) || !CopyCurrentRender( *state ) ) {
+	// The blurs follow the copy, so the rendering stays ended: to restart it for them
+	// to end it again loads, stores and resolves the whole screen, which took about half
+	// a millisecond with 4x MSAA on an Apple M1 Max (#475).
+	if ( !EnsureGlowBuffers( *state ) || !CopyCurrentRender( *state, false ) ) {
 		return false;
 	}
 	sdVulkanFrame& frame = state->frames[ state->frameIndex ];
@@ -13468,7 +13484,6 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 		screenWidth, screenHeight, 0.0f, 0.0f,
 		0.0f, r_vkGlowDebug.GetBool() ? 1.0f : 0.0f, 0.0f, 0.0f
 	};
-	state->CmdEndRendering( frame.commandBuffer );
 	// downsample_glare
 	DrawGlowBufferPass( *state, frame.commandBuffer, 1, state->glowDescriptorSets[ 0 ],
 		pushConstants, 24 );
@@ -13483,7 +13498,9 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 	pushConstants[ 19 ] = 1.0f;
 	DrawGlowBufferPass( *state, frame.commandBuffer, 1, state->glowDescriptorSets[ 2 ],
 		pushConstants, 24 );
-	// the glow, back on the swapchain image (colour and depth as the frame left them)
+	// The glow, back on the swapchain image.  It covers the colour, and what follows is the
+	// GUI, which has no depth test, and any view drawn over it, which should not be hidden
+	// by the scene's depth.
 	VkMemoryBarrier2 attachmentBarrier;
 	memset( &attachmentBarrier, 0, sizeof( attachmentBarrier ) );
 	attachmentBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
@@ -13501,7 +13518,7 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 	dependencyInfo.memoryBarrierCount = 1;
 	dependencyInfo.pMemoryBarriers = &attachmentBarrier;
 	state->CmdPipelineBarrier2( frame.commandBuffer, &dependencyInfo );
-	BeginSwapchainRendering( *state, frame.commandBuffer );
+	BeginSwapchainRendering( *state, frame.commandBuffer, true );
 	pushConstants[ 12 ] = screenWidth;
 	pushConstants[ 13 ] = screenHeight;
 	pushConstants[ 14 ] = screenWidth;
