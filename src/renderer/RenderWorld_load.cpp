@@ -482,7 +482,7 @@ bool idRenderWorldLocal::ParseShadowModel_Binary( idFile* file ) {
 		if ( known ) {
 			common->Warning( "'%s': bad shadow model '%s'", file->GetName(), name.c_str() );
 		}
-		return file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;	// its casters' shadows are built instead
+		return file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;	// built instead, unless its caster has another one
 	}
 
 	srfTriangles_t* volume = static_cast< srfTriangles_t* >( Mem_ClearedAlloc( sizeof( srfTriangles_t ) ) );
@@ -521,8 +521,15 @@ int idRenderWorldLocal::BackendNextBakedShadow( int index ) const {
 void idRenderWorldLocal::ClearBakedShadows() {
 	for ( int index = 0; index < bakedShadows.Num(); ++index ) {
 		srfTriangles_t* volume = bakedShadows[ index ].volume;
-		vertexCache.Free( volume->shadowCache );
-		vertexCache.Free( volume->indexCache );
+		// a renderer that has shut down took its caches with it (idRenderModelStatic's rule)
+		if ( renderSystem != NULL && renderSystem->IsOpenGLRunning() ) {
+			if ( volume->shadowCache != NULL && volume->shadowCache->tag == TAG_USED ) {
+				vertexCache.Free( volume->shadowCache );
+			}
+			if ( volume->indexCache != NULL && volume->indexCache->tag == TAG_USED ) {
+				vertexCache.Free( volume->indexCache );
+			}
+		}
 		Mem_Free( volume->shadowVertexes );
 		Mem_Free( volume->indexes );
 		Mem_Free( volume );
