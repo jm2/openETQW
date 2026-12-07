@@ -4,7 +4,7 @@
 
 Each of the sun's shadow volumes ends below everything lit in it, instead of at infinity
 (src/renderer/ShadowCut.h; r_vkShadowCut 0 draws them to infinity).  Vulkan, without ray
-tracing.  The client runs quarry and looks over the GDF spawn from above; the game is paused, so
+tracing, and with every volume built (r_vkBakedShadows 0): the map's own are not cut.  The client runs quarry and looks over the GDF spawn from above; the game is paused, so
 the frames compared differ only in the cvar.  Of the pixels, counted as different above 8 of 255:
   S0 two frames with r_vkShadowCut 1 differ by at most 0.5%, or S1 would mean little
   S1 r_vkShadowCut 1 and 0 differ by no more than those two do, plus 0.1%
@@ -81,6 +81,7 @@ def main() -> int:
     with h.PrivateTempDir(prefix="openetqw-shadow-cut-") as tmp:
         gfx = DevmapClient(client, data, args.port, map_name="quarry", log_path=log,
                            cvars={"si_rules": "sdGameRulesObjective", "r_vkValidation": "0", "r_rayTracing": "0",
+                                  "r_vkBakedShadows": "0",
                                   "r_multiSamples": "0", "g_showHud": "0"})
         gfx.name = "VulkanClient"
         gfx.slot = 0
