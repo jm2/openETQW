@@ -205,6 +205,7 @@ void idRenderWorldLocal::Clear() {
 	ambientCubeMap = NULL;
 	portalAreas.Clear();
 	areaNodes.Clear();
+	portalFlood.Clear();
 	portalAreas.SetNum( 1 );
 	R_InvalidateInteractionCache();	// the map's models are about to go (or be replaced)
 	atmosphere = NULL;

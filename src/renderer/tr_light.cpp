@@ -1644,6 +1644,8 @@ void R_RemoveUnecessaryViewLights( void ) {
 extern idCVar r_megaDrawMethod;
 extern idCVar r_skipWaterFogLights;
 extern idCVar r_useMaxVisDist;
+static idCVar r_usePortals( "r_usePortals", "1", CVAR_RENDERER | CVAR_BOOL,
+	"1 = use portals to perform area culling, otherwise draw everything" );
 extern idCVar com_gpuSpec;
 extern idCVar r_znear;
 
@@ -2517,6 +2519,20 @@ namespace {
 			if ( R_CullLocalBoxToViewdef( visibilityBounds, modelMatrix, view ) ) {
 				return false;
 			}
+			// Not the moving ones: the shadows of those out of sight are not drawn
+			// (GatherOffViewCasters takes the static ones).
+			if ( entity->callback == NULL && model->IsDynamicModel() == DM_STATIC && !R_IsStuffModel( model ) &&
+					!entity->flags.weaponDepthHack && entity->modelDepthHack == 0.0f ) {
+				idBounds world;
+				world.Clear();
+				for ( int corner = 0; corner < 8; ++corner ) {
+					world.AddPoint( MatrixTransformPoint( modelMatrix, idVec3( visibilityBounds[ ( corner >> 0 ) & 1 ].x,
+						visibilityBounds[ ( corner >> 1 ) & 1 ].y, visibilityBounds[ ( corner >> 2 ) & 1 ].z ) ) );
+				}
+				if ( !view->renderWorld->BackendBoxVisible( world ) ) {
+					return false;
+				}
+			}
 		}
 		return true;
 	}
@@ -2951,6 +2967,9 @@ viewLight_s* R_SetLightDefViewLight( renderLight_t* light, int lightIndex ) {
 	};
 	vLight->scissorRect = vLight->frustumTris != NULL ? ScreenRectForBounds( vLight->frustumTris->bounds, identityMatrix ) : view->scissor;
 	vLight->culled = vLight->culled || vLight->scissorRect.IsEmpty();
+	if ( !vLight->culled && !light->flags.atmosphereLight && !light->flags.parallel ) {
+		vLight->culled = !view->renderWorld->BackendBoxVisible( vLight->frustumTris->bounds );
+	}
 	if ( light->flags.pointLight ) {
 		const idVec3 delta = view->renderView.vieworg - light->origin;
 		vLight->viewInsideLight = true;
@@ -3386,7 +3405,7 @@ void R_AddModelSurfaces() {
 		RENDER_METRIC_SCOPE( "Collect model spaces" );
 		for ( int modelIndex = 0; modelIndex < world->BackendNumLocalModels(); ++modelIndex ) {
 			idRenderModel* model = world->BackendLocalModel( modelIndex );
-			if ( model == NULL || !model->IsStaticWorldModel() ) continue;
+			if ( model == NULL || !model->IsStaticWorldModel() || !world->BackendWorldModelVisible( model ) ) continue;
 			viewEntity_s* modelSpace = R_SetEntityDefViewEntity( NULL, model, -1 );
 			if ( modelSpace != NULL ) frontEndModelSpaces.Append( modelSpace );
 		}
@@ -3701,6 +3720,13 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 	view->worldSpace.ambientCubeMap = renderWorld->BackendAmbientCubeMap();
 	SetFullScreenRect( view->scissor );
 	view->worldSpace.scissorRect = view->scissor;
+	renderWorld->BackendSeeAllAreas();
+	if ( r_usePortals.GetBool() && R_UseVulkanBackend() && !R_RayTracingIsInitialized() ) {
+		// ray tracing sees round corners; the OpenGL back end draws no shadows of what the
+		// view culled
+		RENDER_METRIC_SCOPE( "Flood portals" );
+		renderWorld->BackendFloodPortals( view->renderView.vieworg, view->numPlanes, view->frustum );
+	}
 	{
 		RENDER_METRIC_SCOPE( "Prepare effects" );
 		renderWorld->BackendPrepareEffects( renderView );

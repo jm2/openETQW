@@ -6,6 +6,7 @@
 #define __RENDERWORLD_LOCAL_H__
 
 #include "RenderWorld.h"
+#include "PortalFlood.h"
 
 extern glconfig_t glConfig;
 
@@ -148,6 +149,14 @@ public:
 	renderLight_t* BackendLightDef( int index ) const { return lightDefs[ index ]; }
 	int BackendNumOcclusionTests() const { return occlusionTests.Num(); }
 	const occlusionTest_t* BackendOcclusionTest( int index ) const { return occlusionTests[ index ]; }
+	// Which areas a view sees through the map's portals (#483).  Without a flood, all of
+	// them: BackendSeeAllAreas undoes one.
+	void BackendFloodPortals( const idVec3& eye, int numPlanes, const idPlane* planes );
+	void BackendSeeAllAreas() { portalFlood.SeeAll(); }
+	// whether something in a world-space box may be visible
+	bool BackendBoxVisible( const idBounds& bounds ) const;
+	// whether some of a world model may be
+	bool BackendWorldModelVisible( idRenderModel* model ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMap() const { return ambientCubeMap; }
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForArea( int areaNum ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForModel( idRenderModel* model ) const;
@@ -177,6 +186,7 @@ private:
 	const sdDeclAmbientCubeMap* ambientCubeMap;
 	idList< portalAreaState_t > portalAreas;
 	idList< areaNode_t > areaNodes;
+	PortalFlood portalFlood;
 	const sdDeclAtmosphere* atmosphere;
 	idDemoFile* writeDemo;
 	idBounds megaTextureBounds;

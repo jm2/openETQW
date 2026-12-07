@@ -7761,6 +7761,7 @@ bool sdVulkanBackend::Init( void* nativeWindow, int width, int height ) {
 extern unsigned int r_shadowLightViews;
 extern unsigned int r_shadowLightViewsWithCasters;
 void R_PrintInteractionCacheMetrics();	// tr_light.cpp
+void R_PrintPortalMetrics();				// RenderWorld_portals.cpp
 
 void sdVulkanBackend::Shutdown() {
 	if ( state == NULL ) {
@@ -7770,6 +7771,7 @@ void sdVulkanBackend::Shutdown() {
 		state->framesPresented, state->worldDrawCalls, state->guiDrawCalls,
 		state->worldShadowDrawCalls, state->worldInteractionDrawCalls );
 	R_PrintInteractionCacheMetrics();
+	R_PrintPortalMetrics();
 	common->Printf( "Vulkan shadow lights: %u shadow-casting light views, %u with shadow casters\n",
 		r_shadowLightViews, r_shadowLightViewsWithCasters );
 	common->Printf( "Vulkan memory allocations: %u live, %u peak (device limit %u); "

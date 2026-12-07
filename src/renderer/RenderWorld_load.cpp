@@ -391,6 +391,33 @@ bool idRenderWorldLocal::ParseInterAreaPortals_Binary( idFile* file ) {
 	if ( !ReadProcInt( file, numAreas ) || numAreas < 0 || numAreas > ( 1 << 20 ) ||
 		!ReadProcInt( file, numPortals ) || numPortals < 0 || numPortals > ( 1 << 24 ) ) return false;
 	portalAreas.SetNum( numAreas );
+
+	// Each portal: its point count, the areas before and behind it, portalFlags_t bits, two
+	// members that nothing here uses (a distance and a colour: a guess is that retail fills
+	// a portal beyond the distance with the colour), and its points.
+	portalFlood.Clear( numAreas );
+	for ( int portal = 0; portal < numPortals; ++portal ) {
+		int numPoints = 0;
+		int areas[ 2 ] = { -1, -1 };
+		int flags = 0;
+		int distance = 0;
+		idVec3 color;
+		idList< PortalFlood::vec_t > points;
+		bool valid = ReadProcInt( file, numPoints ) && ReadProcInt( file, areas[ 0 ] ) &&
+			ReadProcInt( file, areas[ 1 ] ) && ReadProcInt( file, flags ) && ReadProcInt( file, distance ) &&
+			ReadProcFloatArray( file, color.ToFloatPtr(), 3 ) && numPoints >= 3 && numPoints <= 64;
+		points.SetNum( valid ? numPoints : 0 );
+		for ( int point = 0; valid && point < numPoints; ++point ) {
+			valid = ReadProcFloatArray( file, points[ point ].v, 3 );
+		}
+		valid = valid && file->Tell() <= chunkEnd &&
+			portalFlood.AddPortal( areas[ 0 ], areas[ 1 ], points.Begin(), numPoints );
+		if ( !valid ) {
+			common->Warning( "'%s': bad portal %d of %d; the map's portals are not used", file->GetName(), portal, numPortals );
+			portalFlood.Clear();
+			break;
+		}
+	}
 	return file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;
 }
 
