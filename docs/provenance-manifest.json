@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "totalFiles": 5657,
+  "totalFiles": 5658,
   "counts": {
     "SDK": 1070,
     "Doom3_GPL": 309,
@@ -9,7 +9,7 @@
     "Reconstruction_original": 394
   },
   "postSplitCounts": {
-    "Reconstruction_original": 373,
+    "Reconstruction_original": 374,
     "ThirdParty": 2,
     "Retail_asset": 4,
     "Doom3_GPL": 2,
@@ -48217,9 +48217,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "e9ef5499effb8aa4a3bfd8a0838b2b4a6d8848f9ddd34691a54cc88f8e7f1842",
-      "canonicalSha256": "e9ef5499effb8aa4a3bfd8a0838b2b4a6d8848f9ddd34691a54cc88f8e7f1842",
-      "bytes": 179824,
+      "rawSha256": "423ed87ab20ad711908d92ae7a07cd29cbfe66d6f525f6c00d444e566874436d",
+      "canonicalSha256": "423ed87ab20ad711908d92ae7a07cd29cbfe66d6f525f6c00d444e566874436d",
+      "bytes": 180359,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": null
@@ -49705,9 +49705,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "570bfaba5b21704a9a624d4ec53c97555b7507fe2fef76b2b1a1b6821eefa4de",
-      "canonicalSha256": "570bfaba5b21704a9a624d4ec53c97555b7507fe2fef76b2b1a1b6821eefa4de",
-      "bytes": 66787,
+      "rawSha256": "48280482b540b510b7f2ce47da16735182f56b2bc3ac3c6fec4d71e0a44faed6",
+      "canonicalSha256": "48280482b540b510b7f2ce47da16735182f56b2bc3ac3c6fec4d71e0a44faed6",
+      "bytes": 67278,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": "GPL-3.0-or-later"
@@ -49897,9 +49897,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "f6a6504b732fb6833d295f05bac7844ffdf648497a515db766741888f7848f20",
-      "canonicalSha256": "f6a6504b732fb6833d295f05bac7844ffdf648497a515db766741888f7848f20",
-      "bytes": 11919,
+      "rawSha256": "b5c1030b7b8dbc5c4fdef59921c030d855a99edb5577748dab7c25c341bbbaa6",
+      "canonicalSha256": "b5c1030b7b8dbc5c4fdef59921c030d855a99edb5577748dab7c25c341bbbaa6",
+      "bytes": 11816,
       "addedAfterSplit": true,
       "addedIn": "bb3c5ea2baca45b575eb5cd4aa1abd6d4d498961",
       "spdx": "GPL-3.0-or-later"
@@ -50838,6 +50838,18 @@
       "bytes": 12546,
       "addedAfterSplit": true,
       "addedIn": "96be8171ffa1e6299cb40d4423a3e10c3a54cd81",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/test_sun_shadows.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "f3ea85aa483984edcb0b8d0405249e6d9a4ea03faa756bb76b264f62df7088a8",
+      "canonicalSha256": "f3ea85aa483984edcb0b8d0405249e6d9a4ea03faa756bb76b264f62df7088a8",
+      "bytes": 7559,
+      "addedAfterSplit": true,
+      "addedIn": "0470f6e3aaf43f6a0855adaf5b63578a403efef4",
       "spdx": "GPL-3.0-or-later"
     },
     {

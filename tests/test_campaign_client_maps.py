@@ -41,7 +41,6 @@ CAMPAIGN_MAPS = {"outskirts": "North America", "ark": "Northern Europe", "canyon
                  "sewer": "South Pacific", "volcano": "South Pacific", "slipgate": "Africa", "island": "Africa"}
 # Default spot-check views, one per campaign, each known to have shadow-casting lights with
 # casters in view, so stencil shadows are asserted strictly there: (team, setviewpos or None).
-# From the GDF spawns of canyon and refinery (and slipgate/island) no shadow-casting light is visible.
 DEFAULT_VIEWS = {"outskirts": ("gdf", None), "ark": ("gdf", None), "canyon": ("strogg", None),
                  "refinery": ("gdf", "-4072 3100 200 90")}  # refinery loading bay, light_interior_13..16
 METRICS_RE = re.compile(r"Vulkan frames presented:\s*(\d+),\s*world draws:\s*(\d+),\s*GUI draws:\s*(\d+),"
