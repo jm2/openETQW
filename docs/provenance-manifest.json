@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "totalFiles": 5658,
+  "totalFiles": 5661,
   "counts": {
     "SDK": 1070,
     "Doom3_GPL": 309,
@@ -9,7 +9,7 @@
     "Reconstruction_original": 394
   },
   "postSplitCounts": {
-    "Reconstruction_original": 374,
+    "Reconstruction_original": 377,
     "ThirdParty": 2,
     "Retail_asset": 4,
     "Doom3_GPL": 2,
@@ -48897,6 +48897,18 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "src/renderer/ShadowCut.h",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "6b3ed8576f8bf96010957effc59fe20e05f4713c7cf0af14d9e2f4d22b3c3643",
+      "canonicalSha256": "6b3ed8576f8bf96010957effc59fe20e05f4713c7cf0af14d9e2f4d22b3c3643",
+      "bytes": 5879,
+      "addedAfterSplit": true,
+      "addedIn": "ed98a36e1c9920f0f6aae4b04e1571ac6e5596bc",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "src/renderer/VulkanSlowCall.h",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -49545,6 +49557,18 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "tests/ShadowCutTest.cpp",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "e75a8242a94ba9578a06f118e60f6f52380e7d6a2c0d364b388b07531b1be04f",
+      "canonicalSha256": "e75a8242a94ba9578a06f118e60f6f52380e7d6a2c0d364b388b07531b1be04f",
+      "bytes": 4995,
+      "addedAfterSplit": true,
+      "addedIn": "ed98a36e1c9920f0f6aae4b04e1571ac6e5596bc",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "tests/SoundFadeArgumentsTest.cpp",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -49705,9 +49729,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "48280482b540b510b7f2ce47da16735182f56b2bc3ac3c6fec4d71e0a44faed6",
-      "canonicalSha256": "48280482b540b510b7f2ce47da16735182f56b2bc3ac3c6fec4d71e0a44faed6",
-      "bytes": 67278,
+      "rawSha256": "d4e60b2a01284b37e2641dd468fa2955aca75710e7e3293ec4dfa58baa8a7bce",
+      "canonicalSha256": "d4e60b2a01284b37e2641dd468fa2955aca75710e7e3293ec4dfa58baa8a7bce",
+      "bytes": 68135,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": "GPL-3.0-or-later"
@@ -50754,6 +50778,18 @@
       "bytes": 79325,
       "addedAfterSplit": true,
       "addedIn": "5e56939595b582b3f036e54467a4b4c55a5acda3",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/test_shadow_cut.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "5cb7dc6a04692bc1086d09ea8670afc2fad4a987a2889c584cb5e3b428a45732",
+      "canonicalSha256": "5cb7dc6a04692bc1086d09ea8670afc2fad4a987a2889c584cb5e3b428a45732",
+      "bytes": 5838,
+      "addedAfterSplit": true,
+      "addedIn": "8293cc1c36208bb354282b23924298323cf71967",
       "spdx": "GPL-3.0-or-later"
     },
     {

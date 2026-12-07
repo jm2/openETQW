@@ -1633,14 +1633,18 @@ void R_RemoveUnecessaryViewLights( void ) {
 
 #include <algorithm>
 #include <unordered_map>
+#include <vector>
 #include "Model.h"
 #include "Model_Stuff.h"
+#include "ShadowCut.h"
 #include "VertexCache.h"
 #include "../decllib/declTypeHolder.h"
 #include "../decllib/declImposter.h"
 #include "../libs/qglLib/qgl.h"
 #include "draw_raytracing.h"
 
+void R_AxisToModelMatrix( const idMat3& axis, const idVec3& origin, float* const modelMatrix );
+void R_MultMatrix( const float* a, const float* b, float* output );
 bool R_PoseSkinnedSurface( const idRenderModel* model, const srfTriangles_t* snapshot, idList< idDrawVert >& posed );
 extern idCVar r_megaDrawMethod;
 extern idCVar r_useShadowFastParallel;
@@ -1744,7 +1748,8 @@ namespace {
 		unsigned long long volumes;
 		unsigned long long indexes;
 		unsigned long long offView;		// volumes of casters the view culled (#128)
-	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0 };
+		unsigned long long cut;			// the sun's that end below everything lit in them (#475)
+	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0, 0 };
 	idList< idRenderModel* > frontEndDynamicModels;
 	struct ambientSurfaceCandidate_t {
 		viewEntity_s*			space;
@@ -2135,6 +2140,22 @@ namespace {
 		int						lastUsedFrame;
 	};
 	std::unordered_map< interactionCacheKey_t, shadowVolumeCacheEntry_t, interactionCacheKeyHash_t > shadowVolumeCache;
+	// What one surface adds to the sun's ShadowCutMap: world-space boxes around its parts,
+	// as a map's ground is in pieces thousands of units wide and high.  Kept as the
+	// interactions are.
+	struct shadowReceiverCacheEntry_t {
+		float					modelMatrix[ 16 ];
+		const idDrawVert*		verts;
+		const glIndex_t*		indexes;
+		int						numVerts;
+		int						numIndexes;
+		idList< idBounds >		boxes;
+		int						lastUsedFrame;
+	};
+	std::unordered_map< interactionCacheKey_t, shadowReceiverCacheEntry_t, interactionCacheKeyHash_t > shadowReceiverCache;
+	ShadowCutMap shadowCutMap;
+	idCVar r_vkShadowCut( "r_vkShadowCut", "1", CVAR_RENDERER | CVAR_BOOL,
+		"end each of the sun's shadow volumes below everything lit in it; 0 draws them to infinity" );
 	idList< byte > shadowVolumeFacing;
 	idList< byte > shadowVolumeCullBits;
 
@@ -2341,21 +2362,25 @@ namespace {
 		}
 		numIndexesNoCaps = static_cast< int >( out - ( frontEndInteractionIndexes.Begin() + first ) );
 
-		// the front cap on the surface and the rear cap at infinity
+		// the rear cap at infinity, then the front cap on the surface: a depth-pass volume
+		// that is cut (CutSunShadows) needs the rear one alone
+		glIndex_t* front = out + numShadowingFaces * 3;
 		for ( int face = 0; face < numFaces; ++face ) {
 			if ( facing[ face ] ) continue;
 			const glIndex_t* triangle = tri->indexes + face * 3;
 			const int i0 = triangle[ 0 ] << 1;
 			const int i1 = triangle[ 1 ] << 1;
 			const int i2 = triangle[ 2 ] << 1;
-			out[ 0 ] = static_cast< glIndex_t >( i0 );
-			out[ 1 ] = static_cast< glIndex_t >( i1 );
-			out[ 2 ] = static_cast< glIndex_t >( i2 );
-			out[ 3 ] = static_cast< glIndex_t >( i2 ^ 1 );
-			out[ 4 ] = static_cast< glIndex_t >( i1 ^ 1 );
-			out[ 5 ] = static_cast< glIndex_t >( i0 ^ 1 );
-			out += 6;
+			out[ 0 ] = static_cast< glIndex_t >( i2 ^ 1 );
+			out[ 1 ] = static_cast< glIndex_t >( i1 ^ 1 );
+			out[ 2 ] = static_cast< glIndex_t >( i0 ^ 1 );
+			front[ 0 ] = static_cast< glIndex_t >( i0 );
+			front[ 1 ] = static_cast< glIndex_t >( i1 );
+			front[ 2 ] = static_cast< glIndex_t >( i2 );
+			out += 3;
+			front += 3;
 		}
+		out = front;
 		frontEndInteractionIndexes.SetNum( static_cast< int >( out - frontEndInteractionIndexes.Begin() ), false );
 		return true;
 	}
@@ -2493,17 +2518,229 @@ namespace {
 		geometry->numIndexes = numIndexes;
 		geometry->numAllocedIndices = 0;
 		geometry->numShadowIndexesNoCaps = numIndexesNoCaps;
-		geometry->numShadowIndexesNoFrontCaps = numIndexes;	// the caps are not split (turbo volume)
+		geometry->numShadowIndexesNoFrontCaps = numIndexesNoCaps + ( numIndexes - numIndexesNoCaps ) / 2;
 		geometry->shadowCapPlaneBits = SHADOW_CAP_INFINITE;
 		if ( surface->material->Coverage() != MC_OPAQUE ) {
 			// seen through: its caps are always needed (idInteraction's rule)
 			geometry->numShadowIndexesNoCaps = numIndexes;
+			geometry->numShadowIndexesNoFrontCaps = numIndexes;
 		}
 		interactionGeometryRecord_t record;
 		record.geometry = geometry;
 		record.firstIndex = firstIndex;
 		frontEndInteractionGeometry.Append( record );
 		return geometry;
+	}
+
+	idVec3 LocalPointToWorld( const float modelMatrix[ 16 ], const idVec3& v ) {
+		return idVec3( modelMatrix[ 0 ] * v.x + modelMatrix[ 4 ] * v.y + modelMatrix[ 8 ] * v.z + modelMatrix[ 12 ],
+			modelMatrix[ 1 ] * v.x + modelMatrix[ 5 ] * v.y + modelMatrix[ 9 ] * v.z + modelMatrix[ 13 ],
+			modelMatrix[ 2 ] * v.x + modelMatrix[ 6 ] * v.y + modelMatrix[ 10 ] * v.z + modelMatrix[ 14 ] );
+	}
+
+	// A surface's own bounds; false if they are not known.
+	bool SurfaceLocalBounds( const srfTriangles_t* geo, idBounds& local ) {
+		local = geo->bounds;
+		if ( local.IsCleared() ) {
+			// an animated model's may have no bounds (#478); a GPU-skinned surface's verts are unposed
+			if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
+			local.Clear();
+			for ( int i = 0; i < geo->numVerts; ++i ) {
+				local.AddPoint( geo->verts[ i ].xyz );
+			}
+		}
+		return true;
+	}
+
+	// A world-space box around a surface that is not instanced; false if it is not known.
+	bool SurfaceWorldBounds( const srfTriangles_t* geo, const viewEntity_s* space, idBounds& world ) {
+		idBounds local;
+		if ( !SurfaceLocalBounds( geo, local ) ) return false;
+		world.Clear();
+		for ( int corner = 0; corner < 8; ++corner ) {
+			world.AddPoint( LocalPointToWorld( space->modelMatrix, idVec3( local[ corner & 1 ].x,
+				local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
+		}
+		return true;
+	}
+
+	// the world, or an entity with a model as its file has it
+	bool IsFileOrWorldModel( const viewEntity_s* space ) {
+		return space->model != NULL && space->model->IsDynamicModel() == DM_STATIC &&
+			( space->entityDef == NULL ? space->model->IsStaticWorldModel() :
+				( space->entityDef->hModel == space->model && space->model->IsReloadable() ) );
+	}
+
+	// A world-space box around a shadow volume's caster; false if it is not known.  The
+	// bounds of a model that moves need not hold its pose, so its vertexes are measured.
+	bool CasterWorldBounds( const drawSurf_s* shadow, idBounds& world ) {
+		const srfTriangles_t* geo = shadow->geo;
+		if ( IsFileOrWorldModel( shadow->space ) ) return SurfaceWorldBounds( geo, shadow->space, world );
+		if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
+		world.Clear();
+		for ( int i = 0; i < geo->numVerts; ++i ) {
+			world.AddPoint( LocalPointToWorld( shadow->space->modelMatrix, geo->verts[ i ].xyz ) );
+		}
+		return true;
+	}
+
+	// World-space boxes around a surface's triangles, by where they are on the map.
+	void BuildReceiverBoxes( const srfTriangles_t* geo, const float modelMatrix[ 16 ], const idBounds& world, idList< idBounds >& boxes ) {
+		const float CELL = 512.0f;
+		const int MAX_CELLS = 64;	// a side
+		boxes.SetNum( 0, false );
+		const float cellX = Max( CELL, ( world[ 1 ].x - world[ 0 ].x ) / MAX_CELLS );
+		const float cellY = Max( CELL, ( world[ 1 ].y - world[ 0 ].y ) / MAX_CELLS );
+		const int cols = idMath::ClampInt( 1, MAX_CELLS, idMath::Ftoi( ( world[ 1 ].x - world[ 0 ].x ) / cellX ) + 1 );
+		const int rows = idMath::ClampInt( 1, MAX_CELLS, idMath::Ftoi( ( world[ 1 ].y - world[ 0 ].y ) / cellY ) + 1 );
+		std::vector< idBounds > cells( cols * rows );
+		for ( idBounds& cell : cells ) {
+			cell.Clear();
+		}
+		for ( int i = 0; i + 2 < geo->numIndexes; i += 3 ) {
+			if ( geo->indexes[ i ] >= geo->numVerts || geo->indexes[ i + 1 ] >= geo->numVerts || geo->indexes[ i + 2 ] >= geo->numVerts ) continue;
+			idBounds triangle;
+			triangle.Clear();
+			for ( int corner = 0; corner < 3; ++corner ) {
+				triangle.AddPoint( LocalPointToWorld( modelMatrix, geo->verts[ geo->indexes[ i + corner ] ].xyz ) );
+			}
+			const int x0 = idMath::ClampInt( 0, cols - 1, idMath::Ftoi( ( triangle[ 0 ].x - world[ 0 ].x ) / cellX ) );
+			const int x1 = idMath::ClampInt( 0, cols - 1, idMath::Ftoi( ( triangle[ 1 ].x - world[ 0 ].x ) / cellX ) );
+			const int y0 = idMath::ClampInt( 0, rows - 1, idMath::Ftoi( ( triangle[ 0 ].y - world[ 0 ].y ) / cellY ) );
+			const int y1 = idMath::ClampInt( 0, rows - 1, idMath::Ftoi( ( triangle[ 1 ].y - world[ 0 ].y ) / cellY ) );
+			if ( x0 == x1 && y0 == y1 ) {
+				cells[ y0 * cols + x0 ].AddBounds( triangle );
+				continue;
+			}
+			for ( int y = y0; y <= y1; ++y ) {
+				for ( int x = x0; x <= x1; ++x ) {
+					// the part of the triangle's box in this cell; the outer cells take what
+					// rounding leaves outside
+					idBounds part = triangle;
+					if ( x > x0 ) part[ 0 ].x = Max( part[ 0 ].x, world[ 0 ].x + x * cellX );
+					if ( x < x1 ) part[ 1 ].x = Min( part[ 1 ].x, world[ 0 ].x + ( x + 1 ) * cellX );
+					if ( y > y0 ) part[ 0 ].y = Max( part[ 0 ].y, world[ 0 ].y + y * cellY );
+					if ( y < y1 ) part[ 1 ].y = Min( part[ 1 ].y, world[ 0 ].y + ( y + 1 ) * cellY );
+					cells[ y * cols + x ].AddBounds( part );
+				}
+			}
+		}
+		for ( const idBounds& cell : cells ) {
+			if ( !cell.IsCleared() ) {
+				boxes.Append( cell );
+			}
+		}
+	}
+
+	bool AddShadowReceiver( const drawSurf_s* surface, const viewLight_s* light, const viewDef_s* view ) {
+		const srfTriangles_t* geo = surface->geo->ambientSurface != NULL ? surface->geo->ambientSurface : surface->geo;
+		const viewEntity_s* space = surface->space;
+		if ( space->numInsts > 0 && space->insts != NULL ) {
+			// a box round each one the back end draws (sdVulkanInstanceSurfaces): one round a
+			// whole forest would cover the map
+			idBounds local;
+			if ( !SurfaceLocalBounds( geo, local ) ) return false;
+			local.ExpandSelf( 16.0f );	// the wind
+			for ( int i = 0; i < space->numInsts; ++i ) {
+				const sdInstInfo& instance = space->insts[ i ];
+				if ( !R_DistanceVisibility( instance.fadeOrigin, idMath::Ftoi( instance.maxVisDist ),
+						idMath::Ftoi( instance.minVisDist ), view ) ) {
+					continue;
+				}
+				float instanceMatrix[ 16 ];
+				float modelMatrix[ 16 ];
+				R_AxisToModelMatrix( instance.inst.axis, instance.inst.origin, instanceMatrix );
+				R_MultMatrix( instanceMatrix, space->modelMatrix, modelMatrix );
+				if ( R_CullLocalBoxToViewdef( local, modelMatrix, view ) ) continue;
+				idBounds box;
+				box.Clear();
+				for ( int corner = 0; corner < 8; ++corner ) {
+					box.AddPoint( LocalPointToWorld( modelMatrix, idVec3( local[ corner & 1 ].x,
+						local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
+				}
+				if ( !shadowCutMap.AddReceiver( box[ 0 ].ToFloatPtr(), box[ 1 ].ToFloatPtr() ) ) return false;
+			}
+			return true;
+		}
+		idBounds world;
+		if ( !SurfaceWorldBounds( geo, space, world ) ) return false;
+		if ( geo->hardwareSkinnedSurface ) {
+			// its bounds are its animation's, and the game also moves joints itself (a turret)
+			world.ExpandSelf( 64.0f );
+		}
+		const idVec3 size = world[ 1 ] - world[ 0 ];
+		if ( ( size.x <= 1024.0f && size.y <= 1024.0f ) || !IsFileOrWorldModel( space ) ||
+				geo->verts == NULL || geo->indexes == NULL || geo->numIndexes < 3 ||
+				geo->deformedSurface || geo->deformedSurfaceInstance || geo->streamVertexCache ) {
+			return shadowCutMap.AddReceiver( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr() );
+		}
+		interactionCacheKey_t key = { geo, light->lightDef, space->entityDef };
+		shadowReceiverCacheEntry_t& entry = shadowReceiverCache[ key ];
+		const bool valid = entry.lastUsedFrame != 0 && entry.verts == geo->verts && entry.indexes == geo->indexes &&
+			entry.numVerts == geo->numVerts && entry.numIndexes == geo->numIndexes &&
+			memcmp( entry.modelMatrix, space->modelMatrix, sizeof( entry.modelMatrix ) ) == 0;
+		entry.lastUsedFrame = interactionCacheFrame;
+		if ( !valid ) {
+			entry.verts = geo->verts;
+			entry.indexes = geo->indexes;
+			entry.numVerts = geo->numVerts;
+			entry.numIndexes = geo->numIndexes;
+			memcpy( entry.modelMatrix, space->modelMatrix, sizeof( entry.modelMatrix ) );
+			BuildReceiverBoxes( geo, space->modelMatrix, world, entry.boxes );
+		}
+		for ( int i = 0; i < entry.boxes.Num(); ++i ) {
+			if ( !shadowCutMap.AddReceiver( entry.boxes[ i ][ 0 ].ToFloatPtr(), entry.boxes[ i ][ 1 ].ToFloatPtr() ) ) return false;
+		}
+		return true;
+	}
+
+	// Ends each of the sun's shadow volumes below everything lit in it (ShadowCut.h has
+	// the reasoning).  What the volumes shade is the light's interaction surfaces.
+	void CutSunShadows( viewLight_s* light, const viewDef_s* view ) {
+		if ( !r_vkShadowCut.GetBool() || !light->lightDef->flags.atmosphereLight ||
+				( light->localShadows == NULL && light->globalShadows == NULL ) ) {
+			return;
+		}
+		if ( IsParallelLight( light ) ) {
+			shadowCutMap.BeginParallel( ( -light->globalLightDirection ).ToFloatPtr() );
+		} else {
+			shadowCutMap.Begin( light->globalLightOrigin.ToFloatPtr() );
+		}
+		// the eye, with room for the near plane
+		const idVec3 room( 64.0f, 64.0f, 64.0f );
+		const idVec3 eyeMins = view->renderView.vieworg - room;
+		const idVec3 eyeMaxs = view->renderView.vieworg + room;
+		if ( !shadowCutMap.AddReceiver( eyeMins.ToFloatPtr(), eyeMaxs.ToFloatPtr() ) ) return;
+		const drawSurf_s* const receivers[ 3 ] = { light->localInteractions, light->globalInteractions, light->mtInteractions };
+		for ( int list = 0; list < 3; ++list ) {
+			for ( const drawSurf_s* surface = receivers[ list ]; surface != NULL; surface = surface->nextOnLight ) {
+				if ( surface->geo != NULL && surface->space != NULL && !AddShadowReceiver( surface, light, view ) ) return;
+			}
+		}
+		shadowCutMap.Finish();
+		drawSurf_s* const shadows[ 2 ] = { light->localShadows, light->globalShadows };
+		for ( int list = 0; list < 2; ++list ) {
+			for ( drawSurf_s* shadow = shadows[ list ]; shadow != NULL; shadow = shadow->nextOnLight ) {
+				idBounds world;
+				float lowest;
+				// (a volume is drawn once, not per instance)
+				if ( shadow->space->numInsts > 0 || !CasterWorldBounds( shadow, world ) ||
+						!shadowCutMap.LowestInShadow( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(), lowest ) ) {
+					continue;
+				}
+				// An animated model's rear cap is half its triangles, one over another, so a deep
+				// cut costs more than it saves.  (Uncut, they all meet at one point on the screen.)
+				const renderEntity_t* entity = shadow->space->entityDef;
+				if ( entity != NULL && entity->hModel != NULL && entity->hModel->IsDynamicModel() != DM_STATIC &&
+						world[ 0 ].z - lowest > 512.0f ) {
+					continue;
+				}
+				// with nothing lit in it, it can end at its caster
+				shadow->shadowCut = Min( lowest, world[ 0 ].z ) - 16.0f;
+				shadow->dsFlags |= DSF_SHADOW_CUT;
+				shadowVolumeStats.cut++;
+			}
+		}
 	}
 
 	// Whether the view may be inside the surface's shadow for this light, so the volume
@@ -3623,6 +3860,7 @@ void R_AddLightSurfaces() {
 		if ( world != interactionCacheWorld ) {
 			interactionCache.clear();
 			shadowVolumeCache.clear();
+			shadowReceiverCache.clear();
 			shadowSilCache.clear();
 			movingShadowSources.clear();
 			interactionCacheWorld = world;
@@ -3642,6 +3880,13 @@ void R_AddLightSurfaces() {
 			for ( auto it = shadowVolumeCache.begin(); it != shadowVolumeCache.end(); ) {
 				if ( interactionCacheFrame - it->second.lastUsedFrame > INTERACTION_CACHE_MAX_AGE ) {
 					it = shadowVolumeCache.erase( it );
+				} else {
+					++it;
+				}
+			}
+			for ( auto it = shadowReceiverCache.begin(); it != shadowReceiverCache.end(); ) {
+				if ( interactionCacheFrame - it->second.lastUsedFrame > INTERACTION_CACHE_MAX_AGE ) {
+					it = shadowReceiverCache.erase( it );
 				} else {
 					++it;
 				}
@@ -3732,6 +3977,10 @@ void R_AddLightSurfaces() {
 				hadCaster = true;
 			}
 		}
+		if ( R_UseVulkanBackend() ) {
+			RENDER_METRIC_SCOPE( "Cut sun shadows" );
+			CutSunShadows( light, view );
+		}
 		if ( shadowLight && hadCaster ) {
 			r_shadowLightViewsWithCasters++;
 		}
@@ -3742,6 +3991,7 @@ void R_AddLightSurfaces() {
 void R_InvalidateInteractionCache() {
 	interactionCache.clear();
 	shadowVolumeCache.clear();
+	shadowReceiverCache.clear();
 	shadowSilCache.clear();
 	movingShadowSources.clear();
 	interactionCacheWorld = NULL;
@@ -3753,10 +4003,10 @@ void R_PrintInteractionCacheMetrics() {
 		interactionCacheStats.hits, interactionCacheStats.misses,
 		cached > 0 ? 100.0 * interactionCacheStats.hits / cached : 0.0,
 		interactionCacheStats.uncached, static_cast< unsigned int >( interactionCache.size() ) );
-	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached\n",
+	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached, %llu cut\n",
 		shadowVolumeStats.volumes, shadowVolumeStats.depthFail, shadowVolumeStats.offView, shadowVolumeStats.hits, shadowVolumeStats.built,
 		shadowVolumeStats.silBuilds, shadowVolumeStats.volumes > 0 ? static_cast< double >( shadowVolumeStats.indexes ) / shadowVolumeStats.volumes : 0.0,
-		static_cast< unsigned int >( shadowVolumeCache.size() ) );
+		static_cast< unsigned int >( shadowVolumeCache.size() ), shadowVolumeStats.cut );
 }
 
 void R_RemoveUnecessaryViewLights() {

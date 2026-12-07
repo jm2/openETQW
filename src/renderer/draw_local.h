@@ -54,7 +54,10 @@ struct drawSurf_s {
 	int dsFlags;
 	float shadowProjectDist;
 	int surfID;
+	float shadowCut;	// with DSF_SHADOW_CUT in dsFlags: the world z the volume ends at
 };
+
+const int DSF_SHADOW_CUT = 0x10000;
 
 struct viewLight_s {
 	viewLight_s* next;

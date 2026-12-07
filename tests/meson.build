@@ -134,6 +134,15 @@ md5_deferred_mesh_test = executable(
 )
 test('md5-deferred-mesh', md5_deferred_mesh_test, suite: 'unit', timeout: 30)
 
+# 5a1d. how far down the sun's shadow volumes have to reach (#475)
+shadow_cut_test = executable(
+  'openetqw-shadow-cut-test',
+  files('ShadowCutTest.cpp'),
+  include_directories: include_directories('../src/renderer'),
+  install: false,
+)
+test('shadow-cut', shadow_cut_test, suite: 'unit', timeout: 30)
+
 # 5a1c. sound fades refuse a non-finite target or length (#458), which the mixer would
 #       turn into a NaN volume (#453)
 sound_fade_arguments_test = executable(
@@ -1580,6 +1589,24 @@ if build_engine and build_dedicated
     suite: ['client', 'integration'],
     protocol: 'exitcode',
     timeout: 600,
+    is_parallel: false,
+  )
+
+  # The sun's shadow volumes end below everything lit in them, with the same picture (#475)
+  test(
+    'shadow-cut-picture',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_shadow_cut.py',
+      '--client-binary', campaign_client,
+      '--port', '29912',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'shadow-cut-picture',
+    ],
+    env: client_test_env,
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
     is_parallel: false,
   )
 
