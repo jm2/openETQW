@@ -382,9 +382,9 @@ bool idRenderWorldLocal::ParseNodes_Binary( idFile* file ) {
 			// one that led back up the tree would be walked for ever
 			const int node = areaNodes[ index ].children[ child ];
 			if ( node > 0 && ( node <= index || node >= count ) ) {
-				common->Warning( "'%s': bad area node %d; the map's areas are not used", file->GetName(), index );
+				common->Warning( "'%s': bad area node %d", file->GetName(), index );
 				areaNodes.Clear();
-				return file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;
+				return false;
 			}
 		}
 	}
