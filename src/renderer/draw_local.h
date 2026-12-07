@@ -41,6 +41,12 @@ struct viewEntity_s {
 	unsigned int* ambSurf;
 	const sdDeclAmbientCubeMap* ambientCubeMap;
 	idImage* envCubemap;
+	// whether the sun reaches it (tr_light.cpp's SpaceInSun)
+	enum { SUN_UNKNOWN = 0, SUN_IN, SUN_OUT };
+	int inSun;
+	// whether the map has its shadow from the sun (tr_light.cpp's SpaceShadowBaked)
+	enum { BAKED_UNKNOWN = 0, BAKED_YES, BAKED_NO };
+	int shadowBaked;
 };
 
 struct drawSurf_s {
@@ -54,7 +60,10 @@ struct drawSurf_s {
 	int dsFlags;
 	float shadowProjectDist;
 	int surfID;
+	float shadowCut;	// with DSF_SHADOW_CUT in dsFlags: the world z the volume ends at
 };
+
+const int DSF_SHADOW_CUT = 0x10000;
 
 struct viewLight_s {
 	viewLight_s* next;

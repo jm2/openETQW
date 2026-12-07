@@ -1319,7 +1319,9 @@ void idMaterial::ParseMaterial( idParser& src ) {
 			idToken value;
 			if ( src.ReadTokenOnLine( &value ) ) polygonOffset = value.GetFloatValue();
 		} else if ( !token.Icmp( "noShadows" ) ) materialFlags |= MF_NOSHADOWS;
-		else if ( !token.Icmp( "shadowMapped" ) ) materialFlags |= MF_SHADOWMAPPED | MF_NOSHADOWS;
+		// a light with shadow maps falls back to stencil shadows without them, as retail 1.5's
+		// r_useShadowMaps 0; this engine has none. The sun is one on canyon, among others (#477)
+		else if ( !token.Icmp( "shadowMapped" ) ) materialFlags |= MF_SHADOWMAPPED;
 		else if ( !token.Icmp( "noSelfShadow" ) ) materialFlags |= MF_NOSELFSHADOW;
 		else if ( !token.Icmp( "noPortalFog" ) ) materialFlags |= MF_NOPORTALFOG;
 		else if ( !token.Icmp( "forceShadows" ) ) materialFlags |= MF_FORCESHADOWS;

@@ -191,14 +191,16 @@ void RB_ARB2_StencilShadowPass( const drawSurf_s* surfaces, const sdDeclRenderPr
 		glEnable( GL_POLYGON_OFFSET_FILL );
 	}
 	glStencilFunc( GL_ALWAYS, 1, 255 );
-	if ( glConfig.depthBoundsTestAvailable && r_useDepthBoundsTest.GetBool() ) glEnable( GL_DEPTH_BOUNDS_TEST_EXT );
+	// not without the function that sets the bounds: the test then rejected every volume (#477)
+	const bool depthBounds = glConfig.depthBoundsTestAvailable && qglDepthBoundsEXT != NULL && r_useDepthBoundsTest.GetBool();
+	if ( depthBounds ) glEnable( GL_DEPTH_BOUNDS_TEST_EXT );
 	GL_EnableVertexAttribs( 0 );
 	for ( const drawSurf_s* surface = surfaces; surface != NULL; surface = surface->nextOnLight ) {
 		const sdDeclRenderProgram* selected = invariantProgram != NULL && ( surface->geo->dsFlags & 0x100 ) != 0 ? invariantProgram : program;
 		RB_ARB2_DrawShadowSurface( surface, selected, stateBits );
 	}
 	if ( polyFactor != 0.0f || polyOffset != 0.0f ) glDisable( GL_POLYGON_OFFSET_FILL );
-	if ( glConfig.depthBoundsTestAvailable && r_useDepthBoundsTest.GetBool() ) glDisable( GL_DEPTH_BOUNDS_TEST_EXT );
+	if ( depthBounds ) glDisable( GL_DEPTH_BOUNDS_TEST_EXT );
 	glStencilFunc( GL_GEQUAL, 128, 255 );
 	if ( r_useTwoSidedStencil.GetBool() && glConfig.twoSidedStencilAvailable && qglActiveStencilFaceEXT != NULL ) {
 		qglActiveStencilFaceEXT( GL_BACK );
