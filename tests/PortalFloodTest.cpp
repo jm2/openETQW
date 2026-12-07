@@ -123,7 +123,7 @@ int main() {
 	const float pi = 3.14159265f;
 	std::mt19937 random( 483 );
 	std::uniform_real_distribution< float > unit( 0.0f, 1.0f );
-	int hiddenRooms = 0, falselySeen = 0, views = 0;
+	int hiddenRooms = 0, falselySeen = 0, views = 0, sealedRooms = 0;
 	for ( int trial = 0; trial < 400; ++trial ) {
 		house_t house;
 		Build( house, random );
@@ -153,6 +153,7 @@ int main() {
 			( room % GRID == 0 || !house.east[ room - 1 ].open ) && ( room < GRID || !house.north[ room - GRID ].open );
 		Expect( sight.SeesAll() == sealed, "everything is in sight from a room with no doors only" );
 		if ( sealed ) {
+			sealedRooms++;
 			continue;
 		}
 		bool seen[ GRID * GRID ] = { false };
@@ -186,6 +187,7 @@ int main() {
 	// near doorways and grazing angles may let a hidden room through, but not most
 	std::printf( "%d views: %d hidden rooms, %d of them not culled\n", views, hiddenRooms, falselySeen );
 	Expect( hiddenRooms > views, "the houses hide rooms" );
+	Expect( sealedRooms > 0, "some eyes are in rooms with no doors" );
 	Expect( falselySeen * 20 < hiddenRooms, "at most 5% of the hidden rooms are drawn" );
 
 	{

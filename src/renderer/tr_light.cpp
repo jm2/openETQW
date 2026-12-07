@@ -1643,6 +1643,8 @@ void R_RemoveUnecessaryViewLights( void ) {
 #include "../libs/qglLib/qgl.h"
 #include "draw_raytracing.h"
 
+void R_AxisToModelMatrix( const idMat3& axis, const idVec3& origin, float* const modelMatrix );
+void R_MultMatrix( const float* a, const float* b, float* output );
 bool R_PoseSkinnedSurface( const idRenderModel* model, const srfTriangles_t* snapshot, idList< idDrawVert >& posed );
 extern idCVar r_megaDrawMethod;
 extern idCVar r_useShadowFastParallel;
@@ -2543,7 +2545,7 @@ namespace {
 	bool SurfaceLocalBounds( const srfTriangles_t* geo, idBounds& local ) {
 		local = geo->bounds;
 		if ( local.IsCleared() ) {
-			// ground cover has no bounds (#478); a GPU-skinned surface's verts are unposed
+			// an animated model's may have no bounds (#478); a GPU-skinned surface's verts are unposed
 			if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
 			local.Clear();
 			for ( int i = 0; i < geo->numVerts; ++i ) {
@@ -2633,19 +2635,33 @@ namespace {
 		}
 	}
 
-	bool AddShadowReceiver( const drawSurf_s* surface, const viewLight_s* light ) {
+	bool AddShadowReceiver( const drawSurf_s* surface, const viewLight_s* light, const viewDef_s* view ) {
 		const srfTriangles_t* geo = surface->geo->ambientSurface != NULL ? surface->geo->ambientSurface : surface->geo;
 		const viewEntity_s* space = surface->space;
 		if ( space->numInsts > 0 && space->insts != NULL ) {
-			// a box each, for any rotation: one around a whole forest would cover the map
+			// a box round each one the back end draws (sdVulkanInstanceSurfaces): one round a
+			// whole forest would cover the map
 			idBounds local;
 			if ( !SurfaceLocalBounds( geo, local ) ) return false;
-			const float radius = local.GetRadius();
-			const idVec3 extent( radius, radius, radius );
+			local.ExpandSelf( 16.0f );	// the wind
 			for ( int i = 0; i < space->numInsts; ++i ) {
-				const idVec3 mins = space->insts[ i ].inst.origin - extent;
-				const idVec3 maxs = space->insts[ i ].inst.origin + extent;
-				if ( !shadowCutMap.AddReceiver( mins.ToFloatPtr(), maxs.ToFloatPtr() ) ) return false;
+				const sdInstInfo& instance = space->insts[ i ];
+				if ( !R_DistanceVisibility( instance.fadeOrigin, idMath::Ftoi( instance.maxVisDist ),
+						idMath::Ftoi( instance.minVisDist ), view ) ) {
+					continue;
+				}
+				float instanceMatrix[ 16 ];
+				float modelMatrix[ 16 ];
+				R_AxisToModelMatrix( instance.inst.axis, instance.inst.origin, instanceMatrix );
+				R_MultMatrix( instanceMatrix, space->modelMatrix, modelMatrix );
+				if ( R_CullLocalBoxToViewdef( local, modelMatrix, view ) ) continue;
+				idBounds box;
+				box.Clear();
+				for ( int corner = 0; corner < 8; ++corner ) {
+					box.AddPoint( LocalPointToWorld( modelMatrix, idVec3( local[ corner & 1 ].x,
+						local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
+				}
+				if ( !shadowCutMap.AddReceiver( box[ 0 ].ToFloatPtr(), box[ 1 ].ToFloatPtr() ) ) return false;
 			}
 			return true;
 		}
@@ -2701,7 +2717,7 @@ namespace {
 		const drawSurf_s* const receivers[ 3 ] = { light->localInteractions, light->globalInteractions, light->mtInteractions };
 		for ( int list = 0; list < 3; ++list ) {
 			for ( const drawSurf_s* surface = receivers[ list ]; surface != NULL; surface = surface->nextOnLight ) {
-				if ( surface->geo != NULL && surface->space != NULL && !AddShadowReceiver( surface, light ) ) return;
+				if ( surface->geo != NULL && surface->space != NULL && !AddShadowReceiver( surface, light, view ) ) return;
 			}
 		}
 		shadowCutMap.Finish();
