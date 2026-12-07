@@ -168,6 +168,7 @@ idRenderWorldLocal::idRenderWorldLocal() :
 	areaPortalFlags( 0 ),
 	ambientCubeMap( NULL ),
 	atmosphere( NULL ),
+	sunArea( -1 ),
 	writeDemo( NULL ),
 	megaTextureSTGridWidth( 0 ),
 	megaTextureSTGridHeight( 0 ) {
@@ -205,6 +206,9 @@ void idRenderWorldLocal::Clear() {
 	ambientCubeMap = NULL;
 	portalAreas.Clear();
 	areaNodes.Clear();
+	portalFlood.Clear();
+	BackendSeeAllAreas();
+	sunArea = -1;
 	portalAreas.SetNum( 1 );
 	R_InvalidateInteractionCache();	// the map's models are about to go (or be replaced)
 	atmosphere = NULL;

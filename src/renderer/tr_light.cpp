@@ -1650,6 +1650,8 @@ extern idCVar r_megaDrawMethod;
 extern idCVar r_useShadowFastParallel;
 extern idCVar r_skipWaterFogLights;
 extern idCVar r_useMaxVisDist;
+static idCVar r_usePortals( "r_usePortals", "1", CVAR_RENDERER | CVAR_BOOL,
+	"1 = use portals to perform area culling, otherwise draw everything" );
 extern idCVar com_gpuSpec;
 extern idCVar r_znear;
 
@@ -2766,7 +2768,61 @@ namespace {
 		return expanded.ContainsPoint( localView ) || expanded.LineIntersection( localView, localLight );
 	}
 
+	void BoundsToWorld( const idBounds& local, const float modelMatrix[ 16 ], idBounds& world ) {
+		world.Clear();
+		for ( int corner = 0; corner < 8; ++corner ) {
+			world.AddPoint( MatrixTransformPoint( modelMatrix, idVec3( local[ ( corner >> 0 ) & 1 ].x,
+				local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
+		}
+	}
+
+	idCVar r_sunOutsideOnly( "r_sunOutsideOnly", "1", CVAR_RENDERER | CVAR_BOOL,
+		"keep the sun out of the map's indoor areas, as retail does" );
+
+	// the areas dmap found a model in, or NULL
+	const idList< int >* FixedAreas( idRenderModel* model ) {
+		const idList< int >* areas = model != NULL ? model->GetFixedAreas() : NULL;
+		return areas != NULL && areas->Num() > 0 ? areas : NULL;
+	}
+
+	// whether the sun reaches any of a space
+	bool SpaceInSun( viewEntity_s* space ) {
+		if ( space->inSun == viewEntity_s::SUN_UNKNOWN ) {
+			const idRenderWorldLocal* world = RB_GetDrawWorld();
+			bool inSun = true;
+			if ( !r_sunOutsideOnly.GetBool() || world == NULL || space->model == NULL ) {
+				inSun = true;
+			} else if ( space->entityDef == NULL ) {
+				inSun = world->BackendSunInArea( idRenderWorldLocal::BackendWorldModelArea( space->model ) );
+			} else if ( space->entityDef->numAreas > 0 || FixedAreas( space->model ) != NULL ) {
+				// the areas it is in; a box reaches through the walls, and outdoors is all round
+				const idList< int >* fixed = FixedAreas( space->model );
+				const bool own = space->entityDef->numAreas > 0;
+				const int* areas = own ? space->entityDef->areas : fixed->Begin();
+				const int numAreas = own ? space->entityDef->numAreas : fixed->Num();
+				inSun = false;
+				for ( int index = 0; index < numAreas && !inSun; ++index ) {
+					inSun = world->BackendSunInArea( areas[ index ] );
+				}
+			} else if ( space->numInsts <= 0 ) {
+				const idBounds local = !space->entityDef->bounds.IsCleared() ? space->entityDef->bounds :
+					space->model->Bounds( space->entityDef );
+				if ( !local.IsCleared() ) {
+					idBounds bounds;
+					BoundsToWorld( local, space->modelMatrix, bounds );
+					inSun = world->BackendSunInBox( bounds );
+				}
+			}
+			space->inSun = inSun ? viewEntity_s::SUN_IN : viewEntity_s::SUN_OUT;
+		}
+		return space->inSun == viewEntity_s::SUN_IN;
+	}
+
 	bool SurfaceSharesLightArea( const drawSurf_s* surface, const viewLight_s* light ) {
+		if ( surface != NULL && surface->space != NULL && light != NULL && light->lightDef != NULL &&
+				light->lightDef->flags.atmosphereLight ) {
+			return SpaceInSun( const_cast< viewEntity_s* >( surface->space ) );
+		}
 		if ( surface == NULL || surface->space == NULL || light == NULL || light->lightDef == NULL ||
 				light->lightDef->numAreas <= 0 || light->lightDef->flags.atmosphereLight ) {
 			return true;
@@ -2828,6 +2884,17 @@ namespace {
 			if ( R_CullLocalBoxToViewdef( visibilityBounds, modelMatrix, view ) ) {
 				return false;
 			}
+			// Not the moving ones: the shadows of those out of sight are not drawn
+			// (GatherOffViewCasters takes the static ones).
+			if ( entity->callback == NULL && model->IsDynamicModel() == DM_STATIC && !R_IsStuffModel( model ) &&
+					!entity->flags.weaponDepthHack && entity->modelDepthHack == 0.0f &&
+					!entity->flags.pushIntoConnectedOutsideAreas && !entity->flags.pushIntoOutsideAreas ) {
+				idBounds world;
+				BoundsToWorld( visibilityBounds, modelMatrix, world );
+				if ( !view->renderWorld->BackendBoxVisible( world ) ) {
+					return false;
+				}
+			}
 		}
 		return true;
 	}
@@ -2884,7 +2951,7 @@ namespace {
 		idBounds		bounds;			// local; cleared when unknown
 		int				firstCaster;
 		int				numCasters;
-		bool			wholeArea;		// a world area the view culled whole
+		bool			wholeArea;		// a world area outside the view frustum
 	};
 	struct offViewCaster_t {
 		const modelSurface_t*	surface;
@@ -2988,7 +3055,8 @@ namespace {
 		for ( int modelIndex = 0; modelIndex < world->BackendNumLocalModels(); ++modelIndex ) {
 			idRenderModel* model = world->BackendLocalModel( modelIndex );
 			if ( model == NULL || !model->IsStaticWorldModel() || worldModelsInView.FindIndex( model ) >= 0 ) continue;
-			BeginOffViewGroup( NULL, model->Bounds(), true );
+			BeginOffViewGroup( NULL, model->Bounds(),
+				model->Bounds().IsCleared() || R_CullLocalBoxToViewdef( model->Bounds(), view->worldSpace.modelMatrix, view ) );
 			for ( int surfaceIndex = 0; surfaceIndex < model->NumSurfaces(); ++surfaceIndex ) {
 				AddOffViewCaster( NULL, model->Surface( surfaceIndex ) );
 			}
@@ -3329,6 +3397,9 @@ viewLight_s* R_SetLightDefViewLight( renderLight_t* light, int lightIndex ) {
 	};
 	vLight->scissorRect = vLight->frustumTris != NULL ? ScreenRectForBounds( vLight->frustumTris->bounds, identityMatrix ) : view->scissor;
 	vLight->culled = vLight->culled || vLight->scissorRect.IsEmpty();
+	if ( !vLight->culled && !light->flags.atmosphereLight && !light->flags.parallel ) {
+		vLight->culled = !view->renderWorld->BackendBoxVisible( vLight->frustumTris->bounds );
+	}
 	if ( light->flags.pointLight ) {
 		const idVec3 delta = view->renderView.vieworg - light->origin;
 		vLight->viewInsideLight = true;
@@ -3779,7 +3850,7 @@ void R_AddModelSurfaces() {
 		RENDER_METRIC_SCOPE( "Collect model spaces" );
 		for ( int modelIndex = 0; modelIndex < world->BackendNumLocalModels(); ++modelIndex ) {
 			idRenderModel* model = world->BackendLocalModel( modelIndex );
-			if ( model == NULL || !model->IsStaticWorldModel() ) continue;
+			if ( model == NULL || !model->IsStaticWorldModel() || !world->BackendWorldModelVisible( model ) ) continue;
 			viewEntity_s* modelSpace = R_SetEntityDefViewEntity( NULL, model, -1 );
 			if ( modelSpace != NULL ) frontEndModelSpaces.Append( modelSpace );
 		}
@@ -3967,6 +4038,14 @@ void R_AddLightSurfaces() {
 				hadCaster = true;
 			}
 		}
+		if ( R_UseVulkanBackend() && light->localInteractions == NULL && light->globalInteractions == NULL &&
+				light->mtInteractions == NULL ) {
+			// nothing for its shadows to fall on
+			light->localShadows = NULL;
+			light->globalShadows = NULL;
+			r_shadowLightViewsWithCasters += shadowLight && hadCaster;
+			continue;
+		}
 		if ( shadowLight && R_UseVulkanBackend() && r_offViewShadows.GetBool() ) {
 			if ( !offViewGathered ) {
 				RENDER_METRIC_SCOPE( "Gather off-view shadow casters" );
@@ -4088,6 +4167,13 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 	view->worldSpace.ambientCubeMap = renderWorld->BackendAmbientCubeMap();
 	SetFullScreenRect( view->scissor );
 	view->worldSpace.scissorRect = view->scissor;
+	renderWorld->BackendSeeAllAreas();
+	if ( r_usePortals.GetBool() && R_UseVulkanBackend() && !R_RayTracingIsInitialized() ) {
+		// ray tracing sees round corners; the OpenGL back end draws no shadows of what the
+		// view culled
+		RENDER_METRIC_SCOPE( "Flood portals" );
+		renderWorld->BackendFloodPortals( view->renderView.vieworg, view->numPlanes, view->frustum );
+	}
 	{
 		RENDER_METRIC_SCOPE( "Prepare effects" );
 		renderWorld->BackendPrepareEffects( renderView );
@@ -4159,6 +4245,7 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 		if ( light->suppressLightInViewID != 0 && light->suppressLightInViewID == renderView->viewID ) continue;
 		if ( light->allowLightInViewID != 0 && light->allowLightInViewID != renderView->viewID ) continue;
 		R_SetLightDefViewLight( light, lightIndex );
+		if ( light->flags.atmosphereLight ) renderWorld->BackendSetSun( light->origin );
 	}
 	}
 	{

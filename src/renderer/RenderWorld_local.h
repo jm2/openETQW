@@ -6,6 +6,7 @@
 #define __RENDERWORLD_LOCAL_H__
 
 #include "RenderWorld.h"
+#include "PortalFlood.h"
 
 extern glconfig_t glConfig;
 
@@ -148,6 +149,20 @@ public:
 	renderLight_t* BackendLightDef( int index ) const { return lightDefs[ index ]; }
 	int BackendNumOcclusionTests() const { return occlusionTests.Num(); }
 	const occlusionTest_t* BackendOcclusionTest( int index ) const { return occlusionTests[ index ]; }
+	// Which areas a view sees through the map's portals (#483).  Without a flood, all of
+	// them: BackendSeeAllAreas undoes one.
+	void BackendFloodPortals( const idVec3& eye, int numPlanes, const idPlane* planes );
+	void BackendSeeAllAreas() { viewSight.SeeAll(); }
+	// whether something in a world-space box may be visible
+	bool BackendBoxVisible( const idBounds& bounds ) const;
+	// the area a world model is all of, or -1; and whether some of it may be visible
+	static int BackendWorldModelArea( const idRenderModel* model );
+	bool BackendWorldModelVisible( idRenderModel* model ) const;
+	// The sun only reaches the areas outdoors: those connected to the one its origin (the
+	// atmosphere entity's) is in, other than through a PORTAL_OUTSIDE portal (#482).
+	void BackendSetSun( const idVec3& origin );
+	bool BackendSunInArea( int area ) const;
+	bool BackendSunInBox( const idBounds& bounds ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMap() const { return ambientCubeMap; }
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForArea( int areaNum ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForModel( idRenderModel* model ) const;
@@ -177,6 +192,10 @@ private:
 	const sdDeclAmbientCubeMap* ambientCubeMap;
 	idList< portalAreaState_t > portalAreas;
 	idList< areaNode_t > areaNodes;
+	PortalFlood portalFlood;
+	PortalFlood::Sight viewSight;
+	int sunArea;						// -1: the sun is everywhere
+	std::vector< char > outsideAreas;	// from there
 	const sdDeclAtmosphere* atmosphere;
 	idDemoFile* writeDemo;
 	idBounds megaTextureBounds;

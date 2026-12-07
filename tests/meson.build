@@ -134,6 +134,14 @@ md5_deferred_mesh_test = executable(
 )
 test('md5-deferred-mesh', md5_deferred_mesh_test, suite: 'unit', timeout: 30)
 
+# 5a1e. what a view sees through the map's portals (#483)
+portal_flood_test = executable(
+  'openetqw-portal-flood-test',
+  files('PortalFloodTest.cpp'),
+  include_directories: include_directories('../src/renderer'),
+  install: false,
+)
+test('portal-flood', portal_flood_test, suite: 'unit', timeout: 30)
 # 5a1d. how far down the sun's shadow volumes have to reach (#475)
 shadow_cut_test = executable(
   'openetqw-shadow-cut-test',
@@ -1958,6 +1966,26 @@ if build_engine
     suite: ['client', 'integration'],
     protocol: 'exitcode',
     timeout: 420,
+    is_parallel: false,
+  )
+endif
+
+# 12g. Culling by the map's portals (#483) hides something, and nothing that can be seen
+if build_engine
+  test(
+    'portal-picture',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_portal_picture.py',
+      '--client-binary', campaign_client,
+      '--port', '29909',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'portal-picture',
+    ],
+    env: client_test_env,
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
     is_parallel: false,
   )
 endif
