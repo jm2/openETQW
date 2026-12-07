@@ -2489,9 +2489,9 @@ namespace {
 			modelMatrix[ 2 ] * v.x + modelMatrix[ 6 ] * v.y + modelMatrix[ 10 ] * v.z + modelMatrix[ 14 ] );
 	}
 
-	// A world-space box around a surface; false if it is not known.
-	bool SurfaceWorldBounds( const srfTriangles_t* geo, const viewEntity_s* space, idBounds& world ) {
-		idBounds local = geo->bounds;
+	// A surface's own bounds; false if they are not known.
+	bool SurfaceLocalBounds( const srfTriangles_t* geo, idBounds& local ) {
+		local = geo->bounds;
 		if ( local.IsCleared() ) {
 			// ground cover has no bounds (#478); a GPU-skinned surface's verts are unposed
 			if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
@@ -2500,17 +2500,14 @@ namespace {
 				local.AddPoint( geo->verts[ i ].xyz );
 			}
 		}
+		return true;
+	}
+
+	// A world-space box around a surface that is not instanced; false if it is not known.
+	bool SurfaceWorldBounds( const srfTriangles_t* geo, const viewEntity_s* space, idBounds& world ) {
+		idBounds local;
+		if ( !SurfaceLocalBounds( geo, local ) ) return false;
 		world.Clear();
-		if ( space->numInsts > 0 && space->insts != NULL ) {
-			// at any rotation
-			const float radius = local.GetRadius();
-			const idVec3 extent( radius, radius, radius );
-			for ( int i = 0; i < space->numInsts; ++i ) {
-				const idVec3& origin = space->insts[ i ].inst.origin;
-				world.AddBounds( idBounds( origin - extent, origin + extent ) );
-			}
-			return true;
-		}
 		for ( int corner = 0; corner < 8; ++corner ) {
 			world.AddPoint( LocalPointToWorld( space->modelMatrix, idVec3( local[ corner & 1 ].x,
 				local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
@@ -2569,13 +2566,26 @@ namespace {
 	bool AddShadowReceiver( const drawSurf_s* surface, const viewLight_s* light ) {
 		const srfTriangles_t* geo = surface->geo->ambientSurface != NULL ? surface->geo->ambientSurface : surface->geo;
 		const viewEntity_s* space = surface->space;
+		if ( space->numInsts > 0 && space->insts != NULL ) {
+			// a box each, for any rotation: one around a whole forest would cover the map
+			idBounds local;
+			if ( !SurfaceLocalBounds( geo, local ) ) return false;
+			const float radius = local.GetRadius();
+			const idVec3 extent( radius, radius, radius );
+			for ( int i = 0; i < space->numInsts; ++i ) {
+				const idVec3 mins = space->insts[ i ].inst.origin - extent;
+				const idVec3 maxs = space->insts[ i ].inst.origin + extent;
+				if ( !shadowCutMap.AddReceiver( mins.ToFloatPtr(), maxs.ToFloatPtr() ) ) return false;
+			}
+			return true;
+		}
 		idBounds world;
 		if ( !SurfaceWorldBounds( geo, space, world ) ) return false;
 		const idVec3 size = world[ 1 ] - world[ 0 ];
 		const bool fileOrWorldModel = space->model != NULL && space->model->IsDynamicModel() == DM_STATIC &&
 			( space->entityDef == NULL ? space->model->IsStaticWorldModel() :
 				( space->entityDef->hModel == space->model && space->model->IsReloadable() ) );
-		if ( ( size.x <= 1024.0f && size.y <= 1024.0f ) || !fileOrWorldModel || space->numInsts > 0 ||
+		if ( ( size.x <= 1024.0f && size.y <= 1024.0f ) || !fileOrWorldModel ||
 				geo->verts == NULL || geo->indexes == NULL || geo->numIndexes < 3 ||
 				geo->deformedSurface || geo->deformedSurfaceInstance || geo->streamVertexCache ) {
 			return shadowCutMap.AddReceiver( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr() );

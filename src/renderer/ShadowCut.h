@@ -69,7 +69,7 @@ public:
 		}
 		for ( const receiver_t& receiver : receivers ) {
 			int from[ 2 ], to[ 2 ];
-			Cells( receiver.range, from, to );
+			Cells( receiver.range, 0.0f, from, to );
 			for ( int y = from[ 1 ]; y <= to[ 1 ]; ++y ) {
 				for ( int x = from[ 0 ]; x <= to[ 0 ]; ++x ) {
 					float& cell = cells[ y * SIZE + x ];
@@ -93,7 +93,8 @@ public:
 			}
 		}
 		int from[ 2 ], to[ 2 ];
-		Cells( range, from, to );
+		// one cell more on each side, for the rounding
+		Cells( range, 1.0f, from, to );
 		for ( int y = from[ 1 ]; y <= to[ 1 ]; ++y ) {
 			for ( int x = from[ 0 ]; x <= to[ 0 ]; ++x ) {
 				lowest = std::min( lowest, cells[ y * SIZE + x ] );
@@ -156,14 +157,14 @@ private:
 		return true;
 	}
 
-	// The cells a range touches, with one more on each side for the rounding.
-	void Cells( const range_t& range, int from[ 2 ], int to[ 2 ] ) const {
+	// The cells a range touches, with margin more on each side.
+	void Cells( const range_t& range, float margin, int from[ 2 ], int to[ 2 ] ) const {
 		for ( int axis = 0; axis < 2; ++axis ) {
 			const float size = std::max( all.v[ axis + 2 ] - all.v[ axis ], 1e-6f );
 			const float first = ( range.v[ axis ] - all.v[ axis ] ) / size * SIZE;
 			const float last = ( range.v[ axis + 2 ] - all.v[ axis ] ) / size * SIZE;
-			from[ axis ] = static_cast< int >( std::min( std::max( std::floor( first ) - 1.0f, 0.0f ), SIZE - 1.0f ) );
-			to[ axis ] = static_cast< int >( std::min( std::max( std::floor( last ) + 1.0f, 0.0f ), SIZE - 1.0f ) );
+			from[ axis ] = static_cast< int >( std::min( std::max( std::floor( first ) - margin, 0.0f ), SIZE - 1.0f ) );
+			to[ axis ] = static_cast< int >( std::min( std::max( std::floor( last ) + margin, 0.0f ), SIZE - 1.0f ) );
 		}
 	}
 
