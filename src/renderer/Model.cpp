@@ -372,6 +372,41 @@ public:
 	virtual int NumMeshes( const int = 0 ) const { return modelSurfaces.Num(); }
 	virtual idBounds CalcMeshBounds( int, const idJointMat*, const idVec3&, const idMat3&, bool ) { return modelBounds; }
 
+	// The posed positions of one of this model's GPU-skinned snapshot surfaces, which
+	// holds its source surface's vertexes and the joints they are weighted to; for the
+	// shadow volumes, which are built on the CPU. Only xyz is set.
+	bool PoseSkinnedSurface( const srfTriangles_t* snapshot, idList< idDrawVert >& posed ) const {
+		for ( int surfaceIndex = 0; surfaceIndex < modelSurfaces.Num() && surfaceIndex < md5SkinSurfaces.Num(); ++surfaceIndex ) {
+			const srfTriangles_t* source = modelSurfaces[ surfaceIndex ].geometry;
+			if ( source == NULL || source->verts == NULL || source->verts != snapshot->verts ) {
+				continue;
+			}
+			const idList< vertWeight_t >& weights = md5SkinSurfaces[ surfaceIndex ].weights;
+			if ( weights.Num() != snapshot->numVerts || snapshot->joints == NULL ) {
+				return false;
+			}
+			posed.SetNum( snapshot->numVerts, false );
+			for ( int vertexIndex = 0; vertexIndex < snapshot->numVerts; ++vertexIndex ) {
+				const vertWeight_t& vertexWeight = weights[ vertexIndex ];
+				const idVec3& xyz = source->verts[ vertexIndex ].xyz;
+				idVec3 sum = vec3_origin;
+				int totalWeight = 0;
+				for ( int weightIndex = 0; weightIndex < MAX_WEIGHTS_PER_VERT; ++weightIndex ) {
+					const int weight = vertexWeight.weight[ weightIndex ];
+					const int joint = vertexWeight.index[ weightIndex ] / 3;	// a joint is three shader registers
+					if ( weight == 0 || joint >= snapshot->numJoints ) {
+						continue;
+					}
+					sum += ( snapshot->joints[ joint ] * idVec4( xyz.x, xyz.y, xyz.z, 1.0f ) ) * static_cast< float >( weight );
+					totalWeight += weight;
+				}
+				posed[ vertexIndex ].xyz = totalWeight > 0 ? sum * ( 1.0f / totalWeight ) : xyz;
+			}
+			return true;
+		}
+		return false;
+	}
+
 	idRenderModel* CreateDynamicSnapshot( const renderEntity_t* entity,
 		idRenderModel* cachedModel ) const {
 		if ( entity == NULL || modelJoints.Num() == 0 ) {
@@ -677,6 +712,13 @@ private:
 				vertexCache.Free( triangles->weightCache );
 			}
 			triangles->weightCache = NULL;
+		}
+		if ( triangles->shadowCache != NULL ) {
+			if ( renderSystem != NULL && renderSystem->IsOpenGLRunning() &&
+				triangles->shadowCache->tag == TAG_USED ) {
+				vertexCache.Free( triangles->shadowCache );
+			}
+			triangles->shadowCache = NULL;
 		}
 	}
 
@@ -1546,6 +1588,11 @@ private:
 
 idRenderModel* R_AllocStaticModel() {
 	return new idRenderModelStatic;
+}
+
+bool R_PoseSkinnedSurface( const idRenderModel* model, const srfTriangles_t* snapshot, idList< idDrawVert >& posed ) {
+	const idRenderModelStatic* staticModel = dynamic_cast< const idRenderModelStatic* >( model );
+	return staticModel != NULL && staticModel->PoseSkinnedSurface( snapshot, posed );
 }
 
 idRenderModel* R_InstantiateDynamicModel( idRenderModel* model,
