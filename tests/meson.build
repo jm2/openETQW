@@ -1989,3 +1989,24 @@ if build_engine
     is_parallel: false,
   )
 endif
+
+# 12h. The sun's shadows of the world and static entities come from the map (#485), and are
+#      the ones built from their casters
+if build_engine
+  test(
+    'baked-shadows',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_baked_shadows.py',
+      '--client-binary', campaign_client,
+      '--port', '29907',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'baked-shadows',
+    ],
+    env: client_test_env,
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
+    is_parallel: false,
+  )
+endif
