@@ -1566,6 +1566,23 @@ if build_engine and build_dedicated
     is_parallel: false,
   )
 
+  # trees do not vanish when the player turns (#489)
+  test(
+    'tree-culling',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_tree_culling.py',
+      '--client-binary', campaign_client,
+      '--port', '29951',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'tree-culling',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 360,
+    is_parallel: false,
+  )
+
   # The HUD minimap keeps its territory outlines inside its circle (GUI mask texture, #379)
   test(
     'hud-minimap-mask',
