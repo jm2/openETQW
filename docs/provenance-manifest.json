@@ -17,7 +17,7 @@
   },
   "postSplitAsOf": {
     "openETQW": "the commit that last changed this manifest",
-    "openETQW-game": "730b7b6f845a636a7bcffdd2e1f6848c87ba61e7"
+    "openETQW-game": "b821709d1ef9fe9b05df46960d0748b8de74bcf1"
   },
   "files": [
     {
@@ -51877,9 +51877,9 @@
       "tier": "Reconstruction_original",
       "license": "MIT",
       "targetRepo": "openETQW-game",
-      "rawSha256": "2ca13b2cf87eb3d5dafeaed83eb03f25ce77b158eaf1929c3fb3766a1e3ac0f4",
-      "canonicalSha256": "2ca13b2cf87eb3d5dafeaed83eb03f25ce77b158eaf1929c3fb3766a1e3ac0f4",
-      "bytes": 42671,
+      "rawSha256": "b2dc559eee2a240fa1ac689989a2b36836e79a50ff378ab4e3fd565ba6a78a95",
+      "canonicalSha256": "b2dc559eee2a240fa1ac689989a2b36836e79a50ff378ab4e3fd565ba6a78a95",
+      "bytes": 43941,
       "addedAfterSplit": true,
       "addedIn": "6f651dc6548384c6281465c27c81a09e5cbb32c4",
       "spdx": "MIT"
