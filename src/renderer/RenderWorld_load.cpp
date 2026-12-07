@@ -411,7 +411,7 @@ bool idRenderWorldLocal::ParseInterAreaPortals_Binary( idFile* file ) {
 			valid = ReadProcFloatArray( file, points[ point ].v, 3 );
 		}
 		valid = valid && file->Tell() <= chunkEnd &&
-			portalFlood.AddPortal( areas[ 0 ], areas[ 1 ], points.Begin(), numPoints );
+			portalFlood.AddPortal( areas[ 0 ], areas[ 1 ], points.Begin(), numPoints, flags );
 		if ( !valid ) {
 			common->Warning( "'%s': bad portal %d of %d; the map's portals are not used", file->GetName(), portal, numPortals );
 			portalFlood.Clear();

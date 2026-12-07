@@ -2745,7 +2745,45 @@ namespace {
 		return expanded.ContainsPoint( localView ) || expanded.LineIntersection( localView, localLight );
 	}
 
+	void BoundsToWorld( const idBounds& local, const float modelMatrix[ 16 ], idBounds& world ) {
+		world.Clear();
+		for ( int corner = 0; corner < 8; ++corner ) {
+			world.AddPoint( MatrixTransformPoint( modelMatrix, idVec3( local[ ( corner >> 0 ) & 1 ].x,
+				local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
+		}
+	}
+
+	idCVar r_sunOutsideOnly( "r_sunOutsideOnly", "1", CVAR_RENDERER | CVAR_BOOL,
+		"keep the sun out of the map's indoor areas, as retail does" );
+
+	// whether the sun reaches any of a space
+	bool SpaceInSun( viewEntity_s* space ) {
+		if ( space->inSun == viewEntity_s::SUN_UNKNOWN ) {
+			const idRenderWorldLocal* world = RB_GetDrawWorld();
+			bool inSun = true;
+			if ( !r_sunOutsideOnly.GetBool() || world == NULL || space->model == NULL ) {
+				inSun = true;
+			} else if ( space->entityDef == NULL ) {
+				inSun = world->BackendSunInArea( idRenderWorldLocal::BackendWorldModelArea( space->model ) );
+			} else if ( space->numInsts <= 0 ) {
+				const idBounds local = !space->entityDef->bounds.IsCleared() ? space->entityDef->bounds :
+					space->model->Bounds( space->entityDef );
+				if ( !local.IsCleared() ) {
+					idBounds bounds;
+					BoundsToWorld( local, space->modelMatrix, bounds );
+					inSun = world->BackendSunInBox( bounds );
+				}
+			}
+			space->inSun = inSun ? viewEntity_s::SUN_IN : viewEntity_s::SUN_OUT;
+		}
+		return space->inSun == viewEntity_s::SUN_IN;
+	}
+
 	bool SurfaceSharesLightArea( const drawSurf_s* surface, const viewLight_s* light ) {
+		if ( surface != NULL && surface->space != NULL && light != NULL && light->lightDef != NULL &&
+				light->lightDef->flags.atmosphereLight ) {
+			return SpaceInSun( const_cast< viewEntity_s* >( surface->space ) );
+		}
 		if ( surface == NULL || surface->space == NULL || light == NULL || light->lightDef == NULL ||
 				light->lightDef->numAreas <= 0 || light->lightDef->flags.atmosphereLight ) {
 			return true;
@@ -2776,14 +2814,6 @@ namespace {
 	bool IsSkippedWaterFog( const idMaterial* material ) {
 		return r_skipWaterFogLights.GetBool() && material != NULL && material->IsFogLight() &&
 			idStr::Icmpn( material->GetName(), "fogs/waterFog", 13 ) == 0;
-	}
-
-	void BoundsToWorld( const idBounds& local, const float modelMatrix[ 16 ], idBounds& world ) {
-		world.Clear();
-		for ( int corner = 0; corner < 8; ++corner ) {
-			world.AddPoint( MatrixTransformPoint( modelMatrix, idVec3( local[ ( corner >> 0 ) & 1 ].x,
-				local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
-		}
 	}
 
 	bool EntityVisibleBeforeSnapshot( renderEntity_t* entity, idRenderModel* model,
@@ -2881,10 +2911,7 @@ namespace {
 		idBounds		bounds;			// local; cleared when unknown
 		int				firstCaster;
 		int				numCasters;
-		bool			wholeArea;		// a world area the view culled whole
-		bool			hidden;			// in the view, but not through the map's portals (#483)
-		idBounds		worldBounds;	// if it is hidden
-		int				area;			// if it is hidden: the one it is all in, or -1
+		bool			wholeArea;		// a world area outside the view frustum
 	};
 	struct offViewCaster_t {
 		const modelSurface_t*	surface;
@@ -2916,17 +2943,7 @@ namespace {
 		group.firstCaster = offViewCasters.Num();
 		group.numCasters = 0;
 		group.wholeArea = wholeArea;
-		group.hidden = false;
 		offViewGroups.Append( group );
-	}
-
-	// the last group begun, if it is in the view frustum and only hidden by the portals
-	void SetOffViewGroupHidden( const idBounds& localBounds, const float modelMatrix[ 16 ], const viewDef_s* view ) {
-		offViewCasterGroup_t& group = offViewGroups[ offViewGroups.Num() - 1 ];
-		if ( localBounds.IsCleared() || R_CullLocalBoxToViewdef( localBounds, modelMatrix, view ) ) return;
-		BoundsToWorld( localBounds, modelMatrix, group.worldBounds );
-		group.hidden = !view->renderWorld->BackendBoxVisible( group.worldBounds );
-		group.area = -1;
 	}
 
 	void AddOffViewCaster( const renderEntity_t* entity, const modelSurface_t* modelSurface ) {
@@ -2998,14 +3015,8 @@ namespace {
 		for ( int modelIndex = 0; modelIndex < world->BackendNumLocalModels(); ++modelIndex ) {
 			idRenderModel* model = world->BackendLocalModel( modelIndex );
 			if ( model == NULL || !model->IsStaticWorldModel() || worldModelsInView.FindIndex( model ) >= 0 ) continue;
-			BeginOffViewGroup( NULL, model->Bounds(), true );
-			if ( !world->BackendWorldModelVisible( model ) && !model->Bounds().IsCleared() &&
-					!R_CullLocalBoxToViewdef( model->Bounds(), view->worldSpace.modelMatrix, view ) ) {
-				offViewCasterGroup_t& group = offViewGroups[ offViewGroups.Num() - 1 ];
-				group.hidden = true;
-				group.worldBounds = model->Bounds();
-				group.area = idRenderWorldLocal::BackendWorldModelArea( model );
-			}
+			BeginOffViewGroup( NULL, model->Bounds(),
+				model->Bounds().IsCleared() || R_CullLocalBoxToViewdef( model->Bounds(), view->worldSpace.modelMatrix, view ) );
 			for ( int surfaceIndex = 0; surfaceIndex < model->NumSurfaces(); ++surfaceIndex ) {
 				AddOffViewCaster( NULL, model->Surface( surfaceIndex ) );
 			}
@@ -3041,11 +3052,6 @@ namespace {
 				if ( !R_DistanceVisibility( entity->origin + center, maxVisDist, entity->minVisDist, view ) ) continue;
 			}
 			BeginOffViewGroup( NULL, bounds );
-			{
-				float modelMatrix[ 16 ];
-				SetEntityMatrix( entity, modelMatrix );
-				SetOffViewGroupHidden( bounds, modelMatrix, view );
-			}
 			for ( int surfaceIndex = 0; surfaceIndex < model->NumSurfaces(); ++surfaceIndex ) {
 				AddOffViewCaster( entity, model->Surface( surfaceIndex ) );
 			}
@@ -3167,16 +3173,9 @@ namespace {
 	// as AddViewShadow links one in view; true if any was added.
 	bool AddOffViewShadows( viewLight_s* light, const viewDef_s* view ) {
 		bool added = false;
-		if ( light->lightDef->flags.atmosphereLight ) {
-			const bool parallel = IsParallelLight( light );
-			view->renderWorld->BackendLookToLight( parallel ? -light->globalLightDirection : light->globalLightOrigin, parallel );
-		}
 		for ( int groupIndex = 0; groupIndex < offViewGroups.Num(); ++groupIndex ) {
 			const offViewCasterGroup_t& group = offViewGroups[ groupIndex ];
-			if ( light->lightDef->flags.atmosphereLight ) {
-				if ( group.wholeArea && !group.hidden ) continue;
-				if ( group.hidden && !view->renderWorld->BackendMayShadeView( group.worldBounds, group.area ) ) continue;
-			}
+			if ( group.wholeArea && light->lightDef->flags.atmosphereLight ) continue;
 			const viewEntity_s* space = group.space;
 			const renderEntity_t* entity = space->entityDef;
 			if ( entity != NULL && ( ( entity->suppressShadowInViewID != 0 &&
@@ -3204,11 +3203,6 @@ namespace {
 				if ( casterIndex == group.firstCaster && !SurfaceSharesLightArea( &caster, light ) ) break;	// per space
 				if ( !MaterialCastsFromLight( source.material, light ) || !SurfaceIntersectsLight( &caster, light ) ) continue;
 				if ( !ShadowMayReachView( caster.geo->bounds, space->modelMatrix, light, view ) ) continue;
-				if ( group.hidden && light->lightDef->flags.atmosphereLight && !caster.geo->bounds.IsCleared() ) {
-					idBounds world;
-					BoundsToWorld( caster.geo->bounds, space->modelMatrix, world );
-					if ( !view->renderWorld->BackendMayShadeView( world, group.area ) ) continue;
-				}
 				const srfTriangles_t* volume = CreateShadowVolumeGeometry( &caster, light );
 				if ( volume == NULL ) continue;
 				drawSurf_s* shadow = AllocInteractionSurface( &caster );
@@ -4004,6 +3998,14 @@ void R_AddLightSurfaces() {
 				hadCaster = true;
 			}
 		}
+		if ( R_UseVulkanBackend() && light->localInteractions == NULL && light->globalInteractions == NULL &&
+				light->mtInteractions == NULL ) {
+			// nothing for its shadows to fall on
+			light->localShadows = NULL;
+			light->globalShadows = NULL;
+			r_shadowLightViewsWithCasters += shadowLight && hadCaster;
+			continue;
+		}
 		if ( shadowLight && R_UseVulkanBackend() && r_offViewShadows.GetBool() ) {
 			if ( !offViewGathered ) {
 				RENDER_METRIC_SCOPE( "Gather off-view shadow casters" );
@@ -4203,6 +4205,7 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 		if ( light->suppressLightInViewID != 0 && light->suppressLightInViewID == renderView->viewID ) continue;
 		if ( light->allowLightInViewID != 0 && light->allowLightInViewID != renderView->viewID ) continue;
 		R_SetLightDefViewLight( light, lightIndex );
+		if ( light->flags.atmosphereLight ) renderWorld->BackendSetSun( light->origin );
 	}
 	}
 	{

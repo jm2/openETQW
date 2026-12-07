@@ -41,6 +41,9 @@ struct viewEntity_s {
 	unsigned int* ambSurf;
 	const sdDeclAmbientCubeMap* ambientCubeMap;
 	idImage* envCubemap;
+	// whether the sun reaches it (tr_light.cpp's SpaceInSun)
+	enum { SUN_UNKNOWN = 0, SUN_IN, SUN_OUT };
+	int inSun;
 };
 
 struct drawSurf_s {
