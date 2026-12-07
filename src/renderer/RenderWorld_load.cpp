@@ -375,6 +375,14 @@ bool idRenderWorldLocal::ParseNodes_Binary( idFile* file ) {
 			areaNodes.Clear();
 			return false;
 		}
+		for ( int child = 0; child < 2; ++child ) {
+			// one that led back up the tree would be walked for ever
+			const int node = areaNodes[ index ].children[ child ];
+			if ( node > 0 && ( node <= index || node >= count ) ) {
+				areaNodes.Clear();
+				return false;
+			}
+		}
 	}
 	return file->Tell() <= chunkEnd && file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;
 }

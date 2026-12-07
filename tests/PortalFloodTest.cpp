@@ -148,7 +148,13 @@ int main() {
 		PortalFlood::Sight sight;
 		Expect( sight.SeesAll() && sight.AreaVisible( 0 ), "everything is in sight until something looks" );
 		house.flood.Look( eye, RoomAt( x, y ), planes, 3, sight );
-		Expect( !sight.SeesAll(), "16 rooms are not too many" );
+		const int room = RoomAt( x, y );
+		const bool sealed = !house.east[ room ].open && !house.north[ room ].open &&
+			( room % GRID == 0 || !house.east[ room - 1 ].open ) && ( room < GRID || !house.north[ room - GRID ].open );
+		Expect( sight.SeesAll() == sealed, "everything is in sight from a room with no doors only" );
+		if ( sealed ) {
+			continue;
+		}
 		bool seen[ GRID * GRID ] = { false };
 		std::vector< vec_t > points;
 		for ( int ray = 0; ray < 2000; ++ray ) {

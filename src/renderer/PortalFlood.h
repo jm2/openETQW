@@ -146,10 +146,11 @@ public:
 		return true;
 	}
 
-	// from an eye in `area` (outside the map sees everything) with a view's planes
+	// from an eye in `area` with a view's planes; from outside the map, or inside a wall (an
+	// area with no portals), everything is in sight
 	void Look( const vec_t& eye, int area, const plane_t* planes, int numPlanes, Sight& sight ) {
 		sight.SeeAll();
-		if ( area < 0 || area >= numAreas ) {
+		if ( area < 0 || area >= numAreas || areaPortals[ area ].empty() ) {
 			return;
 		}
 		sight.Start( numAreas );
@@ -310,6 +311,11 @@ private:
 			for ( size_t p = 0; p < visible.size(); ++p ) {
 				const vec_t a = Sub( visible[ p ], eye );
 				const vec_t b = Sub( visible[ ( p + 1 ) % visible.size() ], eye );
+				// clipping leaves edges too short to have a direction
+				const vec_t edge = Sub( b, a );
+				if ( edge.v[ 0 ] * edge.v[ 0 ] + edge.v[ 1 ] * edge.v[ 1 ] + edge.v[ 2 ] * edge.v[ 2 ] < 0.01f ) {
+					continue;
+				}
 				plane_t plane;
 				if ( !MakePlane( Cross( a, b ), eye, plane, 0.01f ) ) {
 					continue;
