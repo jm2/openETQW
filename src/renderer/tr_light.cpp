@@ -2561,6 +2561,26 @@ namespace {
 		return true;
 	}
 
+	// the world, or an entity with a model as its file has it
+	bool IsFileOrWorldModel( const viewEntity_s* space ) {
+		return space->model != NULL && space->model->IsDynamicModel() == DM_STATIC &&
+			( space->entityDef == NULL ? space->model->IsStaticWorldModel() :
+				( space->entityDef->hModel == space->model && space->model->IsReloadable() ) );
+	}
+
+	// A world-space box around a shadow volume's caster; false if it is not known.  The
+	// bounds of a model that moves need not hold its pose, so its vertexes are measured.
+	bool CasterWorldBounds( const drawSurf_s* shadow, idBounds& world ) {
+		const srfTriangles_t* geo = shadow->geo;
+		if ( IsFileOrWorldModel( shadow->space ) ) return SurfaceWorldBounds( geo, shadow->space, world );
+		if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
+		world.Clear();
+		for ( int i = 0; i < geo->numVerts; ++i ) {
+			world.AddPoint( LocalPointToWorld( shadow->space->modelMatrix, geo->verts[ i ].xyz ) );
+		}
+		return true;
+	}
+
 	// World-space boxes around a surface's triangles, by where they are on the map.
 	void BuildReceiverBoxes( const srfTriangles_t* geo, const float modelMatrix[ 16 ], const idBounds& world, idList< idBounds >& boxes ) {
 		const float CELL = 512.0f;
@@ -2628,10 +2648,7 @@ namespace {
 		idBounds world;
 		if ( !SurfaceWorldBounds( geo, space, world ) ) return false;
 		const idVec3 size = world[ 1 ] - world[ 0 ];
-		const bool fileOrWorldModel = space->model != NULL && space->model->IsDynamicModel() == DM_STATIC &&
-			( space->entityDef == NULL ? space->model->IsStaticWorldModel() :
-				( space->entityDef->hModel == space->model && space->model->IsReloadable() ) );
-		if ( ( size.x <= 1024.0f && size.y <= 1024.0f ) || !fileOrWorldModel ||
+		if ( ( size.x <= 1024.0f && size.y <= 1024.0f ) || !IsFileOrWorldModel( space ) ||
 				geo->verts == NULL || geo->indexes == NULL || geo->numIndexes < 3 ||
 				geo->deformedSurface || geo->deformedSurfaceInstance || geo->streamVertexCache ) {
 			return shadowCutMap.AddReceiver( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr() );
@@ -2686,7 +2703,7 @@ namespace {
 				idBounds world;
 				float lowest;
 				// (a volume is drawn once, not per instance)
-				if ( shadow->space->numInsts > 0 || !SurfaceWorldBounds( shadow->geo, shadow->space, world ) ||
+				if ( shadow->space->numInsts > 0 || !CasterWorldBounds( shadow, world ) ||
 						!shadowCutMap.LowestInShadow( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(), lowest ) ) {
 					continue;
 				}
