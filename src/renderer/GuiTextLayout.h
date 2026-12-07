@@ -41,7 +41,7 @@ struct sdGuiTextLayout {
 	sdGuiTextLayout() : width( 0.0f ), height( 0.0f ), descent( 0.0f ), accent( 0.0f ), scale( 1.0f ), numLines( 0 ) {}
 };
 
-// xScale and yScale: screen pixels per virtual unit (screen width / 640, height / 480).
+// xScale and yScale: screen pixels per virtual unit (screen width / GuiScreenWidth, height / 480).
 void GuiText_Layout( const sdGuiTextMetrics& metrics, const wchar_t* text, const sdBounds2D& rect,
 	unsigned int flags, unsigned int color, float xScale, float yScale, sdGuiTextLayout& out );
 

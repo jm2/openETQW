@@ -13,6 +13,7 @@
 #include "RenderSystemBackend.h"
 #include "GuiModel.h"
 #include "DeviceContext.h"
+#include "VertexCache.h"
 #include "tr_render.h"
 #include "../decllib/declTypeHolder.h"
 #include "../sys/sys_render.h"
@@ -312,6 +313,8 @@ bool LoadProcBinary( const char* fileName, idRenderWorldLocal* world, idList< id
 			valid = world != NULL && world->ParseNodes_Binary( file );
 		} else if ( !section.Icmp( "interAreaPortals" ) ) {
 			valid = world != NULL && world->ParseInterAreaPortals_Binary( file );
+		} else if ( !section.Icmp( "shadowModel" ) ) {
+			valid = world != NULL && world->ParseShadowModel_Binary( file );
 		} else if ( !section.Icmp( "megaTextureInfo" ) ) {
 			valid = world != NULL && world->ParseMegatextureInfo_Binary( file );
 		} else {
@@ -375,6 +378,15 @@ bool idRenderWorldLocal::ParseNodes_Binary( idFile* file ) {
 			areaNodes.Clear();
 			return false;
 		}
+		for ( int child = 0; child < 2; ++child ) {
+			// one that led back up the tree would be walked for ever
+			const int node = areaNodes[ index ].children[ child ];
+			if ( node > 0 && ( node <= index || node >= count ) ) {
+				common->Warning( "'%s': bad area node %d; the map's areas are not used", file->GetName(), index );
+				areaNodes.Clear();
+				return file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;
+			}
+		}
 	}
 	return file->Tell() <= chunkEnd && file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;
 }
@@ -391,7 +403,141 @@ bool idRenderWorldLocal::ParseInterAreaPortals_Binary( idFile* file ) {
 	if ( !ReadProcInt( file, numAreas ) || numAreas < 0 || numAreas > ( 1 << 20 ) ||
 		!ReadProcInt( file, numPortals ) || numPortals < 0 || numPortals > ( 1 << 24 ) ) return false;
 	portalAreas.SetNum( numAreas );
+
+	// Each portal: its point count, the areas before and behind it, portalFlags_t bits, two
+	// members that nothing here uses (a distance and a colour: a guess is that retail fills
+	// a portal beyond the distance with the colour), and its points.
+	portalFlood.Clear( numAreas );
+	for ( int portal = 0; portal < numPortals; ++portal ) {
+		int numPoints = 0;
+		int areas[ 2 ] = { -1, -1 };
+		int flags = 0;
+		int distance = 0;
+		idVec3 color;
+		idList< PortalFlood::vec_t > points;
+		bool valid = ReadProcInt( file, numPoints ) && ReadProcInt( file, areas[ 0 ] ) &&
+			ReadProcInt( file, areas[ 1 ] ) && ReadProcInt( file, flags ) && ReadProcInt( file, distance ) &&
+			ReadProcFloatArray( file, color.ToFloatPtr(), 3 ) && numPoints >= 3 && numPoints <= 64;
+		points.SetNum( valid ? numPoints : 0 );
+		for ( int point = 0; valid && point < numPoints; ++point ) {
+			valid = ReadProcFloatArray( file, points[ point ].v, 3 );
+		}
+		valid = valid && file->Tell() <= chunkEnd &&
+			portalFlood.AddPortal( areas[ 0 ], areas[ 1 ], points.Begin(), numPoints, flags );
+		if ( !valid ) {
+			common->Warning( "'%s': bad portal %d of %d; the map's portals are not used", file->GetName(), portal, numPortals );
+			portalFlood.Clear();
+			break;
+		}
+	}
 	return file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;
+}
+
+// A shadow volume dmap made for the sun (#485): its name; its point count; its index counts
+// without caps, with the rear ones, and with both; a 63 (Doom 3's shadowCapPlaneBits, which
+// say nothing here); its points, the second half being the first moved along the sun's rays
+// to just below the ground; and its indexes.
+bool idRenderWorldLocal::ParseShadowModel_Binary( idFile* file ) {
+	int chunkLength = 0;
+	if ( !ReadProcInt( file, chunkLength ) || chunkLength < 0 ) return false;
+	const int chunkStart = file->Tell();
+	const int chunkEnd = chunkStart + chunkLength;
+	if ( chunkEnd < chunkStart || chunkEnd > file->Length() ) return false;
+
+	bakedShadow_t baked;
+	baked.sun = baked.entity = 0;
+	baked.bounds.Clear();
+	idStr name;
+	int part = 0;
+	int numVerts = 0;
+	int numIndexes[ 3 ] = { 0, 0, 0 };
+	int capBits = 0;
+	const bool known = ReadProcString( file, name ) &&
+		( sscanf( name.c_str(), "_prelightatmosphere_%d_%d", &baked.sun, &part ) == 2 ||
+		sscanf( name.c_str(), "_prelightinteraction_%d_%d_%d", &baked.sun, &baked.entity, &part ) == 3 );
+	bool valid = known && ReadProcInt( file, numVerts ) && ReadProcInt( file, numIndexes[ 0 ] ) &&
+		ReadProcInt( file, numIndexes[ 1 ] ) && ReadProcInt( file, numIndexes[ 2 ] ) && ReadProcInt( file, capBits ) &&
+		numVerts >= 6 && numVerts <= 0xffff && ( numVerts & 1 ) == 0 &&
+		numIndexes[ 0 ] >= 0 && numIndexes[ 1 ] >= numIndexes[ 0 ] && numIndexes[ 2 ] >= numIndexes[ 1 ] &&
+		numIndexes[ 2 ] <= ( 1 << 24 ) && numIndexes[ 0 ] % 3 == 0 && numIndexes[ 1 ] % 3 == 0 && numIndexes[ 2 ] % 3 == 0;
+	idList< shadowCache_t > verts;
+	verts.SetNum( valid ? numVerts : 0 );
+	for ( int vert = 0; valid && vert < numVerts; ++vert ) {
+		idVec3 point;
+		valid = ReadProcFloatArray( file, point.ToFloatPtr(), 3 );
+		verts[ vert ].xyz.Set( point.x, point.y, point.z, 1.0f );	// 0 would be extruded again
+		baked.bounds.AddPoint( point );
+	}
+	idList< glIndex_t > indexes;
+	indexes.SetNum( valid ? numIndexes[ 2 ] : 0 );
+	for ( int index = 0; valid && index < indexes.Num(); ++index ) {
+		int vert = 0;
+		valid = ReadProcInt( file, vert ) && vert >= 0 && vert < numVerts;
+		indexes[ index ] = static_cast< glIndex_t >( vert );
+	}
+	if ( valid ) {
+		baked.direction = verts[ numVerts / 2 ].xyz.ToVec3() - verts[ 0 ].xyz.ToVec3();
+		valid = baked.direction.Normalize() > 0.0f && file->Tell() <= chunkEnd;
+	}
+	if ( !valid ) {
+		if ( known ) {
+			common->Warning( "'%s': bad shadow model '%s'", file->GetName(), name.c_str() );
+		}
+		return file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;	// built instead, unless its caster has another one
+	}
+
+	srfTriangles_t* volume = static_cast< srfTriangles_t* >( Mem_ClearedAlloc( sizeof( srfTriangles_t ) ) );
+	volume->numVerts = numVerts;
+	volume->shadowVertexes = static_cast< shadowCache_t* >( Mem_Alloc( numVerts * sizeof( shadowCache_t ) ) );
+	memcpy( volume->shadowVertexes, verts.Begin(), numVerts * sizeof( shadowCache_t ) );
+	volume->numIndexes = indexes.Num();
+	volume->indexes = static_cast< glIndex_t* >( Mem_Alloc( Max( 1, indexes.Num() ) * static_cast< int >( sizeof( glIndex_t ) ) ) );
+	memcpy( volume->indexes, indexes.Begin(), indexes.Num() * sizeof( glIndex_t ) );
+	// its rear caps may be in sight where the ground falls away, so they are always drawn
+	volume->numShadowIndexesNoCaps = numIndexes[ 1 ];
+	volume->numShadowIndexesNoFrontCaps = numIndexes[ 1 ];
+	volume->shadowCapPlaneBits = 0x40;	// SHADOW_CAP_INFINITE: ShadowIndexCount asks nothing of the light
+	volume->bounds = baked.bounds;
+	baked.volume = volume;
+
+	const unsigned long long key = ( static_cast< unsigned long long >( static_cast< unsigned int >( baked.sun ) ) << 32 ) |
+		static_cast< unsigned int >( baked.entity );
+	std::unordered_map< unsigned long long, int >::iterator head = bakedShadowHeads.find( key );
+	bakedShadowNext.push_back( head != bakedShadowHeads.end() ? head->second : -1 );
+	bakedShadowHeads[ key ] = bakedShadows.Append( baked );
+	return file->Seek( chunkEnd, FS_SEEK_SET ) >= 0;
+}
+
+int idRenderWorldLocal::BackendFindBakedShadow( int sun, int entity ) const {
+	const unsigned long long key = ( static_cast< unsigned long long >( static_cast< unsigned int >( sun ) ) << 32 ) |
+		static_cast< unsigned int >( entity );
+	std::unordered_map< unsigned long long, int >::const_iterator head = bakedShadowHeads.find( key );
+	return head != bakedShadowHeads.end() ? head->second : -1;
+}
+
+int idRenderWorldLocal::BackendNextBakedShadow( int index ) const {
+	return bakedShadowNext[ index ];
+}
+
+void idRenderWorldLocal::ClearBakedShadows() {
+	for ( int index = 0; index < bakedShadows.Num(); ++index ) {
+		srfTriangles_t* volume = bakedShadows[ index ].volume;
+		// a renderer that has shut down took its caches with it (idRenderModelStatic's rule)
+		if ( renderSystem != NULL && renderSystem->IsOpenGLRunning() ) {
+			if ( volume->shadowCache != NULL && volume->shadowCache->tag == TAG_USED ) {
+				vertexCache.Free( volume->shadowCache );
+			}
+			if ( volume->indexCache != NULL && volume->indexCache->tag == TAG_USED ) {
+				vertexCache.Free( volume->indexCache );
+			}
+		}
+		Mem_Free( volume->shadowVertexes );
+		Mem_Free( volume->indexes );
+		Mem_Free( volume );
+	}
+	bakedShadows.Clear();
+	bakedShadowHeads.clear();
+	bakedShadowNext.clear();
 }
 
 bool idRenderWorldLocal::ParseMegatextureInfo_Binary( idFile* file ) {

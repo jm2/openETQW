@@ -37,11 +37,12 @@ One module, `src/renderer/GuiFont.{h,cpp}`, used by the device context and both 
   `src/imgui/imstb_truetype.h`, public domain; it reads CFF). A font that cannot be loaded
   uses `arialuni`, with one warning per name. A character missing from a face is taken from
   `arialuni`.
-- **Units.** The GUI is 640x480 virtual units. `pointSize` is the em height in virtual
-  units, as the Windows path used it. Glyphs are rasterised at the screen's size (em pixels
-  = `pointSize` times screen height over 480), not at 640x480, and placed in virtual units
-  with the horizontal and vertical scales separately (screen width over 640, height over
-  480), so they keep their shape on any aspect ratio.
+- **Units.** The GUI is 640x480 virtual units at 4:3 and wider at `r_aspectRatio`'s other
+  shapes (853x480 at 16:9; `GuiScreenWidth`, `src/renderer/GuiScreen.h`). `pointSize` is the
+  em height in virtual units, as the Windows path used it. Glyphs are rasterised at the
+  screen's size (em pixels = `pointSize` times screen height over 480), not at 640x480, and
+  placed in virtual units with the horizontal and vertical scales separately (screen width
+  over the virtual width, height over 480), so they keep their shape on any aspect ratio.
 - **Layout**, one function for drawing and measuring: colour escapes (`^0` the draw colour,
   `^1`-`^D` the idWStr palette, `^^` nothing special; `DTF_NOCOLORS` strips them,
   `DTF_INCLUDECOLORESCAPES` draws them), new lines (ignored with `DTF_SINGLELINE`),

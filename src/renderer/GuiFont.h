@@ -23,7 +23,7 @@ public:
 	// the handle sdDeviceContext::FindFont returns; -1 for no name
 	int						FindFont( const char* name );
 
-	// the screen's pixels per virtual unit (screen width / 640, height / 480)
+	// the screen's pixels per virtual unit (screen width / GuiScreenWidth, height / 480)
 	static void				ScreenScale( float& xScale, float& yScale );
 
 	// lays out text in font at pointSize (the em height in virtual units)

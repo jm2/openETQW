@@ -12,6 +12,7 @@
 #include "VulkanSlowCall.h"
 #include "tr_render.h"
 #include "draw_local.h"
+#include "GuiScreen.h"
 #include "Material.h"
 #include "Image.h"
 #include "VertexCache.h"
@@ -4738,12 +4739,24 @@ bool CreateShadowPipelines( sdVulkanBackendState& state ) {
 		"layout( push_constant ) uniform ShadowPushConstants {\n"
 		"    mat4 modelViewProjection;\n"
 		"    vec4 localLightOrigin;\n"
+		"    vec4 localCutPlane;\n"
 		"} pc;\n"
 		// shadowCache_t holds each vertex twice: w = 1 is the vertex, w = 0 the
-		// copy projected to infinity away from the light (id Tech 4's shadow.vp)
+		// copy projected to infinity away from the light (id Tech 4's shadow.vp), or
+		// only as far as the cut plane (DSF_SHADOW_CUT; all 0 for no cut).  A vertex
+		// already below the plane stays where it is.
 		"void main() {\n"
-		"    vec4 position = inPosition.w > 0.5 ? vec4( inPosition.xyz, 1.0 ) :\n"
-		"        vec4( inPosition.xyz - pc.localLightOrigin.xyz, 0.0 );\n"
+		"    vec4 position = vec4( inPosition.xyz, 1.0 );\n"
+		"    if ( inPosition.w <= 0.5 ) {\n"
+		"        vec3 away = inPosition.xyz * pc.localLightOrigin.w - pc.localLightOrigin.xyz;\n"
+		"        float fall = -dot( pc.localCutPlane.xyz, away );\n"
+		"        if ( fall > 0.0 ) {\n"
+		"            float above = dot( pc.localCutPlane, vec4( inPosition.xyz, 1.0 ) );\n"
+		"            position.xyz += away * ( max( above, 0.0 ) / fall );\n"
+		"        } else {\n"
+		"            position = vec4( away, 0.0 );\n"
+		"        }\n"
+		"    }\n"
 		"    gl_Position = pc.modelViewProjection * position;\n"
 		"}\n";
 
@@ -5909,7 +5922,9 @@ bool CreateGuiResources( sdVulkanBackendState& state ) {
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly;
 	memset( &inputAssembly, 0, sizeof( inputAssembly ) );
 	inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
+	// a list, not a fan: Metal has no fans, so KosmicKrisp turns each fan draw into a
+	// list with a compute job, which for the HUD's 350 draws cost a third of the frame
+	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 	VkPipelineViewportStateCreateInfo viewportState;
 	memset( &viewportState, 0, sizeof( viewportState ) );
 	viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
@@ -7383,29 +7398,33 @@ void BarrierMultisampleColor( const sdVulkanBackendState& state,
 	state.CmdPipelineBarrier2( commandBuffer, &dependencyInfo );
 }
 
-// Restarts the frame's rendering on the swapchain image, keeping its colour,
-// depth and stencil (after a copy or an offscreen pass ended it).
-void BeginSwapchainRendering( sdVulkanBackendState& state, VkCommandBuffer commandBuffer ) {
+// Restarts the frame's rendering on the swapchain image (after a copy or an offscreen
+// pass ended it), keeping its colour, depth and stencil; or, for a caller about to draw
+// over all of it, clearing them: a tile-based GPU would load them back from memory.
+void BeginSwapchainRendering( sdVulkanBackendState& state, VkCommandBuffer commandBuffer, bool clear = false ) {
+	const VkAttachmentLoadOp load = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
 	BarrierMultisampleColor( state, commandBuffer, false );
 	VkRenderingAttachmentInfo colorAttachment;
 	memset( &colorAttachment, 0, sizeof( colorAttachment ) );
 	colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	SetMainColorAttachment( state, colorAttachment );
-	colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	colorAttachment.loadOp = load;
+	colorAttachment.clearValue.color.float32[ 3 ] = 1.0f;
 	colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 	VkRenderingAttachmentInfo depthAttachment;
 	memset( &depthAttachment, 0, sizeof( depthAttachment ) );
 	depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	depthAttachment.imageView = state.depthViews[ state.imageIndex ];
 	depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-	depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	depthAttachment.loadOp = load;
+	depthAttachment.clearValue.depthStencil.depth = 1.0f;
 	depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 	VkRenderingAttachmentInfo stencilAttachment;
 	memset( &stencilAttachment, 0, sizeof( stencilAttachment ) );
 	stencilAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	stencilAttachment.imageView = state.depthViews[ state.imageIndex ];
 	stencilAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-	stencilAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	stencilAttachment.loadOp = load;
 	stencilAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 	VkRenderingInfo renderingInfo;
 	memset( &renderingInfo, 0, sizeof( renderingInfo ) );
@@ -7419,7 +7438,9 @@ void BeginSwapchainRendering( sdVulkanBackendState& state, VkCommandBuffer comma
 	state.CmdBeginRendering( commandBuffer, &renderingInfo );
 }
 
-bool CopyCurrentRender( sdVulkanBackendState& state ) {
+// Copies the frame so far to _currentRender, and restarts its rendering unless
+// the caller is about to do something outside it first.
+bool CopyCurrentRender( sdVulkanBackendState& state, bool restart = true ) {
 	if ( !state.frameActive || !state.swapchainTransferSource ||
 		state.currentRenderResource.image == VK_NULL_HANDLE ||
 		state.CmdCopyImage == NULL ) {
@@ -7526,7 +7547,9 @@ bool CopyCurrentRender( sdVulkanBackendState& state ) {
 	dependencyInfo.pMemoryBarriers = &depthBarrier;
 	state.CmdPipelineBarrier2( frame.commandBuffer, &dependencyInfo );
 
-	BeginSwapchainRendering( state, frame.commandBuffer );
+	if ( restart ) {
+		BeginSwapchainRendering( state, frame.commandBuffer );
+	}
 	MarkInitializedInFrame( state, state.currentRenderInitialized );
 	return true;
 }
@@ -7761,6 +7784,7 @@ bool sdVulkanBackend::Init( void* nativeWindow, int width, int height ) {
 extern unsigned int r_shadowLightViews;
 extern unsigned int r_shadowLightViewsWithCasters;
 void R_PrintInteractionCacheMetrics();	// tr_light.cpp
+void R_PrintPortalMetrics();				// RenderWorld_portals.cpp
 
 void sdVulkanBackend::Shutdown() {
 	if ( state == NULL ) {
@@ -7770,6 +7794,7 @@ void sdVulkanBackend::Shutdown() {
 		state->framesPresented, state->worldDrawCalls, state->guiDrawCalls,
 		state->worldShadowDrawCalls, state->worldInteractionDrawCalls );
 	R_PrintInteractionCacheMetrics();
+	R_PrintPortalMetrics();
 	common->Printf( "Vulkan shadow lights: %u shadow-casting light views, %u with shadow casters\n",
 		r_shadowLightViews, r_shadowLightViewsWithCasters );
 	common->Printf( "Vulkan memory allocations: %u live, %u peak (device limit %u); "
@@ -10962,6 +10987,11 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 	// draws nothing.  Drawing the surface's own triangles instead smeared them to
 	// infinity.
 	int numIndexes = ShadowIndexCount( surface, light, external );
+	const bool cut = ( surface->dsFlags & DSF_SHADOW_CUT ) != 0;
+	if ( cut ) {
+		// the cut closes the volume with its rear cap
+		numIndexes = Max( numIndexes, tri->numShadowIndexesNoFrontCaps );
+	}
 	if ( numIndexes <= 0 ) {
 		return;
 	}
@@ -11059,15 +11089,26 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 		-r_shadowPolygonOffset.GetFloat(), 0.0f, r_shadowPolygonFactor.GetFloat() );
 	state.CmdBindVertexBuffers( frame.commandBuffer, 0, 1, &vertexResource->buffer, &vertexOffset );
 	state.CmdBindIndexBuffer( frame.commandBuffer, indexResource->buffer, indexOffset, VK_INDEX_TYPE_UINT16 );
-	float shadowConstants[ 20 ];
+	float shadowConstants[ 24 ];
+	memset( shadowConstants, 0, sizeof( shadowConstants ) );
 	memcpy( shadowConstants, mvp, sizeof( mvp ) );
 	{
 		const float* m = surface->space->modelMatrix;	// axis rows 0-2, 4-6, 8-10, origin 12-14
-		const idVec3 delta = light->globalLightOrigin - idVec3( m[ 12 ], m[ 13 ], m[ 14 ] );
+		// a parallel light (w = 0): the direction to it (#477)
+		const bool parallel = light->lightDef != NULL && light->lightDef->flags.parallel;
+		const idVec3 delta = parallel ? -light->globalLightDirection :
+			light->globalLightOrigin - idVec3( m[ 12 ], m[ 13 ], m[ 14 ] );
 		shadowConstants[ 16 ] = delta.x * m[ 0 ] + delta.y * m[ 1 ] + delta.z * m[ 2 ];
 		shadowConstants[ 17 ] = delta.x * m[ 4 ] + delta.y * m[ 5 ] + delta.z * m[ 6 ];
 		shadowConstants[ 18 ] = delta.x * m[ 8 ] + delta.y * m[ 9 ] + delta.z * m[ 10 ];
-		shadowConstants[ 19 ] = 1.0f;
+		shadowConstants[ 19 ] = parallel ? 0.0f : 1.0f;
+		if ( cut ) {
+			// a model-space point's height above the cut
+			shadowConstants[ 20 ] = m[ 2 ];
+			shadowConstants[ 21 ] = m[ 6 ];
+			shadowConstants[ 22 ] = m[ 10 ];
+			shadowConstants[ 23 ] = m[ 14 ] - surface->shadowCut;
+		}
 	}
 	state.CmdPushConstants( frame.commandBuffer, state.guiPipelineLayout,
 		VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
@@ -12945,14 +12986,19 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 			hardwareSkinned ? weightResource->buffer : VK_NULL_HANDLE,
 			weightOffset,
 			indexResource->buffer, indexCacheBlock->offset );
-		if ( surface->space->weaponDepthHack && !currentRenderCopied &&
+		// the raster light block will run, and take its own snapshot
+		const bool lightSnapshot = !rasterLightingDone && view->viewLights != NULL &&
+			!R_RayTracingIsInitialized() &&
+			state->worldInteractionUnshadowedPipeline != VK_NULL_HANDLE;
+		if ( surface->space->weaponDepthHack && !currentRenderCopied && !lightSnapshot &&
 			CopyCurrentRender( *state ) ) {
 			// Refraction is sorted after ordinary opaque surfaces, including the
 			// first-person model.  Snapshot at the boundary before weapon-depth-hack
 			// geometry so the gun draws normally in front of the finished water but
-			// is not baked into the distorted scene texture.  The raster light
-			// block runs after the gun and snapshots the unlit scene, so on a
-			// device without ray queries refraction re-copies with the gun in.
+			// is not baked into the distorted scene texture.  Not where the raster
+			// light block follows: it snapshots the unlit scene over this one, so
+			// refraction re-copies with the gun in, and this copy would only cost a
+			// restart of the rendering (#475).
 			currentRenderCopied = true;
 		}
 		// Each material vertex program is compiled independently. Requiring the
@@ -13417,7 +13463,10 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 		state->currentRenderResource.sampler == VK_NULL_HANDLE ) {
 		return false;
 	}
-	if ( !EnsureGlowBuffers( *state ) || !CopyCurrentRender( *state ) ) {
+	// The blurs follow the copy, so the rendering stays ended: to restart it for them
+	// to end it again loads, stores and resolves the whole screen, which took about half
+	// a millisecond with 4x MSAA on an Apple M1 Max (#475).
+	if ( !EnsureGlowBuffers( *state ) || !CopyCurrentRender( *state, false ) ) {
 		return false;
 	}
 	sdVulkanFrame& frame = state->frames[ state->frameIndex ];
@@ -13436,7 +13485,6 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 		screenWidth, screenHeight, 0.0f, 0.0f,
 		0.0f, r_vkGlowDebug.GetBool() ? 1.0f : 0.0f, 0.0f, 0.0f
 	};
-	state->CmdEndRendering( frame.commandBuffer );
 	// downsample_glare
 	DrawGlowBufferPass( *state, frame.commandBuffer, 1, state->glowDescriptorSets[ 0 ],
 		pushConstants, 24 );
@@ -13451,7 +13499,9 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 	pushConstants[ 19 ] = 1.0f;
 	DrawGlowBufferPass( *state, frame.commandBuffer, 1, state->glowDescriptorSets[ 2 ],
 		pushConstants, 24 );
-	// the glow, back on the swapchain image (colour and depth as the frame left them)
+	// The glow, back on the swapchain image.  It covers the colour, and what follows is the
+	// GUI, which has no depth test, and any view drawn over it, which should not be hidden
+	// by the scene's depth.
 	VkMemoryBarrier2 attachmentBarrier;
 	memset( &attachmentBarrier, 0, sizeof( attachmentBarrier ) );
 	attachmentBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
@@ -13469,7 +13519,7 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 	dependencyInfo.memoryBarrierCount = 1;
 	dependencyInfo.pMemoryBarriers = &attachmentBarrier;
 	state->CmdPipelineBarrier2( frame.commandBuffer, &dependencyInfo );
-	BeginSwapchainRendering( *state, frame.commandBuffer );
+	BeginSwapchainRendering( *state, frame.commandBuffer, true );
 	pushConstants[ 12 ] = screenWidth;
 	pushConstants[ 13 ] = screenHeight;
 	pushConstants[ 14 ] = screenWidth;
@@ -13482,14 +13532,15 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 	return true;
 }
 
-// a GUI triangle fan through pipeline, with descriptorSets bound from set 0;
-// vertexSize is that pipeline's vertex stride
+// a GUI triangle fan, drawn as the triangle list it stands for, through pipeline, with
+// descriptorSets bound from set 0; vertexSize is that pipeline's vertex stride
 bool DrawGuiFanVertices( sdVulkanBackendState& state, VkPipeline pipeline,
 	VkPipelineLayout layout, const VkDescriptorSet* descriptorSets, int descriptorSetCount,
 	const void* vertices, size_t vertexSize, int vertexCount, const float* color,
 	bool makeAlpha ) {
 	sdVulkanFrame& frame = state.frames[ state.frameIndex ];
-	const VkDeviceSize vertexBytes = static_cast< VkDeviceSize >( vertexCount ) * vertexSize;
+	const int listCount = ( vertexCount - 2 ) * 3;
+	const VkDeviceSize vertexBytes = static_cast< VkDeviceSize >( listCount ) * vertexSize;
 	const VkDeviceSize vertexOffset = ( frame.guiVertexOffset + 15 ) & ~15ULL;
 	if ( vertexOffset + vertexBytes > VULKAN_GUI_VERTEX_BYTES ) {
 		if ( !frame.guiVertexOverflowWarned ) {
@@ -13499,8 +13550,13 @@ bool DrawGuiFanVertices( sdVulkanBackendState& state, VkPipeline pipeline,
 		}
 		return false;
 	}
-	memcpy( static_cast< byte* >( frame.guiVertexMapped ) + vertexOffset,
-		vertices, static_cast< size_t >( vertexBytes ) );
+	const byte* fan = static_cast< const byte* >( vertices );
+	byte* list = static_cast< byte* >( frame.guiVertexMapped ) + vertexOffset;
+	for ( int i = 1; i < vertexCount - 1; ++i ) {
+		memcpy( list, fan, vertexSize );
+		memcpy( list + vertexSize, fan + i * vertexSize, vertexSize * 2 );
+		list += vertexSize * 3;
+	}
 	frame.guiVertexOffset = vertexOffset + vertexBytes;
 
 	VkViewport viewport;
@@ -13522,7 +13578,7 @@ bool DrawGuiFanVertices( sdVulkanBackendState& state, VkPipeline pipeline,
 		descriptorSets, 0, NULL );
 	// the third vec4 selects retail's trivialMakeAlpha* fragment program
 	float pushConstants[ 12 ] = {
-		2.0f / 640.0f, -2.0f / 480.0f, -1.0f, 1.0f,
+		2.0f / GuiScreenWidth(), -2.0f / SCREEN_HEIGHT, -1.0f, 1.0f,
 		1.0f, 1.0f, 1.0f, 1.0f,
 		makeAlpha ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f
 	};
@@ -13534,7 +13590,7 @@ bool DrawGuiFanVertices( sdVulkanBackendState& state, VkPipeline pipeline,
 		sizeof( pushConstants ), pushConstants );
 	state.CmdBindVertexBuffers( frame.commandBuffer, 0, 1,
 		&frame.guiVertexBuffer, &vertexOffset );
-	state.CmdDraw( frame.commandBuffer, vertexCount, 1, 0, 0 );
+	state.CmdDraw( frame.commandBuffer, listCount, 1, 0, 0 );
 	state.guiDrawCalls++;
 	return true;
 }
