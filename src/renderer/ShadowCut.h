@@ -175,4 +175,153 @@ private:
 	std::vector< float >		cells;
 };
 
+/*
+====================
+ShadowScreen
+
+How much of the screen, from 0 to 1, a box's shadow volume covers, and how much the shape at
+its end does.  That is what there is to fill, whatever may hide it.
+====================
+*/
+class ShadowScreen {
+public:
+	struct share_t { float volume, end; };
+
+	// light is where it is, or the direction to it.  The shadow ends at endZ, or goes on if
+	// that is far below any map.  worldToClip turns x, y, z to x m[ 0 ] + y m[ 4 ] + z m[ 8 ] +
+	// m[ 12 ] and so on, as the renderer's matrixes do.
+	static share_t Share( const float mins[ 3 ], const float maxs[ 3 ], const float light[ 3 ], bool parallel,
+		float endZ, const float worldToClip[ 16 ] ) {
+		const double ENDLESS = 262144.0;	// past the far side of any map
+		clip_t corners[ 16 ];	// the box's, then where the shadow takes them
+		for ( int i = 0; i < 8; ++i ) {
+			const double corner[ 3 ] = { i & 1 ? maxs[ 0 ] : mins[ 0 ], i & 2 ? maxs[ 1 ] : mins[ 1 ], i & 4 ? maxs[ 2 ] : mins[ 2 ] };
+			double away[ 3 ];
+			double length = 0.0;
+			for ( int axis = 0; axis < 3; ++axis ) {
+				away[ axis ] = parallel ? -light[ axis ] : corner[ axis ] - light[ axis ];
+				length += away[ axis ] * away[ axis ];
+			}
+			length = std::sqrt( std::max( length, 1e-12 ) );
+			double distance = ENDLESS;
+			if ( away[ 2 ] < 0.0 ) {
+				distance = std::min( std::max( corner[ 2 ] - endZ, 0.0 ) * length / -away[ 2 ], ENDLESS );
+			}
+			double end[ 3 ];
+			for ( int axis = 0; axis < 3; ++axis ) {
+				end[ axis ] = corner[ axis ] + away[ axis ] / length * distance;
+			}
+			corners[ i ] = Clip( corner, worldToClip );
+			corners[ i + 8 ] = Clip( end, worldToClip );
+		}
+		// The outline goes round the corners in front of the eye, and the points where an edge
+		// between two corners passes it.
+		points_t volume, end;
+		volume.num = end.num = 0;
+		for ( int i = 0; i < 8; ++i ) {
+			Add( corners[ i ], volume );
+			Add( corners[ i + 8 ], end );
+			AddCrossing( corners[ i ], corners[ i + 8 ], volume );
+			for ( int bit = 1; bit < 8; bit <<= 1 ) {
+				if ( ( i & bit ) == 0 ) {
+					AddCrossing( corners[ i ], corners[ i | bit ], volume );
+					AddCrossing( corners[ i + 8 ], corners[ ( i | bit ) + 8 ], end );
+				}
+			}
+		}
+		for ( int i = 0; i < end.num; ++i ) {
+			volume.point[ volume.num++ ] = end.point[ i ];
+		}
+		share_t share;
+		share.end = Covered( end );
+		share.volume = Covered( volume );
+		return share;
+	}
+
+private:
+	struct clip_t { double x, y, w; };
+	struct point_t { double x, y; };
+	// at most 16 corners and 32 edges that cross; as an outline, one more for each side of the
+	// screen that it crosses
+	struct points_t { point_t point[ 64 ]; int num; };
+
+	static constexpr double NEAREST = 1.0;	// what w is at the eye's nearest point
+
+	static clip_t Clip( const double point[ 3 ], const float m[ 16 ] ) {
+		clip_t clip;
+		clip.x = point[ 0 ] * m[ 0 ] + point[ 1 ] * m[ 4 ] + point[ 2 ] * m[ 8 ] + m[ 12 ];
+		clip.y = point[ 0 ] * m[ 1 ] + point[ 1 ] * m[ 5 ] + point[ 2 ] * m[ 9 ] + m[ 13 ];
+		clip.w = point[ 0 ] * m[ 3 ] + point[ 1 ] * m[ 7 ] + point[ 2 ] * m[ 11 ] + m[ 15 ];
+		return clip;
+	}
+
+	static void Add( const clip_t& a, points_t& points ) {
+		if ( a.w >= NEAREST ) {
+			points.point[ points.num++ ] = { a.x / a.w, a.y / a.w };
+		}
+	}
+
+	static void AddCrossing( const clip_t& a, const clip_t& b, points_t& points ) {
+		if ( ( a.w >= NEAREST ) != ( b.w >= NEAREST ) ) {
+			const double t = ( NEAREST - a.w ) / ( b.w - a.w );
+			points.point[ points.num++ ] = { ( a.x + ( b.x - a.x ) * t ) / NEAREST, ( a.y + ( b.y - a.y ) * t ) / NEAREST };
+		}
+	}
+
+	static double Cross( const point_t& from, const point_t& a, const point_t& b ) {
+		return ( a.x - from.x ) * ( b.y - from.y ) - ( a.y - from.y ) * ( b.x - from.x );
+	}
+
+	// how much of the screen, which is from -1 to 1 both ways, is inside the points' outline
+	static float Covered( points_t& points ) {
+		if ( points.num < 3 ) {
+			return 0.0f;
+		}
+		std::sort( points.point, points.point + points.num, []( const point_t& a, const point_t& b ) {
+			return a.x < b.x || ( a.x == b.x && a.y < b.y ); } );
+		// the lower side of the outline from left to right, then the upper one back
+		points_t outline;
+		outline.num = 0;
+		for ( int side = 0; side < 2; ++side ) {
+			const int start = outline.num;
+			for ( int i = 0; i < points.num; ++i ) {
+				const point_t& point = points.point[ side == 0 ? i : points.num - 1 - i ];
+				while ( outline.num >= start + 2 && Cross( outline.point[ outline.num - 2 ], outline.point[ outline.num - 1 ], point ) <= 0.0 ) {
+					outline.num--;
+				}
+				outline.point[ outline.num++ ] = point;
+			}
+			outline.num--;	// the other side starts with it
+		}
+		for ( int edge = 0; edge < 4; ++edge ) {
+			points_t inside;
+			inside.num = 0;
+			for ( int i = 0; i < outline.num; ++i ) {
+				const point_t& a = outline.point[ i ];
+				const point_t& b = outline.point[ ( i + 1 ) % outline.num ];
+				const double depthA = Depth( a, edge ), depthB = Depth( b, edge );
+				if ( depthA >= 0.0 ) {
+					inside.point[ inside.num++ ] = a;
+				}
+				if ( ( depthA >= 0.0 ) != ( depthB >= 0.0 ) ) {
+					const double t = depthA / ( depthA - depthB );
+					inside.point[ inside.num++ ] = { a.x + ( b.x - a.x ) * t, a.y + ( b.y - a.y ) * t };
+				}
+			}
+			outline = inside;
+		}
+		double area = 0.0;
+		for ( int i = 2; i < outline.num; ++i ) {
+			area += Cross( outline.point[ 0 ], outline.point[ i - 1 ], outline.point[ i ] ) * 0.5;
+		}
+		return static_cast< float >( area * 0.25 );
+	}
+
+	// how far inside an edge of the screen a point is
+	static double Depth( const point_t& point, int edge ) {
+		const double along = edge < 2 ? point.x : point.y;
+		return edge & 1 ? 1.0 - along : 1.0 + along;
+	}
+};
+
 #endif /* !__RENDERER_SHADOWCUT_H__ */

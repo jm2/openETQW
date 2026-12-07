@@ -2712,11 +2712,15 @@ namespace {
 				( light->localShadows == NULL && light->globalShadows == NULL ) ) {
 			return;
 		}
-		if ( IsParallelLight( light ) ) {
-			shadowCutMap.BeginParallel( ( -light->globalLightDirection ).ToFloatPtr() );
+		const bool parallel = IsParallelLight( light );
+		const idVec3 lightVector = parallel ? -light->globalLightDirection : light->globalLightOrigin;
+		if ( parallel ) {
+			shadowCutMap.BeginParallel( lightVector.ToFloatPtr() );
 		} else {
-			shadowCutMap.Begin( light->globalLightOrigin.ToFloatPtr() );
+			shadowCutMap.Begin( lightVector.ToFloatPtr() );
 		}
+		float worldToClip[ 16 ];
+		R_MultMatrix( view->worldSpace.modelViewMatrix, view->projectionMatrix, worldToClip );
 		// the eye, with room for the near plane
 		const idVec3 room( 64.0f, 64.0f, 64.0f );
 		const idVec3 eyeMins = view->renderView.vieworg - room;
@@ -2739,15 +2743,21 @@ namespace {
 						!shadowCutMap.LowestInShadow( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(), lowest ) ) {
 					continue;
 				}
-				// An animated model's rear cap is half its triangles, one over another, so a deep
-				// cut costs more than it saves.  (Uncut, they all meet at one point on the screen.)
-				const renderEntity_t* entity = shadow->space->entityDef;
-				if ( entity != NULL && entity->hModel != NULL && entity->hModel->IsDynamicModel() != DM_STATIC &&
-						world[ 0 ].z - lowest > 512.0f ) {
-					continue;
-				}
 				// with nothing lit in it, it can end at its caster
-				shadow->shadowCut = Min( lowest, world[ 0 ].z ) - 16.0f;
+				const float cut = Min( lowest, world[ 0 ].z ) - 16.0f;
+				// An animated model's rear cap is half its triangles, one over another, and uncut
+				// they all meet at one point on the screen: the cut has to save more than that.
+				const renderEntity_t* entity = shadow->space->entityDef;
+				if ( entity != NULL && entity->hModel != NULL && entity->hModel->IsDynamicModel() != DM_STATIC ) {
+					const ShadowScreen::share_t ends = ShadowScreen::Share( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(),
+						lightVector.ToFloatPtr(), parallel, cut, worldToClip );
+					const ShadowScreen::share_t endless = ShadowScreen::Share( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(),
+						lightVector.ToFloatPtr(), parallel, -idMath::INFINITY, worldToClip );
+					if ( ends.volume + ends.end >= endless.volume ) {
+						continue;
+					}
+				}
+				shadow->shadowCut = cut;
 				shadow->dsFlags |= DSF_SHADOW_CUT;
 				shadowVolumeStats.cut++;
 			}

@@ -4,12 +4,14 @@
 openETQW Asset-Free Test Harness: ShadowCutTest.cpp
 ShadowCutMap (src/renderer/ShadowCut.h, #475): no lit point in a caster's
 shadow may be below the z it gives the caster, whatever the boxes and the
-light; and it must not simply give the lowest of everything.
+light; and it must not simply give the lowest of everything.  ShadowScreen:
+how much of the screen a shadow covers.
 ===========================================================================
 */
 
 #include "ShadowCut.h"
 
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <random>
@@ -120,6 +122,55 @@ int main() {
 		}
 	}
 	Expect( inShadow > 1000, "the random worlds have shadowed points" );
+
+	// ShadowScreen: an eye at 0, 0, 0 looking along +x, z up, 90 degrees across and down
+	{
+		const float view[ 16 ] = { 0, 0, 1, 1,  -1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 0, 0 };
+		const float above[ 3 ] = { 0, 0, 1 };
+		const float none = -std::numeric_limits< float >::infinity();
+		auto share = [&]( const box_t& box, const float* light, bool parallel, float endZ ) {
+			return ShadowScreen::Share( box.mins, box.maxs, light, parallel, endZ, view ); };
+		auto near = []( float a, float b ) { return std::fabs( a - b ) < 1e-4f; };
+		// 20 by 20 at 100 units away: a tenth of the screen across, and down
+		const box_t flat = { { 100, -10, -10 }, { 100, 10, 10 } };
+		ShadowScreen::share_t s = share( flat, above, true, 20.0f );
+		Expect( near( s.volume, 0.01f ) && near( s.end, 0.01f ), "a box whose shadow has no length" );
+		s = share( flat, above, true, -50.0f );
+		Expect( near( s.volume, 0.1f * 0.3f ) && near( s.end, 0.0f ), "a shadow straight down, its end edge-on" );
+		s = share( flat, above, true, none );
+		Expect( near( s.volume, 0.1f * 0.55f ) && near( s.end, 0.0f ), "an endless shadow goes off the screen" );
+		// as far below a line as its lamp is above, the shadow is twice as wide
+		const box_t line = { { 100, -10, 0 }, { 100, 10, 0 } };
+		const float lamp[ 3 ] = { 100, 0, 50 };
+		s = share( line, lamp, false, -50.0f );
+		Expect( near( s.volume, ( 0.2f + 0.4f ) / 2 * 0.5f / 4 ), "a lamp's shadow widens" );
+		const box_t behind = { { -300, -10, -10 }, { -100, 10, 10 } };
+		s = share( behind, above, true, none );
+		Expect( s.volume == 0.0f && s.end == 0.0f, "behind the eye" );
+		const box_t aside = { { 100, 500, -10 }, { 120, 600, 10 } };
+		s = share( aside, above, true, none );
+		Expect( near( s.volume, 0.0f ) && near( s.end, 0.0f ), "beside the screen" );
+		const box_t round = { { -50, -50, -50 }, { 50, 50, 50 } };
+		s = share( round, above, true, none );
+		Expect( near( s.volume, 1.0f ), "round the eye" );
+		// a longer shadow covers no less
+		for ( int i = 0; i < 2000; ++i ) {
+			box_t box;
+			for ( int axis = 0; axis < 3; ++axis ) {
+				box.mins[ axis ] = pick( -3000, 3000 );
+				box.maxs[ axis ] = box.mins[ axis ] + pick( 0, 600 );
+			}
+			const bool parallel = ( i & 1 ) != 0;
+			const float sun[ 3 ] = { pick( -1, 1 ), pick( -1, 1 ), pick( 0.1f, 1 ) };
+			const float high[ 3 ] = { sun[ 0 ] * 9000, sun[ 1 ] * 9000, sun[ 2 ] * 9000 + 6000 };
+			float last = 0.0f;
+			for ( const float depth : { 0.0f, 100.0f, 1000.0f, 10000.0f, std::numeric_limits< float >::infinity() } ) {
+				s = share( box, parallel ? sun : high, parallel, box.mins[ 2 ] - depth );
+				Expect( s.volume >= last - 1e-3f && s.volume <= 1.0001f && s.end <= s.volume + 1e-3f, "a longer shadow covers no less" );
+				last = s.volume;
+			}
+		}
+	}
 
 	if ( failures == 0 ) {
 		std::printf( "shadow-cut: all checks passed (%d shadowed points)\n", inShadow );
