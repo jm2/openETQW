@@ -5921,7 +5921,9 @@ bool CreateGuiResources( sdVulkanBackendState& state ) {
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly;
 	memset( &inputAssembly, 0, sizeof( inputAssembly ) );
 	inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
+	// a list, not a fan: Metal has no fans, so KosmicKrisp turns each fan draw into a
+	// list with a compute job, which for the HUD's 350 draws cost a third of the frame
+	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 	VkPipelineViewportStateCreateInfo viewportState;
 	memset( &viewportState, 0, sizeof( viewportState ) );
 	viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
@@ -13512,14 +13514,15 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 	return true;
 }
 
-// a GUI triangle fan through pipeline, with descriptorSets bound from set 0;
-// vertexSize is that pipeline's vertex stride
+// a GUI triangle fan, drawn as the triangle list it stands for, through pipeline, with
+// descriptorSets bound from set 0; vertexSize is that pipeline's vertex stride
 bool DrawGuiFanVertices( sdVulkanBackendState& state, VkPipeline pipeline,
 	VkPipelineLayout layout, const VkDescriptorSet* descriptorSets, int descriptorSetCount,
 	const void* vertices, size_t vertexSize, int vertexCount, const float* color,
 	bool makeAlpha ) {
 	sdVulkanFrame& frame = state.frames[ state.frameIndex ];
-	const VkDeviceSize vertexBytes = static_cast< VkDeviceSize >( vertexCount ) * vertexSize;
+	const int listCount = ( vertexCount - 2 ) * 3;
+	const VkDeviceSize vertexBytes = static_cast< VkDeviceSize >( listCount ) * vertexSize;
 	const VkDeviceSize vertexOffset = ( frame.guiVertexOffset + 15 ) & ~15ULL;
 	if ( vertexOffset + vertexBytes > VULKAN_GUI_VERTEX_BYTES ) {
 		if ( !frame.guiVertexOverflowWarned ) {
@@ -13529,8 +13532,13 @@ bool DrawGuiFanVertices( sdVulkanBackendState& state, VkPipeline pipeline,
 		}
 		return false;
 	}
-	memcpy( static_cast< byte* >( frame.guiVertexMapped ) + vertexOffset,
-		vertices, static_cast< size_t >( vertexBytes ) );
+	const byte* fan = static_cast< const byte* >( vertices );
+	byte* list = static_cast< byte* >( frame.guiVertexMapped ) + vertexOffset;
+	for ( int i = 1; i < vertexCount - 1; ++i ) {
+		memcpy( list, fan, vertexSize );
+		memcpy( list + vertexSize, fan + i * vertexSize, vertexSize * 2 );
+		list += vertexSize * 3;
+	}
 	frame.guiVertexOffset = vertexOffset + vertexBytes;
 
 	VkViewport viewport;
@@ -13564,7 +13572,7 @@ bool DrawGuiFanVertices( sdVulkanBackendState& state, VkPipeline pipeline,
 		sizeof( pushConstants ), pushConstants );
 	state.CmdBindVertexBuffers( frame.commandBuffer, 0, 1,
 		&frame.guiVertexBuffer, &vertexOffset );
-	state.CmdDraw( frame.commandBuffer, vertexCount, 1, 0, 0 );
+	state.CmdDraw( frame.commandBuffer, listCount, 1, 0, 0 );
 	state.guiDrawCalls++;
 	return true;
 }
