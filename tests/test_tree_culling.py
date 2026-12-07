@@ -125,6 +125,7 @@ def main() -> int:
             expect(False, str(e))
         finally:
             code = gfx.quit()
+            gfx.cleanup()
     expect(code == 0, f"the client exited {code}")
 
     if failures:
