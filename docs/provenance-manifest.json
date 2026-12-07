@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "totalFiles": 5666,
+  "totalFiles": 5667,
   "counts": {
     "SDK": 1070,
     "Doom3_GPL": 309,
@@ -9,7 +9,7 @@
     "Reconstruction_original": 394
   },
   "postSplitCounts": {
-    "Reconstruction_original": 382,
+    "Reconstruction_original": 383,
     "ThirdParty": 2,
     "Retail_asset": 4,
     "Doom3_GPL": 2,
@@ -49753,9 +49753,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "14a1b9d100f08b91c9c7609b1c33beac2f49bbfaa80863ad39210682dacafcb1",
-      "canonicalSha256": "14a1b9d100f08b91c9c7609b1c33beac2f49bbfaa80863ad39210682dacafcb1",
-      "bytes": 70127,
+      "rawSha256": "7355b757dedb15230293dd428bfa4a4f2a0362aaf54555e3a4af22ed11dfe8c2",
+      "canonicalSha256": "7355b757dedb15230293dd428bfa4a4f2a0362aaf54555e3a4af22ed11dfe8c2",
+      "bytes": 70604,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": "GPL-3.0-or-later"
@@ -50958,6 +50958,18 @@
       "bytes": 12895,
       "addedAfterSplit": true,
       "addedIn": "a3d573eba03c8a3255744680b12c4cef065812c8",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/test_tree_culling.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "199dcad634f60579588d8b44e8aa0c10ccec2e210c5d05b2f0d1676486d48aff",
+      "canonicalSha256": "199dcad634f60579588d8b44e8aa0c10ccec2e210c5d05b2f0d1676486d48aff",
+      "bytes": 5548,
+      "addedAfterSplit": true,
+      "addedIn": "b2a788766e5363b891ece1cc3e2c324999795235",
       "spdx": "GPL-3.0-or-later"
     },
     {
