@@ -3608,8 +3608,13 @@ void R_CommitAmbientDrawsurf( viewEntity_s* space,
 	// Allocations, cache residency, shader evaluation, and list insertion stay
 	// on the render thread.  Workers only decide which immutable candidates are
 	// visible.
+	// A stuff snapshot is drawn unchanged until the view moves far enough, so it
+	// keeps vertex caches in device memory.  It stays streamVertexCache for everything
+	// that must not cache what it derives from the geometry (shadows, ray tracing).
+	const bool stuffSnapshot = geometry->streamVertexCache && space->entityDef != NULL &&
+		R_IsStuffModel( space->entityDef->hModel );
 	const bool streamDynamicGeometry = R_UseVulkanBackend() &&
-		( geometry->deformedSurface || geometry->streamVertexCache );
+		( geometry->deformedSurface || ( geometry->streamVertexCache && !stuffSnapshot ) );
 	if ( ( streamDynamicVertices || streamDynamicGeometry ) &&
 		!geometry->hardwareSkinnedSurface &&
 		geometry->verts != NULL && geometry->numVerts > 0 ) {
