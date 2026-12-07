@@ -25,8 +25,8 @@ are that phase's draws (the engine runs one stdin line per frame, before it draw
   turn       the observer turns (+left)
   walk       the observer walks forward, then back (clientMove)
   peerwalk   the headless peer walks forward, then back
-An uncapped segment (com_maxFPS 0) measures the host's ceiling first. A negative
-control repeats turn and the observer's walk with g_unlock_updateAngles,
+Uncapped segments (com_maxFPS 0) measure the host's ceiling first: the still view's, and
+each direction's in a full turn (two turn phases). A negative control repeats turn and the observer's walk with g_unlock_updateAngles,
 g_unlock_updateViewpos and g_unlock_interpolateMoving off: the camera checks (A4, A5)
 must fail there, which shows they can (on a listen host since M5 step 7, which has the
 host call ClientUpdateView). The remote-player detector (A7) gets its proof
@@ -39,7 +39,10 @@ Checks (0.25 s dropped at each edge of a phase; a phase needs >= 20 draw pairs):
                when the cap is <= 0.9 x the ceiling (the pacer sets the rate). Above
                that the host sets the rate, and per docs/m5-plan.md decision D1 whether
                it was reached is reported (the lowest phase against min(cap, ceiling),
-               "reached" at 98%), not failed: no high-refresh hardware is part of testing
+               "reached" at 98%), not failed: no high-refresh hardware is part of testing.
+               The still view measures the ceiling, and the turn looks in directions that
+               can be slower: its lower bound covers those in which the uncapped turn ran
+               at least cap / 0.9 (with under 20 draw pairs in them it is only reported)
   A2 ticks     within each phase, game time advances 1.00 s per wall-clock second,
                +/- 0.05 plus one tick (33 ms) over the phase's length, and its steps
                between draws are one tick: no tick goes undrawn (where the cap is above
@@ -132,6 +135,7 @@ import argparse
 import math
 import os
 import re
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -166,6 +170,10 @@ ANG_EPS = 0.001       # degrees
 # host's remote players from presentation copies.)
 KNOWN_GAPS: dict[tuple[str, str], tuple] = {}
 MIN_PAIRS = 20
+# the uncapped turns (A1), named as the phases are: no '-'
+TURN_CALIBRATION = ("calibrateturn1", "calibrateturn2")
+TURN_SECTOR = 10.0          # degrees of yaw: one direction
+TURN_SECTOR_PAIRS = 5       # draw pairs that a direction's ceiling needs
 SPECTATE_ROUNDS = 10        # listen only: the viewer-change rounds (M5 step 7)
 SPECTATE_MIN_ROUNDS = 3     # rounds whose switch must land between ticks
 SPECTATE_HEIGHT = 600.0     # u above the peer that the host free-flies at
@@ -252,6 +260,35 @@ def rate(poses):
     if len(poses) < 2:
         return 0.0
     return (len(poses) - 1) * 1e6 / (poses[-1]["us"] - poses[0]["us"])
+
+
+def turn_sector(pose):
+    return int(pose["view"][4] % 360.0 // TURN_SECTOR)
+
+
+def turn_ceilings(turns):
+    """The uncapped rate in each direction (turn_sector) of the uncapped turns' draws. From
+    the median interval, so that one late frame does not lower it."""
+    sectors: dict[int, list[int]] = {}
+    for poses in turns:
+        for a, b in zip(poses, poses[1:]):
+            if abs(a["view"][4] - b["view"][4]) > ANG_EPS:  # the turn's own draws
+                sectors.setdefault(turn_sector(a), []).append(b["us"] - a["us"])
+    return {k: 1e6 / max(1.0, statistics.median(v)) for k, v in sectors.items() if len(v) >= TURN_SECTOR_PAIRS}
+
+
+def turn_rate(poses, cap, ceilings):
+    """(rate, pairs judged, pairs, could) for a turn. The rate is over the draw pairs judged:
+    those in the directions in which the host can reach the cap by the same rule as A1's, cap
+    <= 0.9 x the ceiling (a direction without a ceiling counts as one of them). could: what
+    the whole turn could run at, with each direction at its ceiling or the cap."""
+    pairs = list(zip(poses, poses[1:]))
+    judged = [b["us"] - a["us"] for a, b in pairs
+              if all(cap <= 0.9 * ceilings.get(turn_sector(p), math.inf) for p in (a, b))]
+    span = sum(b["us"] - a["us"] for a, b in pairs)
+    could = sum((b["us"] - a["us"]) * min(cap, ceilings.get(turn_sector(a), cap)) for a, b in pairs)
+    return (len(judged) * 1e6 / sum(judged) if judged and sum(judged) > 0 else 0.0,
+            len(judged), len(pairs), could / span if span > 0 else 0.0)
 
 
 def locked_check(poses, cap):
@@ -469,9 +506,10 @@ def peer_pose(p, slot):
     return (p["clients"].get(slot) or {}).get("pose")
 
 
-def evaluate(cap, ceiling, slot, p_still, p_turn, p_walk, p_peer, network=False):
+def evaluate(cap, ceiling, slot, p_still, p_turn, p_walk, p_peer, network=False, ceilings=None):
     """The A0-A9 results for one cap's phases. p_peer None: no remote player (devmap), so
-    no peerwalk phase, no A7/A7b and A0 checks the viewmodel only."""
+    no peerwalk phase, no A7/A7b and A0 checks the viewmodel only. ceilings: each
+    direction's, for A1's turn (turn_ceilings; None: the still view's ceiling for all)."""
     def peer(p):
         return peer_pose(p, slot) if p_peer is not None else None
     res = {}
@@ -495,9 +533,25 @@ def evaluate(cap, ceiling, slot, p_still, p_turn, p_walk, p_peer, network=False)
     worst = min(rates, key=rates.get)
     need = f"{0.98 * cap:.1f}..{1.03 * cap:.1f}" if paced else f"<= {1.03 * cap:.1f}"
     lo = 0.98 * cap if paced else 0.0
-    res["A1"] = {"ok": all(lo <= r <= 1.03 * cap for r in rates.values()),
+    # D1 for the turn: its lower bound covers the directions in which the host can reach the cap
+    judged_rate, judged, total, could = turn_rate(p_turn, cap, ceilings or {})
+    partial = paced and judged < total
+    low = dict(rates)
+    if partial:
+        del low["turn"]
+        if judged >= MIN_PAIRS:
+            low["turn"] = judged_rate
+    res["A1"] = {"ok": all(r <= 1.03 * cap for r in rates.values()) and all(r >= lo for r in low.values()),
                  "detail": ", ".join(f"{k} {r:.1f}" for k, r in rates.items())
                            + f" fps (cap {cap}, need {need}, ceiling {ceiling:.1f}; lowest: {worst})"}
+    if partial:
+        # the turn's share of "need", and what it ran there
+        res["A1"]["detail"] += (f"; turn judged in {judged} of {total} draw pairs: {judged_rate:.1f} fps" if judged >= MIN_PAIRS
+                                else "; turn not judged")
+        res["A1"]["limited"] = "part of the turn" if judged >= MIN_PAIRS else "the turn"
+        res["A1"]["report"] = (f"host-limited turn: for {total - judged} of its {total} draw pairs, cap {cap} is above 0.9 x the"
+                               f" ceiling in that direction (reported, not failed: D1); the whole turn ran {rates['turn']:.1f} fps"
+                               f" of the {could:.1f} it could")
     if not paced:
         # D1: the host, not the pacer, sets this rate; report how close it came to
         # what it could reach, min(cap, ceiling), as high-refresh-determinism does
@@ -618,13 +672,13 @@ def replay(path, mode, slot):
     """Evaluate a saved observer log."""
     lines = open(path, errors="replace").read().splitlines()
 
-    def seg(name, cap):
+    def seg(name, cap, edges=False):
         b = [i for i, ln in enumerate(lines) if ln.strip() == f"FP_BEGIN {name} {cap}"]
         e = [i for i, ln in enumerate(lines) if ln.strip() == f"FP_END {name} {cap}"]
         if not b or not e:
             return []
         poses = [p for ln in lines[b[0]:e[0]] if (p := parse_pose(ln))]
-        if len(poses) < 3:
+        if edges or len(poses) < 3:
             return poses
         t0, t1 = poses[0]["us"] + EDGE_S * 1e6, poses[-1]["us"] - EDGE_S * 1e6
         return [p for p in poses if t0 <= p["us"] <= t1]
@@ -633,12 +687,14 @@ def replay(path, mode, slot):
         # without a ceiling no cap can be judged paced or not
         print(f"[replay {mode}] FAIL: the uncapped calibration segment has fewer than 2 draws")
         return 1
+    # (none in a log from before the uncapped turns: the still view's ceiling then)
+    ceilings = turn_ceilings([seg(name, 0, edges=True) for name in TURN_CALIBRATION])
     caps = sorted({int(ln.split()[2]) for ln in lines if ln.startswith("FP_BEGIN still ")})
     results = {}
     for cap in caps:
         p_peer = None if mode == "devmap" else seg("peerwalk", cap)
         for check, res in evaluate(cap, ceiling, slot, seg("still", cap), seg("turn", cap), seg("walk", cap), p_peer,
-                                   network=mode == "join").items():
+                                   network=mode == "join", ceilings=ceilings).items():
             results[(cap, check)] = res
     print(f"[replay {mode}] uncapped: {ceiling:.1f} fps")
     failures = judge(mode, results)
@@ -744,7 +800,7 @@ def main(argv):
     results = {}   # (cap, check) -> (ok, detail)
     failures = []
 
-    def phase(name, cap, drive, seconds):
+    def phase(name, cap, drive, seconds, edges=False):
         begin = obs.mark()
         obs.send(f"echo FP_BEGIN {name} {cap}")
         drive(seconds)
@@ -752,7 +808,7 @@ def main(argv):
         end_hit = obs.wait_for(lambda s: s.strip() == f"FP_END {name} {cap}", 10.0, begin)
         if not end_hit:
             raise Failed(f"the observer never echoed the end of phase {name} at cap {cap}")
-        return phase_poses(obs, begin, end_hit[0])
+        return (phase_poses_raw if edges else phase_poses)(obs, begin, end_hit[0])
 
     def still(seconds):
         time.sleep(seconds)
@@ -817,7 +873,11 @@ def main(argv):
         ceiling = rate(phase("calibrate", 0, still, args.phase_seconds))
         if ceiling <= 0:
             raise Failed("the uncapped calibration phase drew fewer than 2 frames: no ceiling to judge the caps against")
-        print(f"[{mode}] uncapped: {ceiling:.1f} fps")
+        # and in each direction: two turns make a full one, so that each is measured and the
+        # walks keep their lanes
+        ceilings = turn_ceilings([phase(name, 0, turn, args.phase_seconds, edges=True) for name in TURN_CALIBRATION])
+        print(f"[{mode}] uncapped: {ceiling:.1f} fps"
+              + (f"; in a full turn {min(ceilings.values()):.1f} to {max(ceilings.values()):.1f}" if ceilings else ""))
 
         for cap in caps:
             obs.send(f"set com_maxFPS {cap}")
@@ -826,7 +886,8 @@ def main(argv):
             p_turn = phase("turn", cap, turn, args.phase_seconds)
             p_walk = phase("walk", cap, walk_proc(obs), args.phase_seconds)
             p_peer = phase("peerwalk", cap, walk_proc(peer), args.phase_seconds) if peer is not None else None
-            for check, res in evaluate(cap, ceiling, slot, p_still, p_turn, p_walk, p_peer, network=mode == "join").items():
+            for check, res in evaluate(cap, ceiling, slot, p_still, p_turn, p_walk, p_peer, network=mode == "join",
+                                       ceilings=ceilings).items():
                 results[(cap, check)] = res
 
         # negative control: with the unlock updates off, the change-every-frame checks must fail
@@ -962,7 +1023,8 @@ def main(argv):
         for f in failures:
             print(f"  - {f}")
         return 1
-    limited = [f"cap {cap} {check}" for (cap, check), r in sorted(results.items()) if "host-limited" in r.get("report", "")]
+    limited = [f"cap {cap} {check}" + (f" ({r['limited']})" if "limited" in r else "")
+               for (cap, check), r in sorted(results.items()) if "host-limited" in r.get("report", "")]
     print(f"\nPASS: every {mode} check matched the expected state (known gaps: "
           f"{', '.join(sorted(c for m, c in KNOWN_GAPS if m == mode)) or 'none'})"
           + (f"; host-limited, reported not judged (D1): {', '.join(limited)}" if limited else ""))

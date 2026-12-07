@@ -6,6 +6,9 @@
 #define __RENDERWORLD_LOCAL_H__
 
 #include "RenderWorld.h"
+#include "PortalFlood.h"
+
+#include <unordered_map>
 
 extern glconfig_t glConfig;
 
@@ -21,6 +24,15 @@ struct portalAreaState_t {
 	portalAreaState_t() : portalFlags( 0 ), ambientCubeMap( NULL ) {}
 	int portalFlags;
 	const sdDeclAmbientCubeMap* ambientCubeMap;
+};
+
+// A shadow volume of the sun's from the map (#485): the world's, or a static entity's.
+struct bakedShadow_t {
+	int				sun;		// renderLight_t::mapId
+	int				entity;		// renderEntity_t::mapId, or 0 for the world
+	idVec3			direction;	// the sun's rays'
+	idBounds		bounds;
+	srfTriangles_t*	volume;		// in world space
 };
 
 struct bseEffectState_t;
@@ -134,6 +146,7 @@ public:
 	bool ParseNodes_Binary( idFile* file );
 	bool ParseInterAreaPortals_Binary( idFile* file );
 	bool ParseMegatextureInfo_Binary( idFile* file );
+	bool ParseShadowModel_Binary( idFile* file );
 
 	// Back-end view access.  The retail front end handed drawSurf/viewLight
 	// chains to draw_common.cpp; these narrow accessors preserve ownership of
@@ -148,6 +161,26 @@ public:
 	renderLight_t* BackendLightDef( int index ) const { return lightDefs[ index ]; }
 	int BackendNumOcclusionTests() const { return occlusionTests.Num(); }
 	const occlusionTest_t* BackendOcclusionTest( int index ) const { return occlusionTests[ index ]; }
+	// Which areas a view sees through the map's portals (#483).  Without a flood, all of
+	// them: BackendSeeAllAreas undoes one.
+	void BackendFloodPortals( const idVec3& eye, int numPlanes, const idPlane* planes );
+	void BackendSeeAllAreas() { viewSight.SeeAll(); }
+	// whether something in a world-space box may be visible
+	bool BackendBoxVisible( const idBounds& bounds ) const;
+	// the area a world model is all of, or -1; and whether some of it may be visible
+	static int BackendWorldModelArea( const idRenderModel* model );
+	bool BackendWorldModelVisible( idRenderModel* model ) const;
+	// The sun only reaches the areas outdoors: those connected to the one its origin (the
+	// atmosphere entity's) is in, other than through a PORTAL_OUTSIDE portal (#482).
+	void BackendSetSun( const idVec3& origin );
+	bool BackendSunInArea( int area ) const;
+	bool BackendSunInBox( const idBounds& bounds ) const;
+	// the map's baked shadows
+	int BackendNumBakedShadows() const { return bakedShadows.Num(); }
+	const bakedShadow_t& BackendBakedShadow( int index ) const { return bakedShadows[ index ]; }
+	// The first of a sun's for an entity (0 for the world), or -1; then each one's next.
+	int BackendFindBakedShadow( int sun, int entity ) const;
+	int BackendNextBakedShadow( int index ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMap() const { return ambientCubeMap; }
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForArea( int areaNum ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForModel( idRenderModel* model ) const;
@@ -159,6 +192,7 @@ private:
 	friend class idMegaTexture;
 
 	void Clear();
+	void ClearBakedShadows();
 	void ClearTrace( modelTrace_t &trace, const idVec3 &end ) const;
 
 	idStr mapName;
@@ -177,6 +211,13 @@ private:
 	const sdDeclAmbientCubeMap* ambientCubeMap;
 	idList< portalAreaState_t > portalAreas;
 	idList< areaNode_t > areaNodes;
+	idList< bakedShadow_t > bakedShadows;
+	std::unordered_map< unsigned long long, int > bakedShadowHeads;	// by sun and entity
+	std::vector< int > bakedShadowNext;
+	PortalFlood portalFlood;
+	PortalFlood::Sight viewSight;
+	int sunArea;						// -1: the sun is everywhere
+	std::vector< char > outsideAreas;	// from there
 	const sdDeclAtmosphere* atmosphere;
 	idDemoFile* writeDemo;
 	idBounds megaTextureBounds;

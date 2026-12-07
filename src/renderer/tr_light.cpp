@@ -1633,17 +1633,25 @@ void R_RemoveUnecessaryViewLights( void ) {
 
 #include <algorithm>
 #include <unordered_map>
+#include <vector>
 #include "Model.h"
 #include "Model_Stuff.h"
+#include "ShadowCut.h"
 #include "VertexCache.h"
 #include "../decllib/declTypeHolder.h"
 #include "../decllib/declImposter.h"
 #include "../libs/qglLib/qgl.h"
 #include "draw_raytracing.h"
 
+void R_AxisToModelMatrix( const idMat3& axis, const idVec3& origin, float* const modelMatrix );
+void R_MultMatrix( const float* a, const float* b, float* output );
+bool R_PoseSkinnedSurface( const idRenderModel* model, const srfTriangles_t* snapshot, idList< idDrawVert >& posed );
 extern idCVar r_megaDrawMethod;
+extern idCVar r_useShadowFastParallel;
 extern idCVar r_skipWaterFogLights;
 extern idCVar r_useMaxVisDist;
+static idCVar r_usePortals( "r_usePortals", "1", CVAR_RENDERER | CVAR_BOOL,
+	"1 = use portals to perform area culling, otherwise draw everything" );
 extern idCVar com_gpuSpec;
 extern idCVar r_znear;
 
@@ -1679,6 +1687,10 @@ namespace {
 	idList< drawSurf_s* > frontEndDrawSurfaces;
 	idList< float* > frontEndRegisters;
 	idList< drawSurf_s* > sortedDrawSurfaces;
+	// Surfaces in view that only cast shadows (#480): a material with forceShadows and no
+	// stages (textures/common/shadow and its kin). Retail's models carry one or more as a
+	// simpler stand-in for the visible mesh, which casts nothing itself. Never drawn.
+	idList< drawSurf_s* > frontEndShadowSurfaces;
 	idList< glIndex_t > frontEndInteractionIndexes;
 	idList< interactionGeometryRecord_t > frontEndInteractionGeometry;
 	idList< imposterCardGeometryRecord_t > frontEndImposterGeometry;
@@ -1738,7 +1750,9 @@ namespace {
 		unsigned long long volumes;
 		unsigned long long indexes;
 		unsigned long long offView;		// volumes of casters the view culled (#128)
-	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0 };
+		unsigned long long cut;			// the sun's that end below everything lit in them (#475)
+		unsigned long long baked;		// the sun's from the map (#485)
+	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 	idList< idRenderModel* > frontEndDynamicModels;
 	struct ambientSurfaceCandidate_t {
 		viewEntity_s*			space;
@@ -2116,7 +2130,7 @@ namespace {
 	// (w = 0).  Until 2026-10-09 the surface's own triangles were drawn as its volume,
 	// which smeared them to infinity: the black shards of #124.
 	struct shadowVolumeCacheEntry_t {
-		idVec3					globalLightOrigin;
+		idVec4					localLight;			// LocalShadowLight's
 		idPlane					planes[ 6 ];
 		float					modelMatrix[ 16 ];
 		const idDrawVert*		verts;
@@ -2129,6 +2143,22 @@ namespace {
 		int						lastUsedFrame;
 	};
 	std::unordered_map< interactionCacheKey_t, shadowVolumeCacheEntry_t, interactionCacheKeyHash_t > shadowVolumeCache;
+	// What one surface adds to the sun's ShadowCutMap: world-space boxes around its parts,
+	// as a map's ground is in pieces thousands of units wide and high.  Kept as the
+	// interactions are.
+	struct shadowReceiverCacheEntry_t {
+		float					modelMatrix[ 16 ];
+		const idDrawVert*		verts;
+		const glIndex_t*		indexes;
+		int						numVerts;
+		int						numIndexes;
+		idList< idBounds >		boxes;
+		int						lastUsedFrame;
+	};
+	std::unordered_map< interactionCacheKey_t, shadowReceiverCacheEntry_t, interactionCacheKeyHash_t > shadowReceiverCache;
+	ShadowCutMap shadowCutMap;
+	idCVar r_vkShadowCut( "r_vkShadowCut", "1", CVAR_RENDERER | CVAR_BOOL,
+		"end each of the sun's shadow volumes below everything lit in it; 0 draws them to infinity" );
 	idList< byte > shadowVolumeFacing;
 	idList< byte > shadowVolumeCullBits;
 
@@ -2229,13 +2259,37 @@ namespace {
 		return &entry.edges;
 	}
 
+	// A parallel light (the sun) shines along globalLightDirection, and the back ends
+	// project its volumes that way.  globalLightOrigin, 100000 units towards it from the
+	// light's place on the map, is several degrees off for a surface far from there (#477).
+	// With r_useShadowFastParallel 0, OpenGL projects from there all the same.
+	bool IsParallelLight( const viewLight_s* light ) {
+		return light->lightDef != NULL && light->lightDef->flags.parallel &&
+			( R_UseVulkanBackend() || r_useShadowFastParallel.GetBool() );
+	}
+
+	// the light in a space: where it is, or for a parallel light (w = 0) the direction to it
+	idVec3 LocalShadowLight( const float modelMatrix[ 16 ], const viewLight_s* light, float& w ) {
+		if ( !IsParallelLight( light ) ) {
+			w = 1.0f;
+			return GlobalPointToLocal( modelMatrix, light->globalLightOrigin );
+		}
+		w = 0.0f;
+		const idVec3 direction = -light->globalLightDirection;
+		return idVec3(
+			direction.x * modelMatrix[ 0 ] + direction.y * modelMatrix[ 1 ] + direction.z * modelMatrix[ 2 ],
+			direction.x * modelMatrix[ 4 ] + direction.y * modelMatrix[ 5 ] + direction.z * modelMatrix[ 6 ],
+			direction.x * modelMatrix[ 8 ] + direction.y * modelMatrix[ 9 ] + direction.z * modelMatrix[ 10 ] );
+	}
+
 	// the volume's indexes, appended to frontEndInteractionIndexes; the number of
 	// silhouette indexes (before the caps) in numIndexesNoCaps; false if it casts none
 	bool BuildShadowVolume( const srfTriangles_t* tri, const float modelMatrix[ 16 ], const viewLight_s* light,
 		int& numIndexesNoCaps ) {
 		numIndexesNoCaps = 0;
 		const int numFaces = tri->numIndexes / 3;
-		const idVec3 localLightOrigin = GlobalPointToLocal( modelMatrix, light->globalLightOrigin );
+		float lightW;
+		const idVec3 localLight = LocalShadowLight( modelMatrix, light, lightW );
 
 		// faces with the light in front of them (or on them) cast no shadow; the extra
 		// entry is for dangling silhouette edges to reference.  The plane is
@@ -2247,7 +2301,7 @@ namespace {
 			const glIndex_t* triangle = tri->indexes + face * 3;
 			const idVec3& v0 = tri->verts[ triangle[ 0 ] ].xyz;
 			const idVec3 normal = ( tri->verts[ triangle[ 2 ] ].xyz - v0 ).Cross( tri->verts[ triangle[ 1 ] ].xyz - v0 );
-			facing[ face ] = normal * ( localLightOrigin - v0 ) >= 0.0f ? 1 : 0;
+			facing[ face ] = normal * ( localLight - v0 * lightW ) >= 0.0f ? 1 : 0;
 		}
 		facing[ numFaces ] = 1;
 
@@ -2287,7 +2341,9 @@ namespace {
 		}
 		if ( numShadowingFaces == 0 ) return false;
 
-		// the silhouette quads, wound by which side faces the light
+		// the silhouette quads, wound by which side faces the light.  Every triangle of
+		// the volume runs the other way round from Doom 3's: ETQW's back ends count the
+		// other face up (draw_shadow.cpp), and a shadow that counts down is lit (#477)
 		const idList< shadowSilEdge_t >& silEdges = *FindSilEdges( tri );
 		const int first = frontEndInteractionIndexes.Num();
 		frontEndInteractionIndexes.AssureSize( first + ( silEdges.Num() + numShadowingFaces ) * 6 );	// keeps the 64K growth step
@@ -2299,33 +2355,81 @@ namespace {
 			if ( !( f1 ^ f2 ) ) continue;
 			const int v1 = sil->v1 << 1;
 			const int v2 = sil->v2 << 1;
-			out[ 0 ] = static_cast< glIndex_t >( v1 );
+			out[ 0 ] = static_cast< glIndex_t >( v2 ^ f2 );
 			out[ 1 ] = static_cast< glIndex_t >( v2 ^ f1 );
-			out[ 2 ] = static_cast< glIndex_t >( v2 ^ f2 );
-			out[ 3 ] = static_cast< glIndex_t >( v1 ^ f2 );
+			out[ 2 ] = static_cast< glIndex_t >( v1 );
+			out[ 3 ] = static_cast< glIndex_t >( v2 ^ 1 );
 			out[ 4 ] = static_cast< glIndex_t >( v1 ^ f1 );
-			out[ 5 ] = static_cast< glIndex_t >( v2 ^ 1 );
+			out[ 5 ] = static_cast< glIndex_t >( v1 ^ f2 );
 			out += 6;
 		}
 		numIndexesNoCaps = static_cast< int >( out - ( frontEndInteractionIndexes.Begin() + first ) );
 
-		// the front cap on the surface and the rear cap at infinity
+		// the rear cap at infinity, then the front cap on the surface: a depth-pass volume
+		// that is cut (CutSunShadows) needs the rear one alone
+		glIndex_t* front = out + numShadowingFaces * 3;
 		for ( int face = 0; face < numFaces; ++face ) {
 			if ( facing[ face ] ) continue;
 			const glIndex_t* triangle = tri->indexes + face * 3;
 			const int i0 = triangle[ 0 ] << 1;
 			const int i1 = triangle[ 1 ] << 1;
 			const int i2 = triangle[ 2 ] << 1;
-			out[ 0 ] = static_cast< glIndex_t >( i2 );
-			out[ 1 ] = static_cast< glIndex_t >( i1 );
-			out[ 2 ] = static_cast< glIndex_t >( i0 );
-			out[ 3 ] = static_cast< glIndex_t >( i0 ^ 1 );
-			out[ 4 ] = static_cast< glIndex_t >( i1 ^ 1 );
-			out[ 5 ] = static_cast< glIndex_t >( i2 ^ 1 );
-			out += 6;
+			out[ 0 ] = static_cast< glIndex_t >( i2 ^ 1 );
+			out[ 1 ] = static_cast< glIndex_t >( i1 ^ 1 );
+			out[ 2 ] = static_cast< glIndex_t >( i0 ^ 1 );
+			front[ 0 ] = static_cast< glIndex_t >( i0 );
+			front[ 1 ] = static_cast< glIndex_t >( i1 );
+			front[ 2 ] = static_cast< glIndex_t >( i2 );
+			out += 3;
+			front += 3;
 		}
+		out = front;
 		frontEndInteractionIndexes.SetNum( static_cast< int >( out - frontEndInteractionIndexes.Begin() ), false );
 		return true;
+	}
+
+	// Both copies of each vertex, as the shadow vertex shader takes them
+	idList< shadowCache_t > shadowVertexScratch;
+	void FillShadowVertexScratch( const srfTriangles_t* tri ) {
+		shadowVertexScratch.SetNum( tri->numVerts * 2, false );
+		for ( int i = 0; i < tri->numVerts; ++i ) {
+			const idVec3& xyz = tri->verts[ i ].xyz;
+			shadowVertexScratch[ i * 2 + 0 ].xyz.Set( xyz.x, xyz.y, xyz.z, 1.0f );
+			shadowVertexScratch[ i * 2 + 1 ].xyz.Set( xyz.x, xyz.y, xyz.z, 0.0f );
+		}
+	}
+
+	// A surface whose vertexes move, as it is in this view: its shadow cache is a frame's,
+	// not its own.  A GPU-skinned surface's verts are the unposed mesh (the lit pass skins
+	// it), so it is posed here (#480).  Shared by the view's lights.
+	struct movingShadowSource_t {
+		srfTriangles_t		geometry;
+		idList< idDrawVert >	posed;
+		int					lastUsedFrame;
+		movingShadowSource_t() : lastUsedFrame( 0 ) {}
+	};
+	std::unordered_map< const srfTriangles_t*, movingShadowSource_t > movingShadowSources;
+
+	const srfTriangles_t* FindMovingShadowSource( const drawSurf_s* surface ) {
+		const srfTriangles_t* tri = surface->geo;
+		movingShadowSource_t& entry = movingShadowSources[ tri ];
+		if ( entry.lastUsedFrame != interactionCacheFrame ) {
+			entry.lastUsedFrame = interactionCacheFrame;
+			entry.geometry = *tri;
+			entry.geometry.shadowCache = NULL;
+			if ( tri->hardwareSkinnedSurface ) {
+				if ( surface->space->entityDef == NULL ||
+						!R_PoseSkinnedSurface( surface->space->entityDef->hModel, tri, entry.posed ) ) {
+					return NULL;
+				}
+				entry.geometry.verts = entry.posed.Begin();
+				entry.geometry.hardwareSkinnedSurface = false;
+			}
+			FillShadowVertexScratch( &entry.geometry );
+			entry.geometry.shadowCache = vertexCache.AllocFrameTemp( shadowVertexScratch.Begin(),
+				shadowVertexScratch.Num() * sizeof( shadowCache_t ) );
+		}
+		return entry.geometry.shadowCache != NULL ? &entry.geometry : NULL;
 	}
 
 	// The shadow geometry of one surface for one light, drawn with the source's shadow
@@ -2336,24 +2440,16 @@ namespace {
 				source->shadowVertexes != NULL ) {
 			return NULL;
 		}
-		// A GPU-skinned surface's verts are the unposed mesh (Model.cpp copies the source
-		// surface; the lit pass skins it on the GPU), and the shadow draw does not skin, so
-		// its volume would be the rest pose's.  No volume until shadows are skinned too
-		// (#129 review).
-		if ( source->hardwareSkinnedSurface ) {
-			return NULL;
-		}
 		// 16-bit indexes address both copies of every vertex
 		if ( sizeof( glIndex_t ) == 2 && source->numVerts * 2 > 0xffff ) return NULL;
-		if ( source->shadowCache == NULL ) {
-			idList< shadowCache_t > temp;
-			temp.SetNum( source->numVerts * 2 );
-			for ( int i = 0; i < source->numVerts; ++i ) {
-				const idVec3& xyz = source->verts[ i ].xyz;
-				temp[ i * 2 + 0 ].xyz.Set( xyz.x, xyz.y, xyz.z, 1.0f );
-				temp[ i * 2 + 1 ].xyz.Set( xyz.x, xyz.y, xyz.z, 0.0f );
-			}
-			vertexCache.Alloc( temp.Begin(), source->numVerts * 2 * sizeof( shadowCache_t ),
+		if ( source->hardwareSkinnedSurface || source->deformedSurface || source->deformedSurfaceInstance ||
+				source->streamVertexCache || ( surface->space->model != NULL &&
+				idStr::Icmp( surface->space->model->Name(), "_MD5_Snapshot_" ) == 0 ) ) {
+			source = FindMovingShadowSource( surface );
+			if ( source == NULL ) return NULL;
+		} else if ( source->shadowCache == NULL ) {
+			FillShadowVertexScratch( source );
+			vertexCache.Alloc( shadowVertexScratch.Begin(), shadowVertexScratch.Num() * sizeof( shadowCache_t ),
 				&const_cast< srfTriangles_t* >( source )->shadowCache );
 			if ( source->shadowCache == NULL ) return NULL;
 		}
@@ -2370,13 +2466,15 @@ namespace {
 		int numIndexesNoCaps = 0;
 		bool casts = false;
 		shadowVolumeCacheEntry_t* entry = NULL;
+		idVec4 localLight;
+		localLight.ToVec3() = LocalShadowLight( matrix, light, localLight.w );
 		if ( cacheable ) {
 			interactionCacheKey_t key = { source, light->lightDef, space->entityDef };
 			entry = &shadowVolumeCache[ key ];
 			const bool valid = entry->lastUsedFrame != 0 &&
 				entry->verts == source->verts && entry->indexes == source->indexes &&
 				entry->numVerts == source->numVerts && entry->numIndexes == source->numIndexes &&
-				entry->globalLightOrigin == light->globalLightOrigin &&
+				entry->localLight == localLight &&
 				memcmp( entry->modelMatrix, matrix, sizeof( entry->modelMatrix ) ) == 0 &&
 				memcmp( entry->planes, light->frustum, sizeof( entry->planes ) ) == 0;
 			entry->lastUsedFrame = interactionCacheFrame;
@@ -2394,7 +2492,7 @@ namespace {
 			shadowVolumeStats.built++;
 			casts = BuildShadowVolume( source, matrix, light, numIndexesNoCaps );
 			if ( entry != NULL ) {
-				entry->globalLightOrigin = light->globalLightOrigin;
+				entry->localLight = localLight;
 				memcpy( entry->planes, light->frustum, sizeof( entry->planes ) );
 				memcpy( entry->modelMatrix, matrix, sizeof( entry->modelMatrix ) );
 				entry->verts = source->verts;
@@ -2423,17 +2521,229 @@ namespace {
 		geometry->numIndexes = numIndexes;
 		geometry->numAllocedIndices = 0;
 		geometry->numShadowIndexesNoCaps = numIndexesNoCaps;
-		geometry->numShadowIndexesNoFrontCaps = numIndexes;	// the caps are not split (turbo volume)
+		geometry->numShadowIndexesNoFrontCaps = numIndexesNoCaps + ( numIndexes - numIndexesNoCaps ) / 2;
 		geometry->shadowCapPlaneBits = SHADOW_CAP_INFINITE;
 		if ( surface->material->Coverage() != MC_OPAQUE ) {
 			// seen through: its caps are always needed (idInteraction's rule)
 			geometry->numShadowIndexesNoCaps = numIndexes;
+			geometry->numShadowIndexesNoFrontCaps = numIndexes;
 		}
 		interactionGeometryRecord_t record;
 		record.geometry = geometry;
 		record.firstIndex = firstIndex;
 		frontEndInteractionGeometry.Append( record );
 		return geometry;
+	}
+
+	idVec3 LocalPointToWorld( const float modelMatrix[ 16 ], const idVec3& v ) {
+		return idVec3( modelMatrix[ 0 ] * v.x + modelMatrix[ 4 ] * v.y + modelMatrix[ 8 ] * v.z + modelMatrix[ 12 ],
+			modelMatrix[ 1 ] * v.x + modelMatrix[ 5 ] * v.y + modelMatrix[ 9 ] * v.z + modelMatrix[ 13 ],
+			modelMatrix[ 2 ] * v.x + modelMatrix[ 6 ] * v.y + modelMatrix[ 10 ] * v.z + modelMatrix[ 14 ] );
+	}
+
+	// A surface's own bounds; false if they are not known.
+	bool SurfaceLocalBounds( const srfTriangles_t* geo, idBounds& local ) {
+		local = geo->bounds;
+		if ( local.IsCleared() ) {
+			// an animated model's may have no bounds (#478); a GPU-skinned surface's verts are unposed
+			if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
+			local.Clear();
+			for ( int i = 0; i < geo->numVerts; ++i ) {
+				local.AddPoint( geo->verts[ i ].xyz );
+			}
+		}
+		return true;
+	}
+
+	// A world-space box around a surface that is not instanced; false if it is not known.
+	bool SurfaceWorldBounds( const srfTriangles_t* geo, const viewEntity_s* space, idBounds& world ) {
+		idBounds local;
+		if ( !SurfaceLocalBounds( geo, local ) ) return false;
+		world.Clear();
+		for ( int corner = 0; corner < 8; ++corner ) {
+			world.AddPoint( LocalPointToWorld( space->modelMatrix, idVec3( local[ corner & 1 ].x,
+				local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
+		}
+		return true;
+	}
+
+	// the world, or an entity with a model as its file has it
+	bool IsFileOrWorldModel( const viewEntity_s* space ) {
+		return space->model != NULL && space->model->IsDynamicModel() == DM_STATIC &&
+			( space->entityDef == NULL ? space->model->IsStaticWorldModel() :
+				( space->entityDef->hModel == space->model && space->model->IsReloadable() ) );
+	}
+
+	// A world-space box around a shadow volume's caster; false if it is not known.  The
+	// bounds of a model that moves need not hold its pose, so its vertexes are measured.
+	bool CasterWorldBounds( const drawSurf_s* shadow, idBounds& world ) {
+		const srfTriangles_t* geo = shadow->geo;
+		if ( IsFileOrWorldModel( shadow->space ) ) return SurfaceWorldBounds( geo, shadow->space, world );
+		if ( geo->verts == NULL || geo->numVerts <= 0 || geo->hardwareSkinnedSurface ) return false;
+		world.Clear();
+		for ( int i = 0; i < geo->numVerts; ++i ) {
+			world.AddPoint( LocalPointToWorld( shadow->space->modelMatrix, geo->verts[ i ].xyz ) );
+		}
+		return true;
+	}
+
+	// World-space boxes around a surface's triangles, by where they are on the map.
+	void BuildReceiverBoxes( const srfTriangles_t* geo, const float modelMatrix[ 16 ], const idBounds& world, idList< idBounds >& boxes ) {
+		const float CELL = 512.0f;
+		const int MAX_CELLS = 64;	// a side
+		boxes.SetNum( 0, false );
+		const float cellX = Max( CELL, ( world[ 1 ].x - world[ 0 ].x ) / MAX_CELLS );
+		const float cellY = Max( CELL, ( world[ 1 ].y - world[ 0 ].y ) / MAX_CELLS );
+		const int cols = idMath::ClampInt( 1, MAX_CELLS, idMath::Ftoi( ( world[ 1 ].x - world[ 0 ].x ) / cellX ) + 1 );
+		const int rows = idMath::ClampInt( 1, MAX_CELLS, idMath::Ftoi( ( world[ 1 ].y - world[ 0 ].y ) / cellY ) + 1 );
+		std::vector< idBounds > cells( cols * rows );
+		for ( idBounds& cell : cells ) {
+			cell.Clear();
+		}
+		for ( int i = 0; i + 2 < geo->numIndexes; i += 3 ) {
+			if ( geo->indexes[ i ] >= geo->numVerts || geo->indexes[ i + 1 ] >= geo->numVerts || geo->indexes[ i + 2 ] >= geo->numVerts ) continue;
+			idBounds triangle;
+			triangle.Clear();
+			for ( int corner = 0; corner < 3; ++corner ) {
+				triangle.AddPoint( LocalPointToWorld( modelMatrix, geo->verts[ geo->indexes[ i + corner ] ].xyz ) );
+			}
+			const int x0 = idMath::ClampInt( 0, cols - 1, idMath::Ftoi( ( triangle[ 0 ].x - world[ 0 ].x ) / cellX ) );
+			const int x1 = idMath::ClampInt( 0, cols - 1, idMath::Ftoi( ( triangle[ 1 ].x - world[ 0 ].x ) / cellX ) );
+			const int y0 = idMath::ClampInt( 0, rows - 1, idMath::Ftoi( ( triangle[ 0 ].y - world[ 0 ].y ) / cellY ) );
+			const int y1 = idMath::ClampInt( 0, rows - 1, idMath::Ftoi( ( triangle[ 1 ].y - world[ 0 ].y ) / cellY ) );
+			if ( x0 == x1 && y0 == y1 ) {
+				cells[ y0 * cols + x0 ].AddBounds( triangle );
+				continue;
+			}
+			for ( int y = y0; y <= y1; ++y ) {
+				for ( int x = x0; x <= x1; ++x ) {
+					// the part of the triangle's box in this cell; the outer cells take what
+					// rounding leaves outside
+					idBounds part = triangle;
+					if ( x > x0 ) part[ 0 ].x = Max( part[ 0 ].x, world[ 0 ].x + x * cellX );
+					if ( x < x1 ) part[ 1 ].x = Min( part[ 1 ].x, world[ 0 ].x + ( x + 1 ) * cellX );
+					if ( y > y0 ) part[ 0 ].y = Max( part[ 0 ].y, world[ 0 ].y + y * cellY );
+					if ( y < y1 ) part[ 1 ].y = Min( part[ 1 ].y, world[ 0 ].y + ( y + 1 ) * cellY );
+					cells[ y * cols + x ].AddBounds( part );
+				}
+			}
+		}
+		for ( const idBounds& cell : cells ) {
+			if ( !cell.IsCleared() ) {
+				boxes.Append( cell );
+			}
+		}
+	}
+
+	bool AddShadowReceiver( const drawSurf_s* surface, const viewLight_s* light, const viewDef_s* view ) {
+		const srfTriangles_t* geo = surface->geo->ambientSurface != NULL ? surface->geo->ambientSurface : surface->geo;
+		const viewEntity_s* space = surface->space;
+		if ( space->numInsts > 0 && space->insts != NULL ) {
+			// a box round each one the back end draws (sdVulkanInstanceSurfaces): one round a
+			// whole forest would cover the map
+			idBounds local;
+			if ( !SurfaceLocalBounds( geo, local ) ) return false;
+			local.ExpandSelf( 16.0f );	// the wind
+			for ( int i = 0; i < space->numInsts; ++i ) {
+				const sdInstInfo& instance = space->insts[ i ];
+				if ( !R_DistanceVisibility( instance.fadeOrigin, idMath::Ftoi( instance.maxVisDist ),
+						idMath::Ftoi( instance.minVisDist ), view ) ) {
+					continue;
+				}
+				float instanceMatrix[ 16 ];
+				float modelMatrix[ 16 ];
+				R_AxisToModelMatrix( instance.inst.axis, instance.inst.origin, instanceMatrix );
+				R_MultMatrix( instanceMatrix, space->modelMatrix, modelMatrix );
+				if ( R_CullLocalBoxToViewdef( local, modelMatrix, view ) ) continue;
+				idBounds box;
+				box.Clear();
+				for ( int corner = 0; corner < 8; ++corner ) {
+					box.AddPoint( LocalPointToWorld( modelMatrix, idVec3( local[ corner & 1 ].x,
+						local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
+				}
+				if ( !shadowCutMap.AddReceiver( box[ 0 ].ToFloatPtr(), box[ 1 ].ToFloatPtr() ) ) return false;
+			}
+			return true;
+		}
+		idBounds world;
+		if ( !SurfaceWorldBounds( geo, space, world ) ) return false;
+		if ( geo->hardwareSkinnedSurface ) {
+			// its bounds are its animation's, and the game also moves joints itself (a turret)
+			world.ExpandSelf( 64.0f );
+		}
+		const idVec3 size = world[ 1 ] - world[ 0 ];
+		if ( ( size.x <= 1024.0f && size.y <= 1024.0f ) || !IsFileOrWorldModel( space ) ||
+				geo->verts == NULL || geo->indexes == NULL || geo->numIndexes < 3 ||
+				geo->deformedSurface || geo->deformedSurfaceInstance || geo->streamVertexCache ) {
+			return shadowCutMap.AddReceiver( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr() );
+		}
+		interactionCacheKey_t key = { geo, light->lightDef, space->entityDef };
+		shadowReceiverCacheEntry_t& entry = shadowReceiverCache[ key ];
+		const bool valid = entry.lastUsedFrame != 0 && entry.verts == geo->verts && entry.indexes == geo->indexes &&
+			entry.numVerts == geo->numVerts && entry.numIndexes == geo->numIndexes &&
+			memcmp( entry.modelMatrix, space->modelMatrix, sizeof( entry.modelMatrix ) ) == 0;
+		entry.lastUsedFrame = interactionCacheFrame;
+		if ( !valid ) {
+			entry.verts = geo->verts;
+			entry.indexes = geo->indexes;
+			entry.numVerts = geo->numVerts;
+			entry.numIndexes = geo->numIndexes;
+			memcpy( entry.modelMatrix, space->modelMatrix, sizeof( entry.modelMatrix ) );
+			BuildReceiverBoxes( geo, space->modelMatrix, world, entry.boxes );
+		}
+		for ( int i = 0; i < entry.boxes.Num(); ++i ) {
+			if ( !shadowCutMap.AddReceiver( entry.boxes[ i ][ 0 ].ToFloatPtr(), entry.boxes[ i ][ 1 ].ToFloatPtr() ) ) return false;
+		}
+		return true;
+	}
+
+	// Ends each of the sun's shadow volumes below everything lit in it (ShadowCut.h has
+	// the reasoning).  What the volumes shade is the light's interaction surfaces.
+	void CutSunShadows( viewLight_s* light, const viewDef_s* view ) {
+		if ( !r_vkShadowCut.GetBool() || !light->lightDef->flags.atmosphereLight ||
+				( light->localShadows == NULL && light->globalShadows == NULL ) ) {
+			return;
+		}
+		if ( IsParallelLight( light ) ) {
+			shadowCutMap.BeginParallel( ( -light->globalLightDirection ).ToFloatPtr() );
+		} else {
+			shadowCutMap.Begin( light->globalLightOrigin.ToFloatPtr() );
+		}
+		// the eye, with room for the near plane
+		const idVec3 room( 64.0f, 64.0f, 64.0f );
+		const idVec3 eyeMins = view->renderView.vieworg - room;
+		const idVec3 eyeMaxs = view->renderView.vieworg + room;
+		if ( !shadowCutMap.AddReceiver( eyeMins.ToFloatPtr(), eyeMaxs.ToFloatPtr() ) ) return;
+		const drawSurf_s* const receivers[ 3 ] = { light->localInteractions, light->globalInteractions, light->mtInteractions };
+		for ( int list = 0; list < 3; ++list ) {
+			for ( const drawSurf_s* surface = receivers[ list ]; surface != NULL; surface = surface->nextOnLight ) {
+				if ( surface->geo != NULL && surface->space != NULL && !AddShadowReceiver( surface, light, view ) ) return;
+			}
+		}
+		shadowCutMap.Finish();
+		drawSurf_s* const shadows[ 2 ] = { light->localShadows, light->globalShadows };
+		for ( int list = 0; list < 2; ++list ) {
+			for ( drawSurf_s* shadow = shadows[ list ]; shadow != NULL; shadow = shadow->nextOnLight ) {
+				idBounds world;
+				float lowest;
+				// (a volume is drawn once, not per instance)
+				if ( shadow->space->numInsts > 0 || !CasterWorldBounds( shadow, world ) ||
+						!shadowCutMap.LowestInShadow( world[ 0 ].ToFloatPtr(), world[ 1 ].ToFloatPtr(), lowest ) ) {
+					continue;
+				}
+				// An animated model's rear cap is half its triangles, one over another, so a deep
+				// cut costs more than it saves.  (Uncut, they all meet at one point on the screen.)
+				const renderEntity_t* entity = shadow->space->entityDef;
+				if ( entity != NULL && entity->hModel != NULL && entity->hModel->IsDynamicModel() != DM_STATIC &&
+						world[ 0 ].z - lowest > 512.0f ) {
+					continue;
+				}
+				// with nothing lit in it, it can end at its caster
+				shadow->shadowCut = Min( lowest, world[ 0 ].z ) - 16.0f;
+				shadow->dsFlags |= DSF_SHADOW_CUT;
+				shadowVolumeStats.cut++;
+			}
+		}
 	}
 
 	// Whether the view may be inside the surface's shadow for this light, so the volume
@@ -2451,11 +2761,69 @@ namespace {
 		idBounds expanded = surface->geo->bounds;
 		expanded.ExpandSelf( stretch );
 		const idVec3 localView = GlobalPointToLocal( surface->space->modelMatrix, view->renderView.vieworg );
-		const idVec3 localLight = GlobalPointToLocal( surface->space->modelMatrix, light->globalLightOrigin );
+		float lightW;
+		idVec3 localLight = LocalShadowLight( surface->space->modelMatrix, light, lightW );
+		if ( lightW == 0.0f ) {
+			localLight = localView + localLight * 262144.0f;	// past the far side of any map
+		}
 		return expanded.ContainsPoint( localView ) || expanded.LineIntersection( localView, localLight );
 	}
 
+	void BoundsToWorld( const idBounds& local, const float modelMatrix[ 16 ], idBounds& world ) {
+		world.Clear();
+		for ( int corner = 0; corner < 8; ++corner ) {
+			world.AddPoint( MatrixTransformPoint( modelMatrix, idVec3( local[ ( corner >> 0 ) & 1 ].x,
+				local[ ( corner >> 1 ) & 1 ].y, local[ ( corner >> 2 ) & 1 ].z ) ) );
+		}
+	}
+
+	idCVar r_sunOutsideOnly( "r_sunOutsideOnly", "1", CVAR_RENDERER | CVAR_BOOL,
+		"keep the sun out of the map's indoor areas, as retail does" );
+
+	// the areas dmap found a model in, or NULL
+	const idList< int >* FixedAreas( idRenderModel* model ) {
+		const idList< int >* areas = model != NULL ? model->GetFixedAreas() : NULL;
+		return areas != NULL && areas->Num() > 0 ? areas : NULL;
+	}
+
+	// whether the sun reaches any of a space
+	bool SpaceInSun( viewEntity_s* space ) {
+		if ( space->inSun == viewEntity_s::SUN_UNKNOWN ) {
+			const idRenderWorldLocal* world = RB_GetDrawWorld();
+			bool inSun = true;
+			if ( !r_sunOutsideOnly.GetBool() || world == NULL || space->model == NULL ) {
+				inSun = true;
+			} else if ( space->entityDef == NULL ) {
+				inSun = world->BackendSunInArea( idRenderWorldLocal::BackendWorldModelArea( space->model ) );
+			} else if ( space->entityDef->numAreas > 0 || FixedAreas( space->model ) != NULL ) {
+				// the areas it is in; a box reaches through the walls, and outdoors is all round
+				const idList< int >* fixed = FixedAreas( space->model );
+				const bool own = space->entityDef->numAreas > 0;
+				const int* areas = own ? space->entityDef->areas : fixed->Begin();
+				const int numAreas = own ? space->entityDef->numAreas : fixed->Num();
+				inSun = false;
+				for ( int index = 0; index < numAreas && !inSun; ++index ) {
+					inSun = world->BackendSunInArea( areas[ index ] );
+				}
+			} else if ( space->numInsts <= 0 ) {
+				const idBounds local = !space->entityDef->bounds.IsCleared() ? space->entityDef->bounds :
+					space->model->Bounds( space->entityDef );
+				if ( !local.IsCleared() ) {
+					idBounds bounds;
+					BoundsToWorld( local, space->modelMatrix, bounds );
+					inSun = world->BackendSunInBox( bounds );
+				}
+			}
+			space->inSun = inSun ? viewEntity_s::SUN_IN : viewEntity_s::SUN_OUT;
+		}
+		return space->inSun == viewEntity_s::SUN_IN;
+	}
+
 	bool SurfaceSharesLightArea( const drawSurf_s* surface, const viewLight_s* light ) {
+		if ( surface != NULL && surface->space != NULL && light != NULL && light->lightDef != NULL &&
+				light->lightDef->flags.atmosphereLight ) {
+			return SpaceInSun( const_cast< viewEntity_s* >( surface->space ) );
+		}
 		if ( surface == NULL || surface->space == NULL || light == NULL || light->lightDef == NULL ||
 				light->lightDef->numAreas <= 0 || light->lightDef->flags.atmosphereLight ) {
 			return true;
@@ -2517,6 +2885,17 @@ namespace {
 			if ( R_CullLocalBoxToViewdef( visibilityBounds, modelMatrix, view ) ) {
 				return false;
 			}
+			// Not the moving ones: the shadows of those out of sight are not drawn
+			// (GatherOffViewCasters takes the static ones).
+			if ( entity->callback == NULL && model->IsDynamicModel() == DM_STATIC && !R_IsStuffModel( model ) &&
+					!entity->flags.weaponDepthHack && entity->modelDepthHack == 0.0f &&
+					!entity->flags.pushIntoConnectedOutsideAreas && !entity->flags.pushIntoOutsideAreas ) {
+				idBounds world;
+				BoundsToWorld( visibilityBounds, modelMatrix, world );
+				if ( !view->renderWorld->BackendBoxVisible( world ) ) {
+					return false;
+				}
+			}
 		}
 		return true;
 	}
@@ -2548,14 +2927,20 @@ namespace {
 		return R_DistanceVisibility( center, maxDist, entity->minVisDist, view );
 	}
 
+	// outside portals cast, and only from the atmosphere light: they keep the sun out of
+	// the rooms behind them
+	bool MaterialCastsFromLight( const idMaterial* material, const viewLight_s* light ) {
+		return material->SurfaceCastsShadow() &&
+			( light->lightDef->flags.atmosphereLight || !material->TestMaterialFlag( MF_ONLYATMOSPHEREINTERACTION ) );
+	}
+
 	// Off-view shadow casters (#128).  The view's draw surfaces are only the casters it
 	// sees.  Doom 3 takes a light's casters from the light's side, so a surface the view
 	// culled still casts when its shadow may fall in view.  Static geometry gets that here:
 	// the world's surfaces and static entity models the view culled, each entity on a
 	// shadow-only space that is not linked into the view's entities, so nothing else
-	// draws it.  Left out: dynamic models (built only for a view that sees them; animated
-	// ones are GPU-skinned and cast no volume yet), stuff models, entities with a render
-	// callback, and entities whose surfaces this view suppresses or only another allows.
+	// draws it.  Left out: dynamic models (built only for a view that sees them), stuff
+	// models, entities with a render callback, and entities whose surfaces this view suppresses or only another allows.
 	// For the atmosphere light, which has no areas, world areas the view culls whole are
 	// left out too: there they are mostly indoor and underground areas, whose sun volumes
 	// reach the view's frustum below ground and cost valley's aerial view a third of its
@@ -2567,7 +2952,7 @@ namespace {
 		idBounds		bounds;			// local; cleared when unknown
 		int				firstCaster;
 		int				numCasters;
-		bool			wholeArea;		// a world area the view culled whole
+		bool			wholeArea;		// a world area outside the view frustum
 	};
 	struct offViewCaster_t {
 		const modelSurface_t*	surface;
@@ -2614,8 +2999,7 @@ namespace {
 			material = R_RemapShaderBySkin( material, entity->customSkin, entity->customShader );
 		}
 		R_GlobalShaderOverride( &material );
-		// as a drawn caster: R_AddDrawSurf takes only drawn materials
-		if ( material == NULL || !material->IsDrawn() || !material->SurfaceCastsShadow() ) return;
+		if ( material == NULL || !material->SurfaceCastsShadow() ) return;
 		offViewCaster_t caster;
 		caster.surface = modelSurface;
 		caster.material = material;
@@ -2672,7 +3056,8 @@ namespace {
 		for ( int modelIndex = 0; modelIndex < world->BackendNumLocalModels(); ++modelIndex ) {
 			idRenderModel* model = world->BackendLocalModel( modelIndex );
 			if ( model == NULL || !model->IsStaticWorldModel() || worldModelsInView.FindIndex( model ) >= 0 ) continue;
-			BeginOffViewGroup( NULL, model->Bounds(), true );
+			BeginOffViewGroup( NULL, model->Bounds(),
+				model->Bounds().IsCleared() || R_CullLocalBoxToViewdef( model->Bounds(), view->worldSpace.modelMatrix, view ) );
 			for ( int surfaceIndex = 0; surfaceIndex < model->NumSurfaces(); ++surfaceIndex ) {
 				AddOffViewCaster( NULL, model->Surface( surfaceIndex ) );
 			}
@@ -2718,6 +3103,18 @@ namespace {
 		}
 	}
 
+	// all outside one plane of the view frustum
+	bool PointsOutsideView( const idVec3 points[ 16 ], const viewDef_s* view ) {
+		for ( int planeIndex = 0; planeIndex < view->numPlanes; ++planeIndex ) {
+			int outside = 0;
+			for ( ; outside < 16; ++outside ) {
+				if ( view->frustum[ planeIndex ].Distance( points[ outside ] ) <= 0.0f ) break;
+			}
+			if ( outside == 16 ) return true;
+		}
+		return false;
+	}
+
 	// Whether the shadow of local bounds can reach the view: the box and its copy scaled
 	// about the light's origin until it holds every shadow point within the light's
 	// bounds are not all outside one view frustum plane.  A shadow point within those
@@ -2740,6 +3137,22 @@ namespace {
 			points[ corner ] = MatrixTransformPoint( modelMatrix, local );
 			world.AddPoint( points[ corner ] );
 		}
+		if ( IsParallelLight( light ) ) {
+			// the copy is the box moved along the rays to the light bounds' far end
+			const idVec3& direction = light->globalLightDirection;
+			float start = idMath::INFINITY;
+			float end = -idMath::INFINITY;
+			for ( int corner = 0; corner < 8; ++corner ) {
+				const idVec3 lightCorner( lightBounds[ ( corner >> 0 ) & 1 ].x, lightBounds[ ( corner >> 1 ) & 1 ].y,
+					lightBounds[ ( corner >> 2 ) & 1 ].z );
+				start = Min( start, points[ corner ] * direction );
+				end = Max( end, lightCorner * direction );
+			}
+			for ( int corner = 0; corner < 8; ++corner ) {
+				points[ 8 + corner ] = points[ corner ] + direction * Max( end - start, 0.0f );
+			}
+			return !PointsOutsideView( points, view );
+		}
 		// the world box holds the transformed box, so its nearest point is no farther
 		idVec3 closest;
 		for ( int axis = 0; axis < 3; ++axis ) {
@@ -2757,23 +3170,153 @@ namespace {
 		for ( int corner = 0; corner < 8; ++corner ) {
 			points[ 8 + corner ] = origin + ( points[ corner ] - origin ) * scale;
 		}
-		for ( int planeIndex = 0; planeIndex < view->numPlanes; ++planeIndex ) {
-			int outside = 0;
-			for ( ; outside < 16; ++outside ) {
-				if ( view->frustum[ planeIndex ].Distance( points[ outside ] ) <= 0.0f ) break;
-			}
-			if ( outside == 16 ) return false;
+		return !PointsOutsideView( points, view );
+	}
+
+	idCVar r_vkBakedShadows( "r_vkBakedShadows", "1", CVAR_RENDERER | CVAR_BOOL,
+		"draw the sun's shadows of the world and the static entities from the volumes in the map, as retail does" );
+
+	// Whether the map has shadow volumes for this light (#485): for the sun, where the
+	// volumes' rays are its rays.
+	bool LightShadowsBaked( const viewLight_s* light ) {
+		const idRenderWorldLocal* world = RB_GetDrawWorld();
+		if ( !r_vkBakedShadows.GetBool() || !R_UseVulkanBackend() || world == NULL || world->BackendNumBakedShadows() == 0 ||
+				!light->lightDef->flags.atmosphereLight || !IsParallelLight( light ) || light->lightDef->mapId == 0 ) {
+			return false;
 		}
+		const int baked = world->BackendFindBakedShadow( light->lightDef->mapId, 0 );
+		return baked >= 0 && world->BackendBakedShadow( baked ).direction * light->globalLightDirection > 0.9999f;
+	}
+
+	// whether the map has an entity's, or the world's
+	bool EntityShadowBaked( const renderEntity_t* entity, const viewLight_s* light ) {
+		if ( entity == NULL ) return true;
+		return entity->mapId != 0 && entity->hModel != NULL && entity->callback == NULL &&
+			entity->hModel->IsDynamicModel() == DM_STATIC &&
+			RB_GetDrawWorld()->BackendFindBakedShadow( light->lightDef->mapId, entity->mapId ) >= 0;
+	}
+
+	bool SpaceShadowBaked( const viewEntity_s* space, const viewLight_s* light ) {
+		if ( space == NULL || !LightShadowsBaked( light ) ) return false;
+		viewEntity_s* mutableSpace = const_cast< viewEntity_s* >( space );
+		if ( space->shadowBaked == viewEntity_s::BAKED_UNKNOWN ) {
+			mutableSpace->shadowBaked = EntityShadowBaked( space->entityDef, light ) ?
+				viewEntity_s::BAKED_YES : viewEntity_s::BAKED_NO;
+		}
+		return space->shadowBaked == viewEntity_s::BAKED_YES;
+	}
+
+	bool AddBakedShadow( int index, viewLight_s* light, const viewDef_s* view ) {
+		bool added = false;
+		for ( ; index >= 0; index = view->renderWorld->BackendNextBakedShadow( index ) ) {
+			const bakedShadow_t& baked = view->renderWorld->BackendBakedShadow( index );
+			// it ends where its bounds do, so out of view it shades nothing in view
+			if ( R_CullLocalBoxToViewdef( baked.bounds, view->worldSpace.modelMatrix, view ) ) continue;
+			drawSurf_s source;
+			memset( &source, 0, sizeof( source ) );
+			source.geo = baked.volume;
+			source.space = &view->worldSpace;
+			source.scissorRect = light->scissorRect;
+			// with room for the near plane
+			idBounds inside = baked.bounds;
+			inside.ExpandSelf( 16.0f );
+			if ( inside.ContainsPoint( view->renderView.vieworg ) ) {
+				source.dsFlags = DSF_VIEW_INSIDE_SHADOW;
+				shadowVolumeStats.depthFail++;
+			}
+			drawSurf_s* shadow = AllocInteractionSurface( &source );
+			drawSurf_s*& head = baked.entity != 0 ? light->localShadows : light->globalShadows;
+			shadow->nextOnLight = head;
+			head = shadow;
+			shadowVolumeStats.volumes++;
+			shadowVolumeStats.baked++;
+			shadowVolumeStats.indexes += baked.volume->numIndexes;
+			added = true;
+		}
+		return added;
+	}
+
+	// The sun's shadows that the map has: the world's, and those of the static entities that
+	// would cast one now.
+	bool AddBakedShadows( viewLight_s* light, const viewDef_s* view ) {
+		if ( !LightShadowsBaked( light ) ) return false;
+		idRenderWorldLocal* world = view->renderWorld;
+		const int sun = light->lightDef->mapId;
+		bool added = AddBakedShadow( world->BackendFindBakedShadow( sun, 0 ), light, view );
+		for ( int entityIndex = 0; entityIndex < world->BackendNumEntityDefs(); ++entityIndex ) {
+			const renderEntity_t* entity = world->BackendEntityDef( entityIndex );
+			if ( entity == NULL || entity->mapId == 0 || !EntityShadowBaked( entity, light ) || !OffViewEntityCasts( entity ) ||
+					entity->drawSpec > com_gpuSpec.GetInteger() ) {
+				continue;
+			}
+			const int viewID = view->renderView.viewID;
+			if ( ( entity->suppressSurfaceInViewID != 0 && entity->suppressSurfaceInViewID == viewID ) ||
+					( entity->allowSurfaceInViewID != 0 && entity->allowSurfaceInViewID != viewID ) ||
+					( entity->suppressShadowInViewID != 0 && entity->suppressShadowInViewID == viewID ) ||
+					( entity->suppressShadowInLightID != 0 && entity->suppressShadowInLightID == light->lightDef->lightId ) ) {
+				continue;
+			}
+			if ( entity->maxVisDist > 0 && r_useMaxVisDist.GetInteger() > 0 ) {
+				// not drawn at this distance, as EntityVisibleBeforeSnapshot
+				const int maxVisDist = r_useMaxVisDist.GetInteger() > 1 ? r_useMaxVisDist.GetInteger() : entity->maxVisDist;
+				const idBounds bounds = !entity->bounds.IsCleared() ? entity->bounds : entity->hModel->Bounds( entity );
+				const idVec3 center = bounds.IsCleared() ? vec3_origin : bounds.GetCenter();
+				if ( !R_DistanceVisibility( entity->origin + center, maxVisDist, entity->minVisDist, view ) ) continue;
+			}
+			float modelMatrix[ 16 ];
+			SetEntityMatrix( entity, modelMatrix );
+			if ( !EntityShadowInRange( entity, light, modelMatrix, view ) ) continue;
+			added |= AddBakedShadow( world->BackendFindBakedShadow( sun, entity->mapId ), light, view );
+		}
+		return added;
+	}
+
+	// The shadow of one surface in view, linked into the light; false if it casts none.
+	bool AddViewShadow( const drawSurf_s* surface, viewLight_s* light, const viewDef_s* view ) {
+		// frameAlloced geometry is one frame of imposter card (#315).  The card
+		// is an ordinary draw surface everywhere except the BLAS, so without
+		// this a light extrudes its flat quad while the tree's model still
+		// casts (the model is culled no earlier than draw time), laying a flat
+		// card shadow over the real one -- plainest on OpenGL, where the card
+		// itself is not drawn.  A card casts no shadow of its own.
+		if ( surface->geo == NULL || surface->geo->frameAlloced || !MaterialCastsFromLight( surface->material, light ) ) return false;
+		if ( SpaceShadowBaked( surface->space, light ) ) return false;	// AddBakedShadows has it
+		// no volume for entities that cast none (noShadow; a view weapon's depth hack
+		// implies it, RenderWorld.h) or are drawn in another depth range (a model depth
+		// hack): their volumes would not meet the world's depth
+		const renderEntity_t* entity = surface->space != NULL ? surface->space->entityDef : NULL;
+		if ( entity != NULL && ( entity->flags.noShadow ||
+				surface->space->weaponDepthHack || surface->space->modelDepthHack != 0.0f ||
+				( entity->suppressShadowInViewID != 0 &&
+					entity->suppressShadowInViewID == view->renderView.viewID ) ||
+				( entity->suppressShadowInLightID != 0 &&
+					entity->suppressShadowInLightID == light->lightDef->lightId ) ||
+				!EntityShadowInRange( entity, light, surface->space->modelMatrix, view ) ) ) {
+			return false;
+		}
+		const srfTriangles_t* volume = CreateShadowVolumeGeometry( surface, light );
+		if ( volume == NULL ) return false;
+		drawSurf_s* shadow = AllocInteractionSurface( surface );
+		shadow->geo = volume;
+		shadow->scissorRect = light->scissorRect;
+		shadow->dsFlags = ViewPotentiallyInsideShadow( surface, light, view ) ? DSF_VIEW_INSIDE_SHADOW : 0;
+		if ( shadow->dsFlags != 0 ) {
+			shadowVolumeStats.depthFail++;
+		}
+		drawSurf_s*& head = entity != NULL ? light->localShadows : light->globalShadows;
+		shadow->nextOnLight = head;
+		head = shadow;
 		return true;
 	}
 
 	// Volumes for the light's off-view casters whose shadow may reach the view, linked
-	// as R_AddLightSurfaces links a drawn caster's; true if any was added.
+	// as AddViewShadow links one in view; true if any was added.
 	bool AddOffViewShadows( viewLight_s* light, const viewDef_s* view ) {
 		bool added = false;
 		for ( int groupIndex = 0; groupIndex < offViewGroups.Num(); ++groupIndex ) {
 			const offViewCasterGroup_t& group = offViewGroups[ groupIndex ];
 			if ( group.wholeArea && light->lightDef->flags.atmosphereLight ) continue;
+			if ( SpaceShadowBaked( group.space, light ) ) continue;
 			const viewEntity_s* space = group.space;
 			const renderEntity_t* entity = space->entityDef;
 			if ( entity != NULL && ( ( entity->suppressShadowInViewID != 0 &&
@@ -2799,7 +3342,7 @@ namespace {
 				caster.surfID = source.surface->id;
 				caster.dsFlags = caster.geo->dsFlags;
 				if ( casterIndex == group.firstCaster && !SurfaceSharesLightArea( &caster, light ) ) break;	// per space
-				if ( !SurfaceIntersectsLight( &caster, light ) ) continue;
+				if ( !MaterialCastsFromLight( source.material, light ) || !SurfaceIntersectsLight( &caster, light ) ) continue;
 				if ( !ShadowMayReachView( caster.geo->bounds, space->modelMatrix, light, view ) ) continue;
 				const srfTriangles_t* volume = CreateShadowVolumeGeometry( &caster, light );
 				if ( volume == NULL ) continue;
@@ -2931,8 +3474,12 @@ viewLight_s* R_SetLightDefViewLight( renderLight_t* light, int lightIndex ) {
 	vLight->frustumTris = R_PolytopeSurface( 6, vLight->frustum, NULL );
 	vLight->culled = vLight->frustumTris == NULL || vLight->frustumTris->bounds.IsCleared() ||
 		R_CullLocalBoxToViewdef( vLight->frustumTris->bounds, view->worldSpace.modelMatrix, view );
-	vLight->globalLightDirection = light->flags.parallel ? light->lightCenter : light->axis[ 0 ];
-	vLight->globalLightDirection.Normalize();
+	// a parallel light's lightCenter points to it; its rays, which the shadow programs
+	// project volumes along, run the other way (#477)
+	vLight->globalLightDirection = light->flags.parallel ? -light->lightCenter : light->axis[ 0 ];
+	if ( vLight->globalLightDirection.Normalize() == 0.0f ) {
+		vLight->globalLightDirection.Set( 0.0f, 0.0f, -1.0f );	// as R_DeriveLightData
+	}
 	vLight->lightRadius = light->lightRadius;
 	vLight->lightRadiusLength = light->lightRadius.Length();
 	// ETQW copies the derived light's rear frustum plane into viewLight::fogPlane.
@@ -2951,6 +3498,9 @@ viewLight_s* R_SetLightDefViewLight( renderLight_t* light, int lightIndex ) {
 	};
 	vLight->scissorRect = vLight->frustumTris != NULL ? ScreenRectForBounds( vLight->frustumTris->bounds, identityMatrix ) : view->scissor;
 	vLight->culled = vLight->culled || vLight->scissorRect.IsEmpty();
+	if ( !vLight->culled && !light->flags.atmosphereLight && !light->flags.parallel ) {
+		vLight->culled = !view->renderWorld->BackendBoxVisible( vLight->frustumTris->bounds );
+	}
 	if ( light->flags.pointLight ) {
 		const idVec3 delta = view->renderView.vieworg - light->origin;
 		vLight->viewInsideLight = true;
@@ -3040,6 +3590,21 @@ void R_CommitAmbientDrawsurf( viewEntity_s* space,
 			space->entityDef->customShader );
 	}
 	R_GlobalShaderOverride( &material );
+	if ( material != NULL && !material->IsDrawn() ) {
+		if ( material->SurfaceCastsShadow() ) {
+			drawSurf_s caster;
+			memset( &caster, 0, sizeof( caster ) );
+			caster.geo = geometry;
+			caster.space = space;
+			caster.material = material;
+			caster.sort = material->GetSort();
+			caster.surfID = modelSurface->id;
+			caster.dsFlags = geometry->dsFlags;
+			caster.scissorRect = space->scissorRect;
+			frontEndShadowSurfaces.Append( AllocInteractionSurface( &caster ) );
+		}
+		return;
+	}
 	// Allocations, cache residency, shader evaluation, and list insertion stay
 	// on the render thread.  Workers only decide which immutable candidates are
 	// visible.
@@ -3386,7 +3951,7 @@ void R_AddModelSurfaces() {
 		RENDER_METRIC_SCOPE( "Collect model spaces" );
 		for ( int modelIndex = 0; modelIndex < world->BackendNumLocalModels(); ++modelIndex ) {
 			idRenderModel* model = world->BackendLocalModel( modelIndex );
-			if ( model == NULL || !model->IsStaticWorldModel() ) continue;
+			if ( model == NULL || !model->IsStaticWorldModel() || !world->BackendWorldModelVisible( model ) ) continue;
 			viewEntity_s* modelSpace = R_SetEntityDefViewEntity( NULL, model, -1 );
 			if ( modelSpace != NULL ) frontEndModelSpaces.Append( modelSpace );
 		}
@@ -3467,7 +4032,9 @@ void R_AddLightSurfaces() {
 		if ( world != interactionCacheWorld ) {
 			interactionCache.clear();
 			shadowVolumeCache.clear();
+			shadowReceiverCache.clear();
 			shadowSilCache.clear();
+			movingShadowSources.clear();
 			interactionCacheWorld = world;
 		}
 		if ( frontEndInteractionIndexes.GetGranularity() < 65536 ) {
@@ -3489,9 +4056,23 @@ void R_AddLightSurfaces() {
 					++it;
 				}
 			}
+			for ( auto it = shadowReceiverCache.begin(); it != shadowReceiverCache.end(); ) {
+				if ( interactionCacheFrame - it->second.lastUsedFrame > INTERACTION_CACHE_MAX_AGE ) {
+					it = shadowReceiverCache.erase( it );
+				} else {
+					++it;
+				}
+			}
 			for ( auto it = shadowSilCache.begin(); it != shadowSilCache.end(); ) {
 				if ( interactionCacheFrame - it->second.lastUsedFrame > INTERACTION_CACHE_MAX_AGE ) {
 					it = shadowSilCache.erase( it );
+				} else {
+					++it;
+				}
+			}
+			for ( auto it = movingShadowSources.begin(); it != movingShadowSources.end(); ) {
+				if ( interactionCacheFrame - it->second.lastUsedFrame > INTERACTION_CACHE_MAX_AGE ) {
+					it = movingShadowSources.erase( it );
 				} else {
 					++it;
 				}
@@ -3513,44 +4094,8 @@ void R_AddLightSurfaces() {
 			if ( !SurfaceSharesLightArea( surface, light ) ) continue;
 			if ( !SurfaceIntersectsLight( surface, light ) ) continue;
 			const bool local = surface->space != NULL && surface->space->entityDef != NULL;
-			const renderEntity_t* casterEntity = surface->space != NULL ? surface->space->entityDef : NULL;
-			// no volume for entities that cast none (noShadow; a view weapon's depth hack
-			// implies it, RenderWorld.h) or are drawn in another depth range (a model depth
-			// hack): their volumes would not meet the world's depth
-			const bool suppressed = casterEntity != NULL && ( casterEntity->flags.noShadow ||
-				surface->space->weaponDepthHack || surface->space->modelDepthHack != 0.0f ||
-				( casterEntity->suppressShadowInViewID != 0 &&
-					casterEntity->suppressShadowInViewID == view->renderView.viewID ) ||
-				  ( casterEntity->suppressShadowInLightID != 0 &&
-					casterEntity->suppressShadowInLightID == light->lightDef->lightId ) ||
-				  !EntityShadowInRange( casterEntity, light, surface->space->modelMatrix, view ) );
-			const srfTriangles_t* volume = NULL;
-			// frameAlloced geometry is one frame of imposter card (#315).  The card
-			// is an ordinary draw surface everywhere except the BLAS, so without
-			// this a light extrudes its flat quad while the tree's model still
-			// casts (the model is culled no earlier than draw time), laying a flat
-			// card shadow over the real one -- plainest on OpenGL, where the card
-			// itself is not drawn.  A card casts no shadow of its own.
-			if ( shadowLight && surface->material->SurfaceCastsShadow() && surface->geo != NULL &&
-					!surface->geo->frameAlloced && !suppressed ) {
-				volume = CreateShadowVolumeGeometry( surface, light );
-			}
-			if ( volume != NULL ) {
-				drawSurf_s* shadow = AllocInteractionSurface( surface );
-				shadow->geo = volume;
-				shadow->scissorRect = light->scissorRect;
-				shadow->dsFlags = ViewPotentiallyInsideShadow( surface, light, view ) ? DSF_VIEW_INSIDE_SHADOW : 0;
-				if ( shadow->dsFlags != 0 ) {
-					shadowVolumeStats.depthFail++;
-				}
+			if ( shadowLight && AddViewShadow( surface, light, view ) ) {
 				hadCaster = true;
-				if ( local ) {
-					shadow->nextOnLight = light->localShadows;
-					light->localShadows = shadow;
-				} else {
-					shadow->nextOnLight = light->globalShadows;
-					light->globalShadows = shadow;
-				}
 			}
 
 			if ( light->material->IsFogLight() || light->material->IsBlendLight() ) {
@@ -3587,6 +4132,21 @@ void R_AddLightSurfaces() {
 				light->globalInteractions = interaction;
 			}
 		}
+		for ( int surfaceIndex = 0; shadowLight && surfaceIndex < frontEndShadowSurfaces.Num(); ++surfaceIndex ) {
+			const drawSurf_s* surface = frontEndShadowSurfaces[ surfaceIndex ];
+			if ( SurfaceSharesLightArea( surface, light ) && SurfaceIntersectsLight( surface, light ) &&
+					AddViewShadow( surface, light, view ) ) {
+				hadCaster = true;
+			}
+		}
+		if ( R_UseVulkanBackend() && light->localInteractions == NULL && light->globalInteractions == NULL &&
+				light->mtInteractions == NULL ) {
+			// nothing for its shadows to fall on
+			light->localShadows = NULL;
+			light->globalShadows = NULL;
+			r_shadowLightViewsWithCasters += shadowLight && hadCaster;
+			continue;
+		}
 		if ( shadowLight && R_UseVulkanBackend() && r_offViewShadows.GetBool() ) {
 			if ( !offViewGathered ) {
 				RENDER_METRIC_SCOPE( "Gather off-view shadow casters" );
@@ -3596,6 +4156,13 @@ void R_AddLightSurfaces() {
 			if ( AddOffViewShadows( light, view ) ) {
 				hadCaster = true;
 			}
+		}
+		if ( shadowLight && AddBakedShadows( light, view ) ) {
+			hadCaster = true;
+		}
+		if ( R_UseVulkanBackend() ) {
+			RENDER_METRIC_SCOPE( "Cut sun shadows" );
+			CutSunShadows( light, view );
 		}
 		if ( shadowLight && hadCaster ) {
 			r_shadowLightViewsWithCasters++;
@@ -3607,7 +4174,9 @@ void R_AddLightSurfaces() {
 void R_InvalidateInteractionCache() {
 	interactionCache.clear();
 	shadowVolumeCache.clear();
+	shadowReceiverCache.clear();
 	shadowSilCache.clear();
+	movingShadowSources.clear();
 	interactionCacheWorld = NULL;
 }
 
@@ -3617,10 +4186,10 @@ void R_PrintInteractionCacheMetrics() {
 		interactionCacheStats.hits, interactionCacheStats.misses,
 		cached > 0 ? 100.0 * interactionCacheStats.hits / cached : 0.0,
 		interactionCacheStats.uncached, static_cast< unsigned int >( interactionCache.size() ) );
-	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached\n",
+	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached, %llu baked, %llu cut\n",
 		shadowVolumeStats.volumes, shadowVolumeStats.depthFail, shadowVolumeStats.offView, shadowVolumeStats.hits, shadowVolumeStats.built,
 		shadowVolumeStats.silBuilds, shadowVolumeStats.volumes > 0 ? static_cast< double >( shadowVolumeStats.indexes ) / shadowVolumeStats.volumes : 0.0,
-		static_cast< unsigned int >( shadowVolumeCache.size() ) );
+		static_cast< unsigned int >( shadowVolumeCache.size() ), shadowVolumeStats.baked, shadowVolumeStats.cut );
 }
 
 void R_RemoveUnecessaryViewLights() {
@@ -3678,6 +4247,7 @@ void R_FreeBuiltDrawView() {
 	frontEndDynamicModels.Clear();
 	frontEndInteractionIndexes.SetNum( 0, false );	// keep the capacity; Clear() would free it every view
 	sortedDrawSurfaces.Clear();
+	frontEndShadowSurfaces.SetNum( 0, false );
 	frontEndModelSpaces.SetNum( 0, false );
 	frontEndSurfaceCandidates.SetNum( 0, false );
 	memset( materialRegisterCache, 0, sizeof( materialRegisterCache ) );
@@ -3701,6 +4271,13 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 	view->worldSpace.ambientCubeMap = renderWorld->BackendAmbientCubeMap();
 	SetFullScreenRect( view->scissor );
 	view->worldSpace.scissorRect = view->scissor;
+	renderWorld->BackendSeeAllAreas();
+	if ( r_usePortals.GetBool() && R_UseVulkanBackend() && !R_RayTracingIsInitialized() ) {
+		// ray tracing sees round corners; the OpenGL back end draws no shadows of what the
+		// view culled
+		RENDER_METRIC_SCOPE( "Flood portals" );
+		renderWorld->BackendFloodPortals( view->renderView.vieworg, view->numPlanes, view->frustum );
+	}
 	{
 		RENDER_METRIC_SCOPE( "Prepare effects" );
 		renderWorld->BackendPrepareEffects( renderView );
@@ -3772,6 +4349,7 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 		if ( light->suppressLightInViewID != 0 && light->suppressLightInViewID == renderView->viewID ) continue;
 		if ( light->allowLightInViewID != 0 && light->allowLightInViewID != renderView->viewID ) continue;
 		R_SetLightDefViewLight( light, lightIndex );
+		if ( light->flags.atmosphereLight ) renderWorld->BackendSetSun( light->origin );
 	}
 	}
 	{
