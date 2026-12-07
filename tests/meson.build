@@ -1373,7 +1373,7 @@ if build_engine and build_dedicated
     is_parallel: false,
   )
 
-  # vid_restart switches the game window to and from fullscreen (#365; Alt+Enter)
+  # vid_restart switches the game window to and from fullscreen (#365; Alt+Enter) and applies r_mode (#456)
   test(
     'vid-restart',
     py,
