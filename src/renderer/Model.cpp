@@ -150,9 +150,9 @@ public:
 			if ( triangles == NULL ) {
 				continue;
 			}
-			// R_CommitAmbientDrawsurf gives a streamed surface a frame-temp cache
-			// every frame under Vulkan; a static one would be overwritten unused and
-			// never freed.
+			// Under Vulkan, R_CommitAmbientDrawsurf gives a streamed surface its
+			// caches: frame-temp ones every frame (a static one would be overwritten
+			// unused and never freed), or ground cover's static ones once it is in view.
 			if ( triangles->streamVertexCache && R_UseVulkanBackend() ) {
 				continue;
 			}
