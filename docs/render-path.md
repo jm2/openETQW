@@ -120,8 +120,9 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
       - Terrain lit by the sun is scaled by `minSpecShadowColor` where the count is above zero,
         as retail (#242). A pixel that its light took past white is darkened from white.
         `r_vkTerrainScale 0` adds the light from the snapshot instead, in two parts.
-      - Sunlit models are scaled by m where the count is above zero (LESS against 128)
-        (#268).
+      - Under a shadowed sun its other surfaces are lit once, whatever the count, and then
+        scaled by m where the count is above zero (LESS against 128), sun and ambient alike, as
+        retail's quad does (#268).
    5. **Fog:** clear the stencil to 0 again, then fog each lit, non-translucent surface
       once (stencil) (#236). Translucent surfaces, grass among them (`valley_stuff`'s coverage is
       MC_TRANSLUCENT), aren't fogged here.
@@ -167,7 +168,7 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
 | user | clear | test |
 |---|---|---|
 | sunlit terrain, ambient-cube marks and the flat ambient | 0 (`ClearViewStencil`) | terrain and cube: equal 0, then increment; flat: equal 0 |
-| a light's shadows | 128 over the light scissor | lit: 128 >= stencil; shadowed scale: 128 < stencil |
+| a light's shadows | 128 over the light scissor | lit: 128 >= stencil; shadowed scale: 128 < stencil, then 128 |
 | fog once | 0 | equal 0, then increment |
 
 A new stencil user must pick its baseline and say where it clears.
