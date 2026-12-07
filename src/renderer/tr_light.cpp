@@ -1641,7 +1641,9 @@ void R_RemoveUnecessaryViewLights( void ) {
 #include "../libs/qglLib/qgl.h"
 #include "draw_raytracing.h"
 
+bool R_PoseSkinnedSurface( const idRenderModel* model, const srfTriangles_t* snapshot, idList< idDrawVert >& posed );
 extern idCVar r_megaDrawMethod;
+extern idCVar r_useShadowFastParallel;
 extern idCVar r_skipWaterFogLights;
 extern idCVar r_useMaxVisDist;
 extern idCVar com_gpuSpec;
@@ -1679,6 +1681,10 @@ namespace {
 	idList< drawSurf_s* > frontEndDrawSurfaces;
 	idList< float* > frontEndRegisters;
 	idList< drawSurf_s* > sortedDrawSurfaces;
+	// Surfaces in view that only cast shadows (#480): a material with forceShadows and no
+	// stages (textures/common/shadow and its kin). Retail's models carry one or more as a
+	// simpler stand-in for the visible mesh, which casts nothing itself. Never drawn.
+	idList< drawSurf_s* > frontEndShadowSurfaces;
 	idList< glIndex_t > frontEndInteractionIndexes;
 	idList< interactionGeometryRecord_t > frontEndInteractionGeometry;
 	idList< imposterCardGeometryRecord_t > frontEndImposterGeometry;
@@ -2116,7 +2122,7 @@ namespace {
 	// (w = 0).  Until 2026-10-09 the surface's own triangles were drawn as its volume,
 	// which smeared them to infinity: the black shards of #124.
 	struct shadowVolumeCacheEntry_t {
-		idVec3					globalLightOrigin;
+		idVec4					localLight;			// LocalShadowLight's
 		idPlane					planes[ 6 ];
 		float					modelMatrix[ 16 ];
 		const idDrawVert*		verts;
@@ -2232,8 +2238,10 @@ namespace {
 	// A parallel light (the sun) shines along globalLightDirection, and the back ends
 	// project its volumes that way.  globalLightOrigin, 100000 units towards it from the
 	// light's place on the map, is several degrees off for a surface far from there (#477).
+	// With r_useShadowFastParallel 0, OpenGL projects from there all the same.
 	bool IsParallelLight( const viewLight_s* light ) {
-		return light->lightDef != NULL && light->lightDef->flags.parallel;
+		return light->lightDef != NULL && light->lightDef->flags.parallel &&
+			( R_UseVulkanBackend() || r_useShadowFastParallel.GetBool() );
 	}
 
 	// the light in a space: where it is, or for a parallel light (w = 0) the direction to it
@@ -2352,6 +2360,50 @@ namespace {
 		return true;
 	}
 
+	// Both copies of each vertex, as the shadow vertex shader takes them
+	idList< shadowCache_t > shadowVertexScratch;
+	void FillShadowVertexScratch( const srfTriangles_t* tri ) {
+		shadowVertexScratch.SetNum( tri->numVerts * 2, false );
+		for ( int i = 0; i < tri->numVerts; ++i ) {
+			const idVec3& xyz = tri->verts[ i ].xyz;
+			shadowVertexScratch[ i * 2 + 0 ].xyz.Set( xyz.x, xyz.y, xyz.z, 1.0f );
+			shadowVertexScratch[ i * 2 + 1 ].xyz.Set( xyz.x, xyz.y, xyz.z, 0.0f );
+		}
+	}
+
+	// A surface whose vertexes move, as it is in this view: its shadow cache is a frame's,
+	// not its own.  A GPU-skinned surface's verts are the unposed mesh (the lit pass skins
+	// it), so it is posed here (#480).  Shared by the view's lights.
+	struct movingShadowSource_t {
+		srfTriangles_t		geometry;
+		idList< idDrawVert >	posed;
+		int					lastUsedFrame;
+		movingShadowSource_t() : lastUsedFrame( 0 ) {}
+	};
+	std::unordered_map< const srfTriangles_t*, movingShadowSource_t > movingShadowSources;
+
+	const srfTriangles_t* FindMovingShadowSource( const drawSurf_s* surface ) {
+		const srfTriangles_t* tri = surface->geo;
+		movingShadowSource_t& entry = movingShadowSources[ tri ];
+		if ( entry.lastUsedFrame != interactionCacheFrame ) {
+			entry.lastUsedFrame = interactionCacheFrame;
+			entry.geometry = *tri;
+			entry.geometry.shadowCache = NULL;
+			if ( tri->hardwareSkinnedSurface ) {
+				if ( surface->space->entityDef == NULL ||
+						!R_PoseSkinnedSurface( surface->space->entityDef->hModel, tri, entry.posed ) ) {
+					return NULL;
+				}
+				entry.geometry.verts = entry.posed.Begin();
+				entry.geometry.hardwareSkinnedSurface = false;
+			}
+			FillShadowVertexScratch( &entry.geometry );
+			entry.geometry.shadowCache = vertexCache.AllocFrameTemp( shadowVertexScratch.Begin(),
+				shadowVertexScratch.Num() * sizeof( shadowCache_t ) );
+		}
+		return entry.geometry.shadowCache != NULL ? &entry.geometry : NULL;
+	}
+
 	// The shadow geometry of one surface for one light, drawn with the source's shadow
 	// cache, or NULL when it casts none or cannot have a volume.
 	const srfTriangles_t* CreateShadowVolumeGeometry( const drawSurf_s* surface, const viewLight_s* light ) {
@@ -2360,24 +2412,16 @@ namespace {
 				source->shadowVertexes != NULL ) {
 			return NULL;
 		}
-		// A GPU-skinned surface's verts are the unposed mesh (Model.cpp copies the source
-		// surface; the lit pass skins it on the GPU), and the shadow draw does not skin, so
-		// its volume would be the rest pose's.  No volume until shadows are skinned too
-		// (#129 review).
-		if ( source->hardwareSkinnedSurface ) {
-			return NULL;
-		}
 		// 16-bit indexes address both copies of every vertex
 		if ( sizeof( glIndex_t ) == 2 && source->numVerts * 2 > 0xffff ) return NULL;
-		if ( source->shadowCache == NULL ) {
-			idList< shadowCache_t > temp;
-			temp.SetNum( source->numVerts * 2 );
-			for ( int i = 0; i < source->numVerts; ++i ) {
-				const idVec3& xyz = source->verts[ i ].xyz;
-				temp[ i * 2 + 0 ].xyz.Set( xyz.x, xyz.y, xyz.z, 1.0f );
-				temp[ i * 2 + 1 ].xyz.Set( xyz.x, xyz.y, xyz.z, 0.0f );
-			}
-			vertexCache.Alloc( temp.Begin(), source->numVerts * 2 * sizeof( shadowCache_t ),
+		if ( source->hardwareSkinnedSurface || source->deformedSurface || source->deformedSurfaceInstance ||
+				source->streamVertexCache || ( surface->space->model != NULL &&
+				idStr::Icmp( surface->space->model->Name(), "_MD5_Snapshot_" ) == 0 ) ) {
+			source = FindMovingShadowSource( surface );
+			if ( source == NULL ) return NULL;
+		} else if ( source->shadowCache == NULL ) {
+			FillShadowVertexScratch( source );
+			vertexCache.Alloc( shadowVertexScratch.Begin(), shadowVertexScratch.Num() * sizeof( shadowCache_t ),
 				&const_cast< srfTriangles_t* >( source )->shadowCache );
 			if ( source->shadowCache == NULL ) return NULL;
 		}
@@ -2394,13 +2438,15 @@ namespace {
 		int numIndexesNoCaps = 0;
 		bool casts = false;
 		shadowVolumeCacheEntry_t* entry = NULL;
+		idVec4 localLight;
+		localLight.ToVec3() = LocalShadowLight( matrix, light, localLight.w );
 		if ( cacheable ) {
 			interactionCacheKey_t key = { source, light->lightDef, space->entityDef };
 			entry = &shadowVolumeCache[ key ];
 			const bool valid = entry->lastUsedFrame != 0 &&
 				entry->verts == source->verts && entry->indexes == source->indexes &&
 				entry->numVerts == source->numVerts && entry->numIndexes == source->numIndexes &&
-				entry->globalLightOrigin == light->globalLightOrigin &&
+				entry->localLight == localLight &&
 				memcmp( entry->modelMatrix, matrix, sizeof( entry->modelMatrix ) ) == 0 &&
 				memcmp( entry->planes, light->frustum, sizeof( entry->planes ) ) == 0;
 			entry->lastUsedFrame = interactionCacheFrame;
@@ -2418,7 +2464,7 @@ namespace {
 			shadowVolumeStats.built++;
 			casts = BuildShadowVolume( source, matrix, light, numIndexesNoCaps );
 			if ( entry != NULL ) {
-				entry->globalLightOrigin = light->globalLightOrigin;
+				entry->localLight = localLight;
 				memcpy( entry->planes, light->frustum, sizeof( entry->planes ) );
 				memcpy( entry->modelMatrix, matrix, sizeof( entry->modelMatrix ) );
 				entry->verts = source->verts;
@@ -2576,14 +2622,20 @@ namespace {
 		return R_DistanceVisibility( center, maxDist, entity->minVisDist, view );
 	}
 
+	// outside portals cast, and only from the atmosphere light: they keep the sun out of
+	// the rooms behind them
+	bool MaterialCastsFromLight( const idMaterial* material, const viewLight_s* light ) {
+		return material->SurfaceCastsShadow() &&
+			( light->lightDef->flags.atmosphereLight || !material->TestMaterialFlag( MF_ONLYATMOSPHEREINTERACTION ) );
+	}
+
 	// Off-view shadow casters (#128).  The view's draw surfaces are only the casters it
 	// sees.  Doom 3 takes a light's casters from the light's side, so a surface the view
 	// culled still casts when its shadow may fall in view.  Static geometry gets that here:
 	// the world's surfaces and static entity models the view culled, each entity on a
 	// shadow-only space that is not linked into the view's entities, so nothing else
-	// draws it.  Left out: dynamic models (built only for a view that sees them; animated
-	// ones are GPU-skinned and cast no volume yet), stuff models, entities with a render
-	// callback, and entities whose surfaces this view suppresses or only another allows.
+	// draws it.  Left out: dynamic models (built only for a view that sees them), stuff
+	// models, entities with a render callback, and entities whose surfaces this view suppresses or only another allows.
 	// For the atmosphere light, which has no areas, world areas the view culls whole are
 	// left out too: there they are mostly indoor and underground areas, whose sun volumes
 	// reach the view's frustum below ground and cost valley's aerial view a third of its
@@ -2642,8 +2694,7 @@ namespace {
 			material = R_RemapShaderBySkin( material, entity->customSkin, entity->customShader );
 		}
 		R_GlobalShaderOverride( &material );
-		// as a drawn caster: R_AddDrawSurf takes only drawn materials
-		if ( material == NULL || !material->IsDrawn() || !material->SurfaceCastsShadow() ) return;
+		if ( material == NULL || !material->SurfaceCastsShadow() ) return;
 		offViewCaster_t caster;
 		caster.surface = modelSurface;
 		caster.material = material;
@@ -2818,6 +2869,43 @@ namespace {
 
 	// Volumes for the light's off-view casters whose shadow may reach the view, linked
 	// as R_AddLightSurfaces links a drawn caster's; true if any was added.
+	// The shadow of one surface in view, linked into the light; false if it casts none.
+	bool AddViewShadow( const drawSurf_s* surface, viewLight_s* light, const viewDef_s* view ) {
+		// frameAlloced geometry is one frame of imposter card (#315).  The card
+		// is an ordinary draw surface everywhere except the BLAS, so without
+		// this a light extrudes its flat quad while the tree's model still
+		// casts (the model is culled no earlier than draw time), laying a flat
+		// card shadow over the real one -- plainest on OpenGL, where the card
+		// itself is not drawn.  A card casts no shadow of its own.
+		if ( surface->geo == NULL || surface->geo->frameAlloced || !MaterialCastsFromLight( surface->material, light ) ) return false;
+		// no volume for entities that cast none (noShadow; a view weapon's depth hack
+		// implies it, RenderWorld.h) or are drawn in another depth range (a model depth
+		// hack): their volumes would not meet the world's depth
+		const renderEntity_t* entity = surface->space != NULL ? surface->space->entityDef : NULL;
+		if ( entity != NULL && ( entity->flags.noShadow ||
+				surface->space->weaponDepthHack || surface->space->modelDepthHack != 0.0f ||
+				( entity->suppressShadowInViewID != 0 &&
+					entity->suppressShadowInViewID == view->renderView.viewID ) ||
+				( entity->suppressShadowInLightID != 0 &&
+					entity->suppressShadowInLightID == light->lightDef->lightId ) ||
+				!EntityShadowInRange( entity, light, surface->space->modelMatrix, view ) ) ) {
+			return false;
+		}
+		const srfTriangles_t* volume = CreateShadowVolumeGeometry( surface, light );
+		if ( volume == NULL ) return false;
+		drawSurf_s* shadow = AllocInteractionSurface( surface );
+		shadow->geo = volume;
+		shadow->scissorRect = light->scissorRect;
+		shadow->dsFlags = ViewPotentiallyInsideShadow( surface, light, view ) ? DSF_VIEW_INSIDE_SHADOW : 0;
+		if ( shadow->dsFlags != 0 ) {
+			shadowVolumeStats.depthFail++;
+		}
+		drawSurf_s*& head = entity != NULL ? light->localShadows : light->globalShadows;
+		shadow->nextOnLight = head;
+		head = shadow;
+		return true;
+	}
+
 	bool AddOffViewShadows( viewLight_s* light, const viewDef_s* view ) {
 		bool added = false;
 		for ( int groupIndex = 0; groupIndex < offViewGroups.Num(); ++groupIndex ) {
@@ -2848,7 +2936,7 @@ namespace {
 				caster.surfID = source.surface->id;
 				caster.dsFlags = caster.geo->dsFlags;
 				if ( casterIndex == group.firstCaster && !SurfaceSharesLightArea( &caster, light ) ) break;	// per space
-				if ( !SurfaceIntersectsLight( &caster, light ) ) continue;
+				if ( !MaterialCastsFromLight( source.material, light ) || !SurfaceIntersectsLight( &caster, light ) ) continue;
 				if ( !ShadowMayReachView( caster.geo->bounds, space->modelMatrix, light, view ) ) continue;
 				const srfTriangles_t* volume = CreateShadowVolumeGeometry( &caster, light );
 				if ( volume == NULL ) continue;
@@ -3093,6 +3181,21 @@ void R_CommitAmbientDrawsurf( viewEntity_s* space,
 			space->entityDef->customShader );
 	}
 	R_GlobalShaderOverride( &material );
+	if ( material != NULL && !material->IsDrawn() ) {
+		if ( material->SurfaceCastsShadow() ) {
+			drawSurf_s caster;
+			memset( &caster, 0, sizeof( caster ) );
+			caster.geo = geometry;
+			caster.space = space;
+			caster.material = material;
+			caster.sort = material->GetSort();
+			caster.surfID = modelSurface->id;
+			caster.dsFlags = geometry->dsFlags;
+			caster.scissorRect = space->scissorRect;
+			frontEndShadowSurfaces.Append( AllocInteractionSurface( &caster ) );
+		}
+		return;
+	}
 	// Allocations, cache residency, shader evaluation, and list insertion stay
 	// on the render thread.  Workers only decide which immutable candidates are
 	// visible.
@@ -3521,6 +3624,7 @@ void R_AddLightSurfaces() {
 			interactionCache.clear();
 			shadowVolumeCache.clear();
 			shadowSilCache.clear();
+			movingShadowSources.clear();
 			interactionCacheWorld = world;
 		}
 		if ( frontEndInteractionIndexes.GetGranularity() < 65536 ) {
@@ -3549,6 +3653,13 @@ void R_AddLightSurfaces() {
 					++it;
 				}
 			}
+			for ( auto it = movingShadowSources.begin(); it != movingShadowSources.end(); ) {
+				if ( interactionCacheFrame - it->second.lastUsedFrame > INTERACTION_CACHE_MAX_AGE ) {
+					it = movingShadowSources.erase( it );
+				} else {
+					++it;
+				}
+			}
 		}
 	}
 	bool offViewGathered = false;
@@ -3566,44 +3677,8 @@ void R_AddLightSurfaces() {
 			if ( !SurfaceSharesLightArea( surface, light ) ) continue;
 			if ( !SurfaceIntersectsLight( surface, light ) ) continue;
 			const bool local = surface->space != NULL && surface->space->entityDef != NULL;
-			const renderEntity_t* casterEntity = surface->space != NULL ? surface->space->entityDef : NULL;
-			// no volume for entities that cast none (noShadow; a view weapon's depth hack
-			// implies it, RenderWorld.h) or are drawn in another depth range (a model depth
-			// hack): their volumes would not meet the world's depth
-			const bool suppressed = casterEntity != NULL && ( casterEntity->flags.noShadow ||
-				surface->space->weaponDepthHack || surface->space->modelDepthHack != 0.0f ||
-				( casterEntity->suppressShadowInViewID != 0 &&
-					casterEntity->suppressShadowInViewID == view->renderView.viewID ) ||
-				  ( casterEntity->suppressShadowInLightID != 0 &&
-					casterEntity->suppressShadowInLightID == light->lightDef->lightId ) ||
-				  !EntityShadowInRange( casterEntity, light, surface->space->modelMatrix, view ) );
-			const srfTriangles_t* volume = NULL;
-			// frameAlloced geometry is one frame of imposter card (#315).  The card
-			// is an ordinary draw surface everywhere except the BLAS, so without
-			// this a light extrudes its flat quad while the tree's model still
-			// casts (the model is culled no earlier than draw time), laying a flat
-			// card shadow over the real one -- plainest on OpenGL, where the card
-			// itself is not drawn.  A card casts no shadow of its own.
-			if ( shadowLight && surface->material->SurfaceCastsShadow() && surface->geo != NULL &&
-					!surface->geo->frameAlloced && !suppressed ) {
-				volume = CreateShadowVolumeGeometry( surface, light );
-			}
-			if ( volume != NULL ) {
-				drawSurf_s* shadow = AllocInteractionSurface( surface );
-				shadow->geo = volume;
-				shadow->scissorRect = light->scissorRect;
-				shadow->dsFlags = ViewPotentiallyInsideShadow( surface, light, view ) ? DSF_VIEW_INSIDE_SHADOW : 0;
-				if ( shadow->dsFlags != 0 ) {
-					shadowVolumeStats.depthFail++;
-				}
+			if ( shadowLight && AddViewShadow( surface, light, view ) ) {
 				hadCaster = true;
-				if ( local ) {
-					shadow->nextOnLight = light->localShadows;
-					light->localShadows = shadow;
-				} else {
-					shadow->nextOnLight = light->globalShadows;
-					light->globalShadows = shadow;
-				}
 			}
 
 			if ( light->material->IsFogLight() || light->material->IsBlendLight() ) {
@@ -3640,6 +3715,13 @@ void R_AddLightSurfaces() {
 				light->globalInteractions = interaction;
 			}
 		}
+		for ( int surfaceIndex = 0; shadowLight && surfaceIndex < frontEndShadowSurfaces.Num(); ++surfaceIndex ) {
+			const drawSurf_s* surface = frontEndShadowSurfaces[ surfaceIndex ];
+			if ( SurfaceSharesLightArea( surface, light ) && SurfaceIntersectsLight( surface, light ) &&
+					AddViewShadow( surface, light, view ) ) {
+				hadCaster = true;
+			}
+		}
 		if ( shadowLight && R_UseVulkanBackend() && r_offViewShadows.GetBool() ) {
 			if ( !offViewGathered ) {
 				RENDER_METRIC_SCOPE( "Gather off-view shadow casters" );
@@ -3661,6 +3743,7 @@ void R_InvalidateInteractionCache() {
 	interactionCache.clear();
 	shadowVolumeCache.clear();
 	shadowSilCache.clear();
+	movingShadowSources.clear();
 	interactionCacheWorld = NULL;
 }
 
@@ -3731,6 +3814,7 @@ void R_FreeBuiltDrawView() {
 	frontEndDynamicModels.Clear();
 	frontEndInteractionIndexes.SetNum( 0, false );	// keep the capacity; Clear() would free it every view
 	sortedDrawSurfaces.Clear();
+	frontEndShadowSurfaces.SetNum( 0, false );
 	frontEndModelSpaces.SetNum( 0, false );
 	frontEndSurfaceCandidates.SetNum( 0, false );
 	memset( materialRegisterCache, 0, sizeof( materialRegisterCache ) );

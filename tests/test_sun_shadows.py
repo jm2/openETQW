@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The sun's stencil shadows show, and fall away from the sun (#477).
+"""The sun's stencil shadows show, and fall away from the sun (#477, #480).
 
 vulkan-shadows counts the volumes drawn. It passed while none of them showed: they were
 wound the wrong way round, so every shadow counted down, and the interactions light a
 count below 0 (#267). This test looks at the picture instead.
 
 The Vulkan client (stencil path: r_rayTracing 0) looks down at valley's GDF base and then,
-in a second client, at canyon's, paused and without the HUD. In each it
+in a second client, at canyon's, paused and without the HUD or the gun. In each it
 captures r_shadows 1, 0 and 1 again. A pixel is shadowed when r_shadows 1 makes a channel
 darker by more than 8 of 255. On both maps:
   S1 the two captures with shadows on agree (at most 0.1% of the frame differs), so the
      scene really is still
-  S2 at least 2% of the frame is shadowed (under 0.3% before the fix). Canyon's sun is a
+  S2 at least 2% of the frame is shadowed (none was before the fix). Canyon's sun is a
      "shadowMapped" material, which the engine took to cast no shadow at all
 On valley, in fractions of the screen:
   S3 the wall inside the open hangar (0.52,0.485 - 0.56,0.53) is: at least 80%
   S4 the hangar's sunlit roof (0.50,0.385 - 0.62,0.425) is not: at most 30% (its skylights
      are; volumes that go towards the sun shadow nearly all of it)
-Retail 1.5 shadows the wall and leaves the roof lit. The screenshots show retail content
-and are deleted with the test's temporary directory.
+On canyon, two shadows that only a shadow-only mesh casts (textures/common/shadow*):
+  S5 the gate's wall, a static model (0.19,0.285 - 0.24,0.31): at least 80%
+  S6 the MCP, a skinned one (0.20,0.92 - 0.50,0.97): at least 80%
+Retail 1.5 shadows all of these but the roof, which it leaves lit. The screenshots show
+retail content and are deleted with the test's temporary directory.
 
 Usage: test_sun_shadows.py [--client-binary PATH] [--port N] [--log-dir DIR]
 Exit status: 0 pass, 1 fail, 77 skip (no client binary or retail data).
@@ -47,10 +50,12 @@ VIEWS = {  # screenshot_set.py's terrain_air
 FRAME = (0.0, 0.0, 1.0, 1.0)
 WALL = (0.52, 0.485, 0.56, 0.53)
 ROOF = (0.50, 0.385, 0.62, 0.425)
+GATE = (0.19, 0.285, 0.24, 0.31)
+MCP = (0.20, 0.92, 0.50, 0.97)
 DARKER = 8       # of 255, in any channel
 MAX_MOVED = 0.001
 MIN_FRAME = 0.02
-MIN_WALL = 0.80
+MIN_SHADOW = 0.80
 MAX_ROOF = 0.30
 
 
@@ -93,7 +98,7 @@ def capture(client: Path, data: Path, port: int, map_name: str, tmp: Path, log: 
             raise Failed(f"the player never spawned on {map_name}")
         gfx.sync()
         time.sleep(6.0)
-        for command in ("god", "noclip", "set g_showHud 0", f"setviewpos {VIEWS[map_name]}"):
+        for command in ("god", "noclip", "set g_showHud 0", "set ui_showGun 0", f"setviewpos {VIEWS[map_name]}"):
             gfx.send(command)
         gfx.sync()
         time.sleep(2.0)
@@ -147,9 +152,14 @@ def main() -> int:
                 expect(frame >= MIN_FRAME, f"S2 the sun's shadows show ({frame:.2%} of the frame; need >= {MIN_FRAME:.0%})")
                 if map_name == "valley":
                     wall = share(on, off, WALL)
-                    expect(wall >= MIN_WALL, f"S3 the hangar's inside wall is in shadow ({wall:.0%}; need >= {MIN_WALL:.0%})")
+                    expect(wall >= MIN_SHADOW, f"S3 the hangar's inside wall is in shadow ({wall:.0%}; need >= {MIN_SHADOW:.0%})")
                     roof = share(on, off, ROOF)
                     expect(roof <= MAX_ROOF, f"S4 the hangar's roof is lit ({roof:.0%} in shadow; need <= {MAX_ROOF:.0%})")
+                else:
+                    gate = share(on, off, GATE)
+                    expect(gate >= MIN_SHADOW, f"S5 the gate's wall casts a shadow ({gate:.0%}; need >= {MIN_SHADOW:.0%})")
+                    mcp = share(on, off, MCP)
+                    expect(mcp >= MIN_SHADOW, f"S6 the MCP casts a shadow ({mcp:.0%}; need >= {MIN_SHADOW:.0%})")
             except Failed as e:
                 expect(False, str(e))
 
