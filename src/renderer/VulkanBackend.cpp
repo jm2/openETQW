@@ -148,8 +148,6 @@ idCVar r_vkSkipGui(
 	"skip Vulkan GUI draws for renderer diagnostics"
 );
 
-idCVar r_vkOverlayPass( "r_vkOverlayPass", "1", CVAR_RENDERER | CVAR_BOOL,
-	"with MSAA, draw the glow and the GUI after it without it (#475)" );
 idCVar r_vkGlowDebug(
 	"r_vkGlowDebug",
 	"0",
@@ -758,16 +756,6 @@ struct sdVulkanBackendState {
 	VkPipeline				glowScreenPipeline;
 	// the frame's last pass: swapchain alpha to 1, colour untouched (#418)
 	VkPipeline				opaqueAlphaPipeline;
-	// What is drawn over the finished scene (the glow, the GUI) needs neither its samples
-	// nor its depth, so with MSAA the glow starts a pass on the swapchain image alone, and
-	// each pipeline used there has a single-sampled twin (#475).
-	struct overlayTwin_t {
-		VkPipeline			pipeline;
-		VkPipeline			twin;
-	};
-	idList< overlayTwin_t >		overlayTwins;
-	bool				overlayTwinsMissing;
-	bool				overlayPass;		// this frame's rendering is that pass
 	const sdDeclAtmosphere*	glowAtmosphere;
 	VkPipeline				worldPipeline;
 	VkPipeline				worldDepthPipeline;
@@ -1055,8 +1043,6 @@ struct sdVulkanBackendState {
 		glowBufferPipeline = VK_NULL_HANDLE;
 		glowScreenPipeline = VK_NULL_HANDLE;
 		opaqueAlphaPipeline = VK_NULL_HANDLE;
-		overlayTwinsMissing = false;
-		overlayPass = false;
 		glowAtmosphere = NULL;
 		worldPipeline = VK_NULL_HANDLE;
 		worldDepthPipeline = VK_NULL_HANDLE;
@@ -4135,11 +4121,6 @@ void DestroyGuiResources( sdVulkanBackendState& state ) {
 		state.DestroyPipeline( state.device, state.toolBlendPipeline, NULL );
 		state.toolBlendPipeline = VK_NULL_HANDLE;
 	}
-	for ( int i = 0; i < state.overlayTwins.Num(); ++i ) {
-		state.DestroyPipeline( state.device, state.overlayTwins[ i ].twin, NULL );
-	}
-	state.overlayTwins.Clear();
-	state.overlayTwinsMissing = false;
 	if ( state.overlayBlendPipeline != VK_NULL_HANDLE ) {
 		state.DestroyPipeline( state.device, state.overlayBlendPipeline, NULL );
 		state.overlayBlendPipeline = VK_NULL_HANDLE;
@@ -5319,47 +5300,6 @@ bool CreateInteractionPipeline( sdVulkanBackendState& state ) {
 	return created;
 }
 
-// Creates a pipeline for the main pass that also draws over the finished scene, and with
-// MSAA its twin for the overlay pass.
-bool CreateOverlayPipeline( sdVulkanBackendState& state, const VkGraphicsPipelineCreateInfo& info,
-	VkPipeline& pipeline, const char* what ) {
-	if ( !CheckVulkanResult( state.CreateGraphicsPipelines( state.device, VK_NULL_HANDLE, 1,
-		&info, NULL, &pipeline ), what ) ) {
-		return false;
-	}
-	if ( info.pMultisampleState->rasterizationSamples == VK_SAMPLE_COUNT_1_BIT ) {
-		return true;
-	}
-	VkPipelineMultisampleStateCreateInfo multisample = *info.pMultisampleState;
-	multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-	VkPipelineRenderingCreateInfo rendering = *static_cast< const VkPipelineRenderingCreateInfo* >( info.pNext );
-	rendering.depthAttachmentFormat = VK_FORMAT_UNDEFINED;
-	rendering.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
-	VkGraphicsPipelineCreateInfo twinInfo = info;
-	twinInfo.pNext = &rendering;
-	twinInfo.pMultisampleState = &multisample;
-	sdVulkanBackendState::overlayTwin_t twin = { pipeline, VK_NULL_HANDLE };
-	if ( CheckVulkanResult( state.CreateGraphicsPipelines( state.device, VK_NULL_HANDLE, 1,
-		&twinInfo, NULL, &twin.twin ), what ) ) {
-		state.overlayTwins.Append( twin );
-	} else {
-		state.overlayTwinsMissing = true;	// no overlay pass, then
-	}
-	return true;
-}
-
-// The pipeline to bind for a draw that may be in the overlay pass.
-VkPipeline OverlayPipeline( const sdVulkanBackendState& state, VkPipeline pipeline ) {
-	if ( state.overlayPass ) {
-		for ( int i = 0; i < state.overlayTwins.Num(); ++i ) {
-			if ( state.overlayTwins[ i ].pipeline == pipeline ) {
-				return state.overlayTwins[ i ].twin;
-			}
-		}
-	}
-	return pipeline;
-}
-
 bool CreateToolPipelineVariant( sdVulkanBackendState& state, bool depthTest,
 	bool blend, VkPipeline& pipeline ) {
 	VkShaderModule vertexModule = VK_NULL_HANDLE;
@@ -5485,7 +5425,8 @@ bool CreateToolPipelineVariant( sdVulkanBackendState& state, bool depthTest,
 	pipelineInfo.pColorBlendState = &blendState;
 	pipelineInfo.pDynamicState = &dynamicState;
 	pipelineInfo.layout = state.guiPipelineLayout;
-	const bool created = CreateOverlayPipeline( state, pipelineInfo, pipeline,
+	const bool created = CheckVulkanResult( state.CreateGraphicsPipelines(
+		state.device, VK_NULL_HANDLE, 1, &pipelineInfo, NULL, &pipeline ),
 		"vkCreateGraphicsPipelines(Radiant)" );
 	state.DestroyShaderModule( state.device, vertexModule, NULL );
 	state.DestroyShaderModule( state.device, fragmentModule, NULL );
@@ -5567,8 +5508,8 @@ void CreateOpaqueAlphaPipeline( sdVulkanBackendState& state, VkGraphicsPipelineC
 		shaderStages[ 0 ].module = vertexModule;
 		shaderStages[ 1 ].module = fragmentModule;
 		blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_A_BIT;
-		CreateOverlayPipeline( state, pipelineInfo, state.opaqueAlphaPipeline,
-			"vkCreateGraphicsPipelines(opaque alpha)" );
+		CheckVulkanResult( state.CreateGraphicsPipelines( state.device, VK_NULL_HANDLE, 1,
+			&pipelineInfo, NULL, &state.opaqueAlphaPipeline ), "vkCreateGraphicsPipelines(opaque alpha)" );
 	} else {
 		common->Warning( "Vulkan: the opaque-alpha shaders failed; the swapchain keeps the scene's alpha" );
 	}
@@ -5682,8 +5623,8 @@ void CreateGlowPipelines( sdVulkanBackendState& state ) {
 	blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
 		VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
 	if ( glowShaders ) {
-		CreateOverlayPipeline( state, pipelineInfo, state.glowScreenPipeline,
-			"vkCreateGraphicsPipelines(glow screen)" );
+		CheckVulkanResult( state.CreateGraphicsPipelines( state.device, VK_NULL_HANDLE, 1,
+			&pipelineInfo, NULL, &state.glowScreenPipeline ), "vkCreateGraphicsPipelines(glow screen)" );
 	}
 	if ( fragmentModule != VK_NULL_HANDLE ) {
 		state.DestroyShaderModule( state.device, fragmentModule, NULL );
@@ -5788,8 +5729,8 @@ void CreateGuiMaskPipelines( sdVulkanBackendState& state,
 		blendAttachment.blendEnable = blends[ i ].enable;
 		blendAttachment.srcColorBlendFactor = blends[ i ].source;
 		blendAttachment.dstColorBlendFactor = blends[ i ].destination;
-		if ( !CreateOverlayPipeline( state, guiInfo, state.guiMaskPipelines[ i ],
-			"vkCreateGraphicsPipelines(gui mask)" ) ) {
+		if ( !CheckVulkanResult( state.CreateGraphicsPipelines( state.device, VK_NULL_HANDLE, 1,
+			&guiInfo, NULL, &state.guiMaskPipelines[ i ] ), "vkCreateGraphicsPipelines(gui mask)" ) ) {
 			state.guiMaskPipelines[ i ] = VK_NULL_HANDLE;
 		}
 	}
@@ -6038,33 +5979,38 @@ bool CreateGuiResources( sdVulkanBackendState& state ) {
 	pipelineInfo.pDepthStencilState = &depthStencil;
 	pipelineInfo.pDynamicState = &dynamicState;
 	pipelineInfo.layout = state.guiPipelineLayout;
-	bool created = CreateOverlayPipeline( state, pipelineInfo, state.guiPipeline,
-			"vkCreateGraphicsPipelines(gui)" );
+	bool created = CheckVulkanResult( state.CreateGraphicsPipelines(
+		state.device, VK_NULL_HANDLE, 1, &pipelineInfo, NULL,
+		&state.guiPipeline ), "vkCreateGraphicsPipelines(gui)" );
 	if ( created ) {
 		blendAttachment.blendEnable = VK_FALSE;
 		blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
 		blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-		created = CreateOverlayPipeline( state, pipelineInfo, state.guiOpaquePipeline,
-			"vkCreateGraphicsPipelines(gui opaque)" );
+		created = CheckVulkanResult( state.CreateGraphicsPipelines(
+			state.device, VK_NULL_HANDLE, 1, &pipelineInfo, NULL,
+			&state.guiOpaquePipeline ), "vkCreateGraphicsPipelines(gui opaque)" );
 	}
 	if ( created ) {
 		blendAttachment.blendEnable = VK_TRUE;
 		blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
 		blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-		created = CreateOverlayPipeline( state, pipelineInfo, state.guiAddPipeline,
-			"vkCreateGraphicsPipelines(gui add)" );
+		created = CheckVulkanResult( state.CreateGraphicsPipelines(
+			state.device, VK_NULL_HANDLE, 1, &pipelineInfo, NULL,
+			&state.guiAddPipeline ), "vkCreateGraphicsPipelines(gui add)" );
 	}
 	if ( created ) {
 		blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
 		blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-		created = CreateOverlayPipeline( state, pipelineInfo, state.guiAlphaAddPipeline,
-			"vkCreateGraphicsPipelines(gui alpha add)" );
+		created = CheckVulkanResult( state.CreateGraphicsPipelines(
+			state.device, VK_NULL_HANDLE, 1, &pipelineInfo, NULL,
+			&state.guiAlphaAddPipeline ), "vkCreateGraphicsPipelines(gui alpha add)" );
 	}
 	if ( created ) {
 		blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
 		blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-		created = CreateOverlayPipeline( state, pipelineInfo, state.guiMultiplyPipeline,
-			"vkCreateGraphicsPipelines(gui multiply)" );
+		created = CheckVulkanResult( state.CreateGraphicsPipelines(
+			state.device, VK_NULL_HANDLE, 1, &pipelineInfo, NULL,
+			&state.guiMultiplyPipeline ), "vkCreateGraphicsPipelines(gui multiply)" );
 	}
 	state.DestroyShaderModule( state.device, vertexModule, NULL );
 	state.DestroyShaderModule( state.device, fragmentModule, NULL );
@@ -7437,42 +7383,33 @@ void BarrierMultisampleColor( const sdVulkanBackendState& state,
 	state.CmdPipelineBarrier2( commandBuffer, &dependencyInfo );
 }
 
-// Restarts the frame's rendering on the swapchain image, keeping its colour,
-// depth and stencil (after a copy or an offscreen pass ended it).
-void BeginSwapchainRendering( sdVulkanBackendState& state, VkCommandBuffer commandBuffer ) {
+// Restarts the frame's rendering on the swapchain image (after a copy or an offscreen
+// pass ended it), keeping its colour, depth and stencil; or, for a caller about to draw
+// over all of it, clearing them: a tile-based GPU would load them back from memory.
+void BeginSwapchainRendering( sdVulkanBackendState& state, VkCommandBuffer commandBuffer, bool clear = false ) {
+	const VkAttachmentLoadOp load = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+	BarrierMultisampleColor( state, commandBuffer, false );
 	VkRenderingAttachmentInfo colorAttachment;
 	memset( &colorAttachment, 0, sizeof( colorAttachment ) );
 	colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-	colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-	colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-	if ( state.overlayPass ) {
-		colorAttachment.imageView = state.swapchainViews[ state.imageIndex ];
-		colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-		VkRenderingInfo renderingInfo;
-		memset( &renderingInfo, 0, sizeof( renderingInfo ) );
-		renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-		renderingInfo.renderArea.extent = state.extent;
-		renderingInfo.layerCount = 1;
-		renderingInfo.colorAttachmentCount = 1;
-		renderingInfo.pColorAttachments = &colorAttachment;
-		state.CmdBeginRendering( commandBuffer, &renderingInfo );
-		return;
-	}
-	BarrierMultisampleColor( state, commandBuffer, false );
 	SetMainColorAttachment( state, colorAttachment );
+	colorAttachment.loadOp = load;
+	colorAttachment.clearValue.color.float32[ 3 ] = 1.0f;
+	colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 	VkRenderingAttachmentInfo depthAttachment;
 	memset( &depthAttachment, 0, sizeof( depthAttachment ) );
 	depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	depthAttachment.imageView = state.depthViews[ state.imageIndex ];
 	depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-	depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	depthAttachment.loadOp = load;
+	depthAttachment.clearValue.depthStencil.depth = 1.0f;
 	depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 	VkRenderingAttachmentInfo stencilAttachment;
 	memset( &stencilAttachment, 0, sizeof( stencilAttachment ) );
 	stencilAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	stencilAttachment.imageView = state.depthViews[ state.imageIndex ];
 	stencilAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-	stencilAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	stencilAttachment.loadOp = load;
 	stencilAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 	VkRenderingInfo renderingInfo;
 	memset( &renderingInfo, 0, sizeof( renderingInfo ) );
@@ -8108,7 +8045,6 @@ bool sdVulkanBackend::BeginFrame( int width, int height ) {
 	dependencyInfo.pImageMemoryBarriers = frameBarriers;
 	state->CmdPipelineBarrier2( frame.commandBuffer, &dependencyInfo );
 	BarrierMultisampleColor( *state, frame.commandBuffer, true );
-	state->overlayPass = false;
 
 	VkRenderingAttachmentInfo colorAttachment;
 	memset( &colorAttachment, 0, sizeof( colorAttachment ) );
@@ -8253,7 +8189,7 @@ void sdVulkanBackend::EndFrame( bool ) {
 			scissor.extent = state->extent;
 			state->CmdSetScissor( frame.commandBuffer, 0, 1, &scissor );
 			state->CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-				OverlayPipeline( *state, state->opaqueAlphaPipeline ) );
+				state->opaqueAlphaPipeline );
 			state->CmdDraw( frame.commandBuffer, 3, 1, 0, 0 );
 		}
 		state->CmdEndRendering( frame.commandBuffer );
@@ -11737,8 +11673,6 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	}
 }
 
-static bool EndVulkanOverlayPass( sdVulkanBackendState& state );
-
 void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 	if ( state == NULL || state->worldPipeline == VK_NULL_HANDLE || view == NULL ) {
 		return;
@@ -11751,9 +11685,6 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 	// buffer on first scene use so the later BeginFrame call simply observes an
 	// already-active frame and EndFrame still owns submission/presentation.
 	if ( !state->frameActive && !BeginFrame( 0, 0 ) ) {
-		return;
-	}
-	if ( !EndVulkanOverlayPass( *state ) ) {
 		return;
 	}
 	// the postprocess glow later in the frame takes this view's parameters, as
@@ -13481,38 +13412,6 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 	}
 }
 
-// Back to the main pass from the overlay pass, for a view drawn over the GUI (the limbo
-// menu's player model): the picture so far goes into the multisampled image.  The depth is
-// the scene's, as if there had been no overlay pass.
-// False if it could not.
-static bool EndVulkanOverlayPass( sdVulkanBackendState& state ) {
-	if ( !state.overlayPass ) {
-		return true;
-	}
-	if ( !CopyCurrentRender( state, false ) ) {
-		return false;
-	}
-	state.overlayPass = false;
-	sdVulkanFrame& frame = state.frames[ state.frameIndex ];
-	BeginSwapchainRendering( state, frame.commandBuffer );
-	// the glow's own last pass, with parameters that change nothing
-	const float width = static_cast< float >( state.extent.width );
-	const float height = static_cast< float >( state.extent.height );
-	const float pushConstants[ 24 ] = {
-		1.0f, 0.0f, 0.0f, 0.0f,
-		1.0f, 1.0f, 0.0f, 0.0f,
-		1.0f, 1.0f, 1.0f, 0.0f,
-		width, height, width, height,
-		width, height, 0.0f, 0.0f,
-		2.0f, 0.0f, 0.0f, 0.0f
-	};
-	DrawGlowTriangle( state, frame.commandBuffer, state.glowScreenPipeline,
-		state.glowDescriptorSets[ 3 ], state.extent.width, state.extent.height, pushConstants, 24 );
-	// the glow's pipeline has no dynamic depth bias, and DrawView takes it to be set to 0
-	state.CmdSetDepthBias( frame.commandBuffer, 0.0f, 0.0f, 0.0f );
-	return true;
-}
-
 // guis/postprocess's postprocess/glow material (#233).  Retail's stages:
 // downsample_glare (_currentRender -> _postProcessBuffer_1), blur_bilinear
 // horizontally (-> 0) and vertically (-> 1), then the glow over the screen:
@@ -13532,8 +13431,8 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 		return false;
 	}
 	// The blurs follow the copy, so the rendering stays ended: to restart it for them
-	// to end it again loads, stores and resolves the whole screen, which took about a
-	// millisecond with 4x MSAA on an Apple M1 Max (#475).
+	// to end it again loads, stores and resolves the whole screen, which took about half
+	// a millisecond with 4x MSAA on an Apple M1 Max (#475).
 	if ( !EnsureGlowBuffers( *state ) || !CopyCurrentRender( *state, false ) ) {
 		return false;
 	}
@@ -13567,7 +13466,9 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 	pushConstants[ 19 ] = 1.0f;
 	DrawGlowBufferPass( *state, frame.commandBuffer, 1, state->glowDescriptorSets[ 2 ],
 		pushConstants, 24 );
-	// the glow, back on the swapchain image (colour and depth as the frame left them)
+	// The glow, back on the swapchain image.  It covers the colour, and what follows is the
+	// GUI, which has no depth test, and any view drawn over it, which should not be hidden
+	// by the scene's depth.
 	VkMemoryBarrier2 attachmentBarrier;
 	memset( &attachmentBarrier, 0, sizeof( attachmentBarrier ) );
 	attachmentBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
@@ -13585,15 +13486,13 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 	dependencyInfo.memoryBarrierCount = 1;
 	dependencyInfo.pMemoryBarriers = &attachmentBarrier;
 	state->CmdPipelineBarrier2( frame.commandBuffer, &dependencyInfo );
-	// the rest of the frame draws over the scene
-	state->overlayPass = r_vkOverlayPass.GetBool() && state->overlayTwins.Num() > 0 && !state->overlayTwinsMissing;
-	BeginSwapchainRendering( *state, frame.commandBuffer );
+	BeginSwapchainRendering( *state, frame.commandBuffer, true );
 	pushConstants[ 12 ] = screenWidth;
 	pushConstants[ 13 ] = screenHeight;
 	pushConstants[ 14 ] = screenWidth;
 	pushConstants[ 15 ] = screenHeight;
 	pushConstants[ 20 ] = 2.0f;
-	DrawGlowTriangle( *state, frame.commandBuffer, OverlayPipeline( *state, state->glowScreenPipeline ),
+	DrawGlowTriangle( *state, frame.commandBuffer, state->glowScreenPipeline,
 		state->glowDescriptorSets[ 3 ], state->extent.width, state->extent.height,
 		pushConstants, 24 );
 	state->guiDrawCalls++;
@@ -13634,7 +13533,7 @@ bool DrawGuiFanVertices( sdVulkanBackendState& state, VkPipeline pipeline,
 	scissor.extent = state.extent;
 	state.CmdSetScissor( frame.commandBuffer, 0, 1, &scissor );
 	state.CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-		OverlayPipeline( state, pipeline ) );
+		pipeline );
 	state.CmdBindDescriptorSets( frame.commandBuffer,
 		VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, descriptorSetCount,
 		descriptorSets, 0, NULL );
@@ -13772,7 +13671,7 @@ bool sdVulkanBackend::DrawOverlayTriangles( const void* imageOwner,
 	state->CmdSetScissor( frame.commandBuffer, 0, 1, &scissor );
 
 	state->CmdBindPipeline( frame.commandBuffer,
-		VK_PIPELINE_BIND_POINT_GRAPHICS, OverlayPipeline( *state, state->overlayBlendPipeline ) );
+		VK_PIPELINE_BIND_POINT_GRAPHICS, state->overlayBlendPipeline );
 	state->CmdSetDepthBias( frame.commandBuffer, 0.0f, 0.0f, 0.0f );
 	state->CmdBindDescriptorSets( frame.commandBuffer,
 		VK_PIPELINE_BIND_POINT_GRAPHICS, state->guiPipelineLayout, 0, 1,
