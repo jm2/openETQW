@@ -2764,6 +2764,12 @@ namespace {
 	idCVar r_sunOutsideOnly( "r_sunOutsideOnly", "1", CVAR_RENDERER | CVAR_BOOL,
 		"keep the sun out of the map's indoor areas, as retail does" );
 
+	// the areas dmap found a model in, or NULL
+	const idList< int >* FixedAreas( idRenderModel* model ) {
+		const idList< int >* areas = model != NULL ? model->GetFixedAreas() : NULL;
+		return areas != NULL && areas->Num() > 0 ? areas : NULL;
+	}
+
 	// whether the sun reaches any of a space
 	bool SpaceInSun( viewEntity_s* space ) {
 		if ( space->inSun == viewEntity_s::SUN_UNKNOWN ) {
@@ -2773,6 +2779,16 @@ namespace {
 				inSun = true;
 			} else if ( space->entityDef == NULL ) {
 				inSun = world->BackendSunInArea( idRenderWorldLocal::BackendWorldModelArea( space->model ) );
+			} else if ( space->entityDef->numAreas > 0 || FixedAreas( space->model ) != NULL ) {
+				// the areas it is in; a box reaches through the walls, and outdoors is all round
+				const idList< int >* fixed = FixedAreas( space->model );
+				const bool own = space->entityDef->numAreas > 0;
+				const int* areas = own ? space->entityDef->areas : fixed->Begin();
+				const int numAreas = own ? space->entityDef->numAreas : fixed->Num();
+				inSun = false;
+				for ( int index = 0; index < numAreas && !inSun; ++index ) {
+					inSun = world->BackendSunInArea( areas[ index ] );
+				}
 			} else if ( space->numInsts <= 0 ) {
 				const idBounds local = !space->entityDef->bounds.IsCleared() ? space->entityDef->bounds :
 					space->model->Bounds( space->entityDef );
@@ -2856,7 +2872,8 @@ namespace {
 			// Not the moving ones: the shadows of those out of sight are not drawn
 			// (GatherOffViewCasters takes the static ones).
 			if ( entity->callback == NULL && model->IsDynamicModel() == DM_STATIC && !R_IsStuffModel( model ) &&
-					!entity->flags.weaponDepthHack && entity->modelDepthHack == 0.0f ) {
+					!entity->flags.weaponDepthHack && entity->modelDepthHack == 0.0f &&
+					!entity->flags.pushIntoConnectedOutsideAreas && !entity->flags.pushIntoOutsideAreas ) {
 				idBounds world;
 				BoundsToWorld( visibilityBounds, modelMatrix, world );
 				if ( !view->renderWorld->BackendBoxVisible( world ) ) {

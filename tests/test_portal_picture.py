@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Culling by the map's portals does not change the picture (#483).
+"""Culling by the map's portals does not change the picture (#483); the sun stays outdoors (#482).
 
 The renderer draws only the areas a view sees through the map's portals
 (src/renderer/PortalFlood.h; r_usePortals 0 draws every area).  Vulkan, without ray tracing.
@@ -10,6 +10,8 @@ above 16 of 255, in each view:
   P0 two frames with r_usePortals 1 differ by at most 0.5%, or P1 would mean little
   P1 r_usePortals 1 and 0 differ by no more than those two do, plus 0.05%
   P2 the client's count of visible areas, printed as it exits, is under half of them
+  P3 in the first view, indoors, the sun lights at most 1% of the pixels (without its light,
+     r_skipAtmosInteractions 1, no more differ), and at least 10% with r_sunOutsideOnly 0
 The screenshots show retail content and are deleted with the test's temporary directory.
 
 Usage: test_portal_picture.py [--client-binary PATH] [--port N] [--log-dir DIR]
@@ -111,6 +113,20 @@ def main() -> int:
                     time.sleep(0.3)
                     return screenshot(gfx, Path(tmp) / f"{view}-{name}.tga")
 
+                if view == next(iter(VIEWS)):
+                    def sunlit(outside_only: int) -> float:
+                        shots = []
+                        for skip in (0, 1):
+                            gfx.send(f"set r_sunOutsideOnly {outside_only}")
+                            gfx.send(f"set r_skipAtmosInteractions {skip}")
+                            shots.append(frame(f"sun{outside_only}{skip}", 1))
+                        gfx.send("set r_sunOutsideOnly 1")
+                        gfx.send("set r_skipAtmosInteractions 0")
+                        return difference(*shots)
+
+                    kept_out, let_in = sunlit(1), sunlit(0)
+                    expect(kept_out <= 1.0, f"P3 the sun stays outdoors (it lights {kept_out:.2f}%; need <= 1%)")
+                    expect(let_in >= 10.0, f"P3 it would light the room (with r_sunOutsideOnly 0, {let_in:.2f}%; need >= 10%)")
                 culled = frame("culled", 1)
                 everything = frame("everything", 0)
                 again = frame("again", 1)
