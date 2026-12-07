@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "totalFiles": 5665,
+  "totalFiles": 5666,
   "counts": {
     "SDK": 1070,
     "Doom3_GPL": 309,
@@ -9,7 +9,7 @@
     "Reconstruction_original": 394
   },
   "postSplitCounts": {
-    "Reconstruction_original": 381,
+    "Reconstruction_original": 382,
     "ThirdParty": 2,
     "Retail_asset": 4,
     "Doom3_GPL": 2,
@@ -49753,9 +49753,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "6bb4a6d56471a0e1b26aac89b9a0f79d3fec097ea9fe88634ab421cdeeb9ea59",
-      "canonicalSha256": "6bb4a6d56471a0e1b26aac89b9a0f79d3fec097ea9fe88634ab421cdeeb9ea59",
-      "bytes": 69615,
+      "rawSha256": "14a1b9d100f08b91c9c7609b1c33beac2f49bbfaa80863ad39210682dacafcb1",
+      "canonicalSha256": "14a1b9d100f08b91c9c7609b1c33beac2f49bbfaa80863ad39210682dacafcb1",
+      "bytes": 70127,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": "GPL-3.0-or-later"
@@ -50922,6 +50922,18 @@
       "bytes": 12546,
       "addedAfterSplit": true,
       "addedIn": "96be8171ffa1e6299cb40d4423a3e10c3a54cd81",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/test_stuff_vertex_cache.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "b65b8a4638847985d3a50c1999d5621019c5e478e4340c2523b6021b394572ce",
+      "canonicalSha256": "b65b8a4638847985d3a50c1999d5621019c5e478e4340c2523b6021b394572ce",
+      "bytes": 6656,
+      "addedAfterSplit": true,
+      "addedIn": "83d6b498882b6d44c44a1de7e40a09890f434e02",
       "spdx": "GPL-3.0-or-later"
     },
     {
