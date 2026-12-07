@@ -1598,6 +1598,23 @@ if build_engine and build_dedicated
     is_parallel: false,
   )
 
+  # At r_aspectRatio 1 the GUI fits the screen (#456)
+  test(
+    'gui-aspect',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_gui_aspect.py',
+      '--client-binary', campaign_client,
+      '--port', '29918',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'gui-aspect',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
+    is_parallel: false,
+  )
+
   # Vulkan MSAA: r_multiSamples runs at the device's highest count up to the
   # request and smooths the world's edges (#423)
   test(
