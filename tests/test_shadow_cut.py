@@ -10,7 +10,11 @@ the frames compared differ only in the cvar.  Of the pixels, counted as differen
   S1 r_vkShadowCut 1 and 0 differ by no more than those two do, plus 0.1%
   S2 r_shadows 1 and 0 differ by at least 1%: there are shadows to compare (#477)
   S3 the client's count of cut volumes, printed as it exits, is not 0
-  S4 nor did anything lit without known bounds leave a view's volumes uncut (#515)
+  S4 nor did it leave all of a view's volumes uncut, for something lit without known bounds
+A second client looks at a view of refinery that has a surface without triangles or bounds, as
+the game's effects leave one (#515).  It's lit, so it once left every volume in the view uncut:
+  S5 volumes were cut there
+  S6 no view was left uncut
 The screenshots show retail content and are deleted with the test's temporary directory.
 
 Usage: test_shadow_cut.py [--client-binary PATH] [--port N] [--log-dir DIR]
@@ -34,6 +38,7 @@ from test_menu_cursor import screenshot  # noqa: E402
 from test_reconnect_restart import Failed, spawn  # noqa: E402
 
 VIEW = "4371.7 8523.5 3402.5 248.0 15 0"
+EMPTY_VIEW = "4154 -11171 3069 90 15 0"
 CHANGED = 8
 MAX_NOISE = 0.5      # percent
 MAX_EXTRA = 0.1      # percent
@@ -79,23 +84,36 @@ def main() -> int:
         if not ok:
             failures.append(what)
 
-    with h.PrivateTempDir(prefix="openetqw-shadow-cut-") as tmp:
-        gfx = DevmapClient(client, data, args.port, map_name="quarry", log_path=log,
+    def make_client(map_name: str, cvars: dict[str, str]) -> DevmapClient:
+        gfx = DevmapClient(client, data, args.port, map_name=map_name,
+                           log_path=log and log.with_name(f"shadow-cut-{map_name}.log"),
                            cvars={"si_rules": "sdGameRulesObjective", "r_vkValidation": "0", "r_rayTracing": "0",
-                                  "r_vkBakedShadows": "0",
-                                  "r_multiSamples": "0", "g_showHud": "0"})
+                                  "r_multiSamples": "0", **cvars})
         gfx.name = "VulkanClient"
         gfx.slot = 0
+        return gfx
+
+    def look(gfx: DevmapClient, view: str) -> None:
+        gfx.start()
+        if not gfx.wait_for_text("------------- ETQW initialized -------------", 180.0):
+            raise Failed("the client never started")
+        gfx.sync(150.0)
+        spawn(gfx, gfx, "gdf", timeout=90.0)
+        time.sleep(3.0)
+        gfx.send("noclip")
+        gfx.send(f"setviewpos {view}")
+        time.sleep(2.0)
+
+    def counts(gfx: DevmapClient) -> tuple[int, int]:
+        """The volumes cut and the views left uncut, as the client printed them on exit; -1, -1 if it did not."""
+        found = [m.groups() for line in gfx.snapshot()
+                 if (m := re.search(r"Vulkan shadow volumes: .* (\d+) cut, (\d+) views uncut$", line.text.strip()))]
+        return (int(found[-1][0]), int(found[-1][1])) if found else (-1, -1)
+
+    with h.PrivateTempDir(prefix="openetqw-shadow-cut-") as tmp:
+        gfx = make_client("quarry", {"r_vkBakedShadows": "0", "g_showHud": "0"})
         try:
-            gfx.start()
-            if not gfx.wait_for_text("------------- ETQW initialized -------------", 180.0):
-                raise Failed("the client never started")
-            gfx.sync(150.0)
-            spawn(gfx, gfx, "gdf", timeout=90.0)
-            time.sleep(3.0)
-            gfx.send("noclip")
-            gfx.send(f"setviewpos {VIEW}")
-            time.sleep(2.0)
+            look(gfx, VIEW)
             gfx.send("pauseGame")
             gfx.sync()
             time.sleep(1.0)
@@ -126,16 +144,28 @@ def main() -> int:
         finally:
             code = gfx.quit()
         expect(code == 0, f"the client exits 0 (exit {code})")
-        counts = [m.groups() for line in gfx.snapshot()
-                  if (m := re.search(r"Vulkan shadow volumes: .* (\d+) cut, (\d+) views uncut$", line.text.strip()))]
-        cut, uncut = counts[-1] if counts else ("no count", "no count")
-        expect(cut.isdigit() and int(cut) > 0, f"S3 volumes were cut ({cut})")
-        expect(uncut == "0", f"S4 no view was left uncut ({uncut})")
+        cut, uncut = counts(gfx)
+        expect(cut > 0, f"S3 volumes were cut ({cut})")
+        expect(uncut == 0, f"S4 no view was left uncut ({uncut})")
+
+    gfx = make_client("refinery", {})
+    try:
+        look(gfx, EMPTY_VIEW)
+        time.sleep(4.0)
+    except Failed as e:
+        failures.append(str(e))
+        print(f"FAIL: {e}")
+    finally:
+        code = gfx.quit()
+    expect(code == 0, f"the client on refinery exits 0 (exit {code})")
+    cut, uncut = counts(gfx)
+    expect(cut > 0, f"S5 volumes were cut on refinery ({cut})")
+    expect(uncut == 0, f"S6 no view was left uncut there ({uncut})")
 
     if failures:
         print(f"FAIL: {len(failures)} check(s) failed")
         return 1
-    print("PASS: the sun's shadows are the same with their volumes cut")
+    print("PASS: the sun's shadow volumes are cut, and the picture is the same")
     return 0
 
 
