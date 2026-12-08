@@ -96,27 +96,33 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
      moved after the other opaque and decal surfaces (#275).
 3. **`RunRasterLighting`,** started by the first surface sorted after `SS_DECAL`, or by the
    first stuff grass. Everything drawn before it gets the lighting; nothing after it does.
-   1. **Scene-albedo snapshot,** for MegaTexture terrain.
+   1. **Scene-albedo snapshot,** for MegaTexture terrain that a light other than the sun
+      reaches. It ends the render pass, which a tile-based GPU pays for with a store and a load
+      of the whole screen, so the sun's terrain does without (#475).
    2. **Ambient:** `ClearViewStencil()` (0), then the ambient-cube pass
       (`ambient_cube.frag`) over the lit opaque surfaces up to `SS_DECAL`, skipping
       translucent ones and MegaTexture.
       - It multiplies the destination (2·src·dst; the shader writes ambient/2, so up to 2
         fits the UNORM target).
       - It marks the stencil "equal 0, then increment", so each pixel is scaled once.
+      - The terrain the sun lights goes first, with the same blend and marks: its colour times
+        retail's `notlit_lit` constant (`VulkanSunTerrainFactors`).
       - Surfaces with an `ambSurf` bit take the flat `minSpecAmbientColor` instead of the
         cube, as OpenGL's amblit does (#257). Other surfaces get the cube plus its
         specular term (2 × specular map × the specular cube along the reflection).
       - A second, additive draw puts back self-illumination (#249).
    3. **Flat ambient:** a full-screen multiply by `r_rayTracingAmbient` (0.34) over the
-      pixels the cube pass didn't mark (the stencil-zero-only pipeline). It also covers
-      MegaTexture terrain.
-   4. **Per light:** clear the light's scissor in the stencil to 128, draw the shadow
+      pixels that aren't marked (the stencil-zero-only pipeline). It also covers the
+      MegaTexture terrain that the sun doesn't light.
+   4. **Per light,** the sun first, as retail's `R_DrawMTInteractions`: clear the light's scissor in the stencil to 128, draw the shadow
       volumes (INCR/DECR_AND_WRAP; z-fail, or z-pass for an external volume), then the interactions.
       - Shadowed interactions test GREATER_OR_EQUAL against 128, as OpenGL does (#271).
-      - Terrain lit by the sun uses retail's `notlit_lit` and its shadow split
-        (`minSpecShadowColor`) (#242).
-      - Sunlit models are scaled by m where the count is above zero (LESS against 128)
-        (#268).
+      - Terrain lit by the sun is scaled by `minSpecShadowColor` where the count is above zero,
+        as retail (#242). A pixel that its light took past white is darkened from white.
+        `r_vkTerrainScale 0` adds the light from the snapshot instead, in two parts.
+      - Under a shadowed sun its other surfaces are lit once, whatever the count, and then
+        scaled by m where the count is above zero (LESS against 128), sun and ambient alike, as
+        retail's quad does (#268).
    5. **Fog:** clear the stencil to 0 again, then fog each lit, non-translucent surface
       once (stencil) (#236). Translucent surfaces, grass among them (`valley_stuff`'s coverage is
       MC_TRANSLUCENT), aren't fogged here.
@@ -128,8 +134,10 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
 ### More Vulkan details
 
 - **Layouts:** `guiDescriptorSetLayout` has 5 bindings (`VULKAN_MATERIAL_TEXTURES`: diffuse,
-  bump, specular, self-illumination, ambient cube). The front-end layout has 6, adding the
-  specular cube, with the same push-constant range. The ambient-cube pipelines use
+  bump, specular, self-illumination, ambient cube). The front-end layout has 8
+  (`VULKAN_FRONTEND_TEXTURES`), with the same push-constant range: the ambient pass takes those
+  5 and the specular cube, and terrain takes six MegaTexture levels, all 2D, the detail texture
+  and its mask. The ambient-cube pipelines use
   `frontEndPipelineLayout`, so bind the joint set (set 1) with that same layout.
 - **Ambient-cube push constants** (40 floats):
   - 16–18: the view origin in model space;
@@ -159,8 +167,8 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
 
 | user | clear | test |
 |---|---|---|
-| ambient-cube marks and the flat ambient | 0 (`ClearViewStencil`) | cube: equal 0, then increment; flat: equal 0 |
-| a light's shadows | 128 over the light scissor | lit: 128 >= stencil; shadowed scale: 128 < stencil |
+| sunlit terrain, ambient-cube marks and the flat ambient | 0 (`ClearViewStencil`) | terrain and cube: equal 0, then increment; flat: equal 0 |
+| a light's shadows | 128 over the light scissor | lit: 128 >= stencil; shadowed scale: 128 < stencil, then 128 |
 | fog once | 0 | equal 0, then increment |
 
 A new stencil user must pick its baseline and say where it clears.
@@ -236,6 +244,9 @@ instead.
   - `megaTextureInfo` prints each level's state. Its `valid` flag can stay 1 across a
     teleport, so time against "256 loaded and decoded, 0 queued, 0 to upload".
   - Use a different teleport target each time, since a repeat hits a warm tile cache.
+- **One draw:** `mega_levels.frag` takes every level at once, from the finest down.
+  `r_vkTerrainOneDraw 0` blends a draw per level instead, as a device with the minimum
+  push-constant range does (#475).
 - **The decoder** (`megatexturecodec.cpp`) is bit-identical to the original reference
   loop. The IDCT sums only the nonzero coefficients, from a product table, in the original
   order (#247).
