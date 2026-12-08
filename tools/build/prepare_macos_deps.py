@@ -15,10 +15,11 @@ ICD manifest in <prefix>/share/vulkan/icd.d), with the SPIRV-Tools it links.
 KosmicKrisp replaced MoltenVK (#417: about 3x the frame rate on an M1 Max; owner,
 2026-11-02). It needs Metal 4, so it and SPIRV-Tools are built for macOS 26.0;
 on an older macOS the driver does not load and the engine starts on OpenGL.
-The Mesa build is KisakCOD's recipe (jm2/kisakcod, ADR-0011, #971/#974): the
-macOS platform for the Metal WSI, LLVM for its CLC shaders, and four patches for
-leaked render-pass descriptors and drawables (a drawable kept across a swapchain
-rebuild left the window black after a fullscreen round trip). Build-host tools,
+The Mesa build is KisakCOD's recipe (jm2/kisakcod, ADR-0011, #971/#974): the macOS
+platform for the Metal WSI, LLVM for its CLC shaders, and one of its patches
+(MESA_PATCHES). It must be 26.3 or newer, which has the others: an older one leaks
+render-pass descriptors and drawables, and draws into an image that is still on
+screen (#448). Build-host tools,
 not pins: LLVM (llvm-config, Homebrew's keg-only llvm is found), SPIRV-LLVM-
 Translator, libclc, bison, glslang, and a python3 with packaging, mako and yaml
 (--mesa-python).
@@ -56,42 +57,18 @@ SOURCES = {
     "SPIRV-Headers": ("https://github.com/KhronosGroup/SPIRV-Headers.git", "vulkan-sdk-1.4.363.0", "496543121ce6419f23d6fa5d7194ba66c36212d2"),
     "SPIRV-Tools": ("https://github.com/KhronosGroup/SPIRV-Tools.git", "vulkan-sdk-1.4.363.0", "ef96ed763b43b59b33b31b362f09a02b729fa1c9"),
 }
-MESA_VERSION = "26.2.4"
+MESA_VERSION = "26.3.1"
 MESA_URL = f"https://archive.mesa3d.org/mesa-{MESA_VERSION}.tar.xz"
-MESA_SHA256 = "bce5f7fbebb934373b86c999a064d52fb5065878dc57f287f95346648ec832e9"
+MESA_SHA256 = "4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
 # KisakCOD's KosmicKrisp patches (its macos_runtime_mesa.cmake): (file, pattern, replacement,
 # text that must then be present). Drop them once a Mesa release carries the fixes.
 MESA_PATCHES = (
-    # mtl_new_render_pass_descriptor inits a descriptor `new` already initialized: every
-    # render pass leaked its first colour attachment array
-    ("src/kosmickrisp/bridge/mtl_render_state.m", r"\[\[MTL4RenderPassDescriptor new\] init\]",
-     "[MTL4RenderPassDescriptor new]", "return [MTL4RenderPassDescriptor new];"),
-    # kk_queue_submit presented the retained drawable and never released it: one per frame
-    ("src/kosmickrisp/vulkan/kk_queue.c", r"mtl_drawable_present\(cmd_buffer->drawable\);$",
-     "mtl_drawable_present(cmd_buffer->drawable); mtl_release(cmd_buffer->drawable);",
-     "mtl_drawable_present(cmd_buffer->drawable); mtl_release(cmd_buffer->drawable);"),
-    # a command buffer freed or re-recorded before its submit kept its drawable, so each
-    # swapchain rebuild held one of the layer's three; a fullscreen round trip ran out
-    ("src/kosmickrisp/vulkan/kk_cmd_buffer.c", r"^   mtl_release\(cmd->argument_table\);$",
-     "   if (cmd->drawable) mtl_release(cmd->drawable);    mtl_release(cmd->argument_table);",
-     "if (cmd->drawable) mtl_release(cmd->drawable);    mtl_release(cmd->argument_table)"),
+    # a command buffer re-recorded before its submit kept its drawable; a swapchain that holds
+    # on to its layer's three left the window black after a fullscreen round trip
     ("src/kosmickrisp/vulkan/kk_wsi.c", r"^   mtl_retain\(drawable\);$",
      "   if (cmd->drawable) mtl_release(cmd->drawable);    mtl_retain(drawable);",
      "if (cmd->drawable) mtl_release(cmd->drawable);    mtl_retain(drawable)"),
 )
-# Upstream Mesa commits backported to MESA_VERSION, their diffs unmodified (git format-patch,
-# the header trimmed of e-mail addresses; applied with patch -p1): (file under
-# tools/build/macos, SHA-256, (source file, text that must then be present)). Drop each once
-# MESA_VERSION carries it.
-MESA_UPSTREAM_PATCHES = (
-    # bfe08f7c878448ea7112c449862684dc03772528 (first in 26.3), "kk: Wait on drawable
-    # availability before rendering to it": kk_queue_submit never waited on the drawable, so
-    # the GPU could draw into one the display still showed (stale or bouncing frames; #448)
-    ("mesa-kk-wait-for-drawable.patch",
-     "2d4eaa7963e28aeea694400c978f827c1e39cb2383dccf69abc44cd0d7909395",
-     ("src/kosmickrisp/vulkan/kk_queue.c", "mtl_command_queue_wait_for_drawable(queue->mtl_handle,")),
-)
-PATCH_DIR = Path(__file__).resolve().parent / "macos"
 ARCHITECTURES = {"arm64": "arm64"}  # macOS is arm64 only (owner, 2026-09-30)
 
 
@@ -150,15 +127,6 @@ def build_kosmickrisp(prefix: Path, work: Path, python: Path) -> None:
     shutil.rmtree(source, ignore_errors=True)
     with tarfile.open(archive) as tar:
         tar.extractall(work, filter="data")
-    for patch_name, patch_sha256, (name, expected) in MESA_UPSTREAM_PATCHES:
-        patch_file = PATCH_DIR / patch_name
-        patch_digest = hashlib.sha256(patch_file.read_bytes()).hexdigest()
-        if patch_digest != patch_sha256:
-            raise SystemExit(f"prepare_macos_deps: {patch_name} has SHA-256 {patch_digest}, expected {patch_sha256}")
-        # the tree is extracted afresh above, so each patch meets the clean 26.2.4 sources
-        run(["patch", "-p1", "--batch", "--input", str(patch_file)], cwd=source)
-        if expected not in (source / name).read_text(encoding="utf-8"):
-            raise SystemExit(f"prepare_macos_deps: {patch_name} did not apply to {name}")
     for name, pattern, replacement, expected in MESA_PATCHES:
         path = source / name
         text, count = re.subn(pattern, replacement, path.read_text(encoding="utf-8"), flags=re.M)
