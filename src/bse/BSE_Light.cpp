@@ -39,12 +39,12 @@ void BSE_ResolveModelSafeParticle( rvBSEParticle &particle ) {
 		// Projected decals require render-world mutation.  An oriented quad is the
 		// closest deterministic representation available to a dynamic model.
 		particle.type = PTYPE_ORIENTED;
-		if ( particle.materialName.IsEmpty() ) particle.materialName = "_default";
+		if ( particle.materialName[0] == '\0' ) particle.materialName = "_default";
 		return;
 	}
 	if ( particle.type != PTYPE_DEBRIS && particle.type != PTYPE_MODEL ) return;
 
-	if ( particle.modelName.IsEmpty() && !particle.entityDefName.IsEmpty() ) {
+	if ( particle.modelName[0] == '\0' && particle.entityDefName[0] != '\0' ) {
 		const qhandle_t entityDefType = declManager->GetDeclTypeHandle( declEntityDefIdentifier );
 		const idDeclEntityDef *entityDef = static_cast<const idDeclEntityDef *>(
 			declManager->FindType( entityDefType, particle.entityDefName, false ) );
@@ -52,10 +52,10 @@ void BSE_ResolveModelSafeParticle( rvBSEParticle &particle ) {
 			particle.modelName = entityDef->dict.GetString( "model" );
 		}
 	}
-	if ( !particle.modelName.IsEmpty() ) {
+	if ( particle.modelName[0] != '\0' ) {
 		particle.type = PTYPE_MODEL;
 	} else {
 		particle.type = PTYPE_SPRITE;
-		if ( particle.materialName.IsEmpty() ) particle.materialName = "_default";
+		if ( particle.materialName[0] == '\0' ) particle.materialName = "_default";
 	}
 }

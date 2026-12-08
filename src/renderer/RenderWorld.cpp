@@ -32,7 +32,7 @@
 #include "EffectGameClock.h"
 
 struct bseEffectState_t {
-	bseEffectState_t() : decl( NULL ), model( NULL ), startTime( 0 ), stopped( false ), templateEpoch( 0 ) {
+	bseEffectState_t() : decl( NULL ), model( NULL ), startTime( 0 ), stopped( false ), templateEpoch( 0 ), materialsLoaded( false ) {
 		memset( &entity, 0, sizeof( entity ) );
 		entity.axis.Identity();
 	}
@@ -45,6 +45,7 @@ struct bseEffectState_t {
 	bool stopped;
 	sdEffectGameClock gameClock;	// when a stopped effect is over and fades, by game time (#433)
 	int templateEpoch;	// BSE_EffectTemplateEpoch when the simulation was initialised
+	bool materialsLoaded;
 };
 
 namespace {
@@ -53,6 +54,7 @@ void InitEffectSimulation( bseEffectState_t& state, const rvDeclEffect* decl ) {
 	state.decl = decl;
 	state.simulation.Init( decl );
 	state.templateEpoch = BSE_EffectTemplateEpoch();
+	state.materialsLoaded = false;
 }
 
 void FreeEffectState( bseEffectState_t*& state ) {
@@ -365,8 +367,13 @@ void idRenderWorldLocal::FreeStoppedEffectDefs() {
 	}
 }
 
+static idCVar r_cullEffects( "r_cullEffects", "1", CVAR_RENDERER | CVAR_BOOL, "skip the effects that are out of view" );
+
 void idRenderWorldLocal::BackendPrepareEffects( const renderView_t* renderView ) {
 	if ( renderView == NULL ) return;
+	// kept from one effect to the next for their memory
+	static idList<rvBSEParticle> particles( 256 );
+	static idList<rvBSEParticle> renderParticles( 256 );
 	for ( int i = 0; i < effectStates.Num(); i++ ) {
 		bseEffectState_t* state = effectStates[i];
 		renderEffect_t* effect = i < effectDefs.Num() ? effectDefs[i] : NULL;
@@ -416,21 +423,33 @@ void idRenderWorldLocal::BackendPrepareEffects( const renderView_t* renderView )
 		owner.endOrigin = effect->hasEndOrigin ? ( effect->endOrigin - effect->origin ) * inverseAxis : vec3_origin;
 		owner.viewOrigin = ( renderView->vieworg - effect->origin ) * inverseAxis;
 		owner.modelSampler = BSE_SampleModelSurface;
+		if ( !state->materialsLoaded && effectTemplate != NULL ) {
+			state->materialsLoaded = true;
+			effectTemplate->LoadMaterials();
+		}
+		float reach;
+		if ( r_cullEffects.GetBool() && effectTemplate != NULL && effectTemplate->Reach( owner, reach ) && R_CullLocalBoxToViewdef(
+				idBounds( vec3_origin ).Expand( reach ), effect->axis, effect->origin, RB_GetViewDef() ) ) {
+			continue;
+		}
 
 		idVec3 viewRight = -( renderView->viewaxis[1] * inverseAxis );
 		idVec3 viewUp = renderView->viewaxis[2] * inverseAxis;
 		viewRight.Normalize();
 		viewUp.Normalize();
-		idList<rvBSEParticle> particles;
 		{
 			RENDER_METRIC_SCOPE( "BSE simulate" );
 			state->simulation.Service( owner, particles );
 		}
-		idList<rvBSEParticle> renderParticles;
 		{
 			RENDER_METRIC_SCOPE( "BSE prepare particles" );
 			if ( bse != NULL ) bse->PrepareRender( owner, particles, renderParticles );
 			else renderParticles = particles;
+		}
+		idBounds particleBounds;
+		if ( r_cullEffects.GetBool() && BSE_ParticleBounds( renderParticles, owner, particleBounds ) && ( particleBounds.IsCleared() ||
+				R_CullLocalBoxToViewdef( particleBounds, effect->axis, effect->origin, RB_GetViewDef() ) ) ) {
+			continue;
 		}
 		{
 			RENDER_METRIC_SCOPE( "BSE build geometry" );
