@@ -2057,6 +2057,26 @@ if build_engine
   )
 endif
 
+# 12g2. The terrain drawn in one draw and lit by scaling (#475) looks as it did
+if build_engine
+  test(
+    'terrain-picture',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_terrain_picture.py',
+      '--client-binary', campaign_client,
+      '--port', '29922',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'terrain-picture',
+    ],
+    env: client_test_env,
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
+    is_parallel: false,
+  )
+endif
+
 # 12h. The sun's shadows of the world and static entities come from the map (#485), and are
 #      the ones built from their casters
 if build_engine

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "totalFiles": 5670,
+  "totalFiles": 5673,
   "counts": {
     "SDK": 1070,
     "Doom3_GPL": 309,
@@ -9,7 +9,7 @@
     "Reconstruction_original": 394
   },
   "postSplitCounts": {
-    "Reconstruction_original": 386,
+    "Reconstruction_original": 389,
     "ThirdParty": 2,
     "Retail_asset": 4,
     "Doom3_GPL": 2,
@@ -48177,6 +48177,30 @@
       "spdx": null
     },
     {
+      "path": "base/vkprogs/world/mega_levels.frag",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "7c84b515a00b63307399f68bfb9efa123ec76027610a5d9766e8486c7e2399a1",
+      "canonicalSha256": "7c84b515a00b63307399f68bfb9efa123ec76027610a5d9766e8486c7e2399a1",
+      "bytes": 3037,
+      "addedAfterSplit": true,
+      "addedIn": "2edf0de40d4fa30f02ad266999dc169a8fccfa92",
+      "spdx": null
+    },
+    {
+      "path": "base/vkprogs/world/mega_levels.vert",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "d0d41edc0a2f955657612aebf81e3d635f146a45aa187f45896ef6a22d5e6143",
+      "canonicalSha256": "d0d41edc0a2f955657612aebf81e3d635f146a45aa187f45896ef6a22d5e6143",
+      "bytes": 869,
+      "addedAfterSplit": true,
+      "addedIn": "2edf0de40d4fa30f02ad266999dc169a8fccfa92",
+      "spdx": null
+    },
+    {
       "path": "base/vkprogs/world/skinned_interaction.vert",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -48433,9 +48457,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "308da555f15a9dacae1d297a7a80f6e7a93c0b16af0f625ca2d227fdfbce8fe3",
-      "canonicalSha256": "308da555f15a9dacae1d297a7a80f6e7a93c0b16af0f625ca2d227fdfbce8fe3",
-      "bytes": 18189,
+      "rawSha256": "2dc7b33eea1ee50ed0281d6c865962417de3d0246155b7370834a4287100fab6",
+      "canonicalSha256": "2dc7b33eea1ee50ed0281d6c865962417de3d0246155b7370834a4287100fab6",
+      "bytes": 19153,
       "addedAfterSplit": true,
       "addedIn": "2b318f0f0744d802d00f3f632c52dde85e2d8e53",
       "spdx": "GPL-3.0-or-later"
@@ -49765,9 +49789,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "0294343854964036bef7fe92947023badb21cdf6ee4ac72a4f69494686589d60",
-      "canonicalSha256": "0294343854964036bef7fe92947023badb21cdf6ee4ac72a4f69494686589d60",
-      "bytes": 71621,
+      "rawSha256": "3898442f0b95c3aa8e3d13eacc1005a66218e0463f9a9a2647ac0b82346f7ba1",
+      "canonicalSha256": "3898442f0b95c3aa8e3d13eacc1005a66218e0463f9a9a2647ac0b82346f7ba1",
+      "bytes": 72182,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": "GPL-3.0-or-later"
@@ -50982,6 +51006,18 @@
       "bytes": 7559,
       "addedAfterSplit": true,
       "addedIn": "0470f6e3aaf43f6a0855adaf5b63578a403efef4",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/test_terrain_picture.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "7fb63d0e8d8aa0f023ddb45c7f08f0f2380e774dc4145aa1ee12bc1b36f82fab",
+      "canonicalSha256": "7fb63d0e8d8aa0f023ddb45c7f08f0f2380e774dc4145aa1ee12bc1b36f82fab",
+      "bytes": 6691,
+      "addedAfterSplit": true,
+      "addedIn": "2edf0de40d4fa30f02ad266999dc169a8fccfa92",
       "spdx": "GPL-3.0-or-later"
     },
     {
