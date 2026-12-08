@@ -814,8 +814,8 @@ struct sdVulkanBackendState {
 	VkPipeline				worldAmbientCubeSkinnedPipeline;
 	VkPipeline				worldAmbientCubeAddPipeline;
 	VkPipeline				worldAmbientCubeAddSkinnedPipeline;
-	// #265: an amblit surface's ambient x minSpecShadowColor where the sun's stencil
-	// says shadow (ambient_cube.frag's mode 2)
+	// #265: an amblit surface x minSpecShadowColor where the sun's stencil says shadow
+	// (ambient_cube.frag's mode 2)
 	VkPipeline				worldAmbientShadowPipeline;
 	VkPipeline				worldAmbientShadowSkinnedPipeline;
 	// MegaTexture terrain under the sun (#475), by the same blend: lit, marking the
@@ -5243,12 +5243,13 @@ bool CreateInteractionPipeline( sdVulkanBackendState& state ) {
 		if ( shadowScale ) {
 			// the same blend, only where the sun's shadow volumes left a count above
 			// zero: the per-light stencil counts around 128 (#267), so 128 < stencil,
-			// as OpenGL's GL_LESS 128 multiply (#265)
+			// as OpenGL's GL_LESS 128 multiply (#265).  Then the count is zero: a pixel
+			// is darkened once, and not again by what is behind a window.
 			depthStencil.front.compareOp = VK_COMPARE_OP_LESS;
 			depthStencil.front.reference = 128;
 			depthStencil.front.compareMask = 0xFF;
-			depthStencil.front.writeMask = 0x00;
-			depthStencil.front.passOp = VK_STENCIL_OP_KEEP;
+			depthStencil.front.writeMask = 0xFF;
+			depthStencil.front.passOp = VK_STENCIL_OP_REPLACE;
 			depthStencil.back = depthStencil.front;
 		}
 		if ( !CheckVulkanResult( state.CreateGraphicsPipelines( state.device, VK_NULL_HANDLE, 1,
@@ -11369,7 +11370,7 @@ bool VulkanSunTerrainFactors( const sdVulkanBackendState& state, const viewDef_s
 // #233): fog[ 0..2 ] the fog colour, fog[ 3 ] and fog[ 4 ] fogDepths' z and w.
 void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* surface,
 	const viewLight_s* light, const viewDef_s* view, bool unshadowed, const float* fog,
-	const float* ambient, bool amblitShadowSplit ) {
+	const float* ambient ) {
 	// fog (fog.frag) and ambient (ambient_cube.frag) redraw the surface without a light
 	const bool lightPass = fog == NULL && ambient == NULL;
 	// ambient[ 2 ] 3 and 4: the terrain's colour under the sun, and in its shadow, as a flat
@@ -11604,8 +11605,6 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	EncodeModelRotation( surface->space->modelMatrix, pushConstants[ 23 ], pushConstants[ 27 ] );
 	bool notLitTerrain = false;
 	bool notLitShadowSplit = false;
-	bool amblitShadow = false;	// #265: an amblit surface's sun term, split as the terrain's
-	idVec3 amblitShadowColor( 1.0f, 1.0f, 1.0f );
 	idVec3 notLitShadowColor( 1.0f, 1.0f, 1.0f );
 	if ( litInteraction ) {
 		// interaction.vert/.frag: the light in the surface's model space, with
@@ -11713,19 +11712,6 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		// Only the view's own sun: a second atmosphere light would add the term twice.
 		notLitTerrain = lightPass && megaTextureSurface && sceneAlbedoInteraction &&
 			light == view->atmosphereLight && r_megaDrawMethod.GetInteger() != 0;
-		// #265: an amblit surface (not terrain) under the shadowed sun.  Retail draws
-		// its sun term before the shadow volumes and then scales its shadowed pixels,
-		// sun included, by minSpecShadowColor; the light block has already scaled the
-		// ambient there, so the sun term goes in as minSpecShadowColor x sun
-		// everywhere, then the rest where unshadowed.
-		amblitShadow = lightPass && amblitShadowSplit && !unshadowed && !megaTextureSurface &&
-			light->lightDef != NULL && ( hardwareSkinned ? state.worldInteractionSkinnedUnshadowedPipeline :
-				state.worldInteractionUnshadowedPipeline ) != VK_NULL_HANDLE;
-		if ( amblitShadow ) {
-			const unsigned int packed = light->lightDef->minSpecShadowColor;	// sdColor4::PackColor
-			amblitShadowColor.Set( ( packed & 0xFF ) / 255.0f, ( ( packed >> 8 ) & 0xFF ) / 255.0f,
-				( ( packed >> 16 ) & 0xFF ) / 255.0f );
-		}
 		if ( notLitTerrain ) {
 			pushConstants[ 30 ] = cvarSystem->GetCVarFloat( "r_rayTracingAmbient" );	// the light block's ambient
 			if ( !unshadowed && light->lightDef != NULL ) {
@@ -11846,25 +11832,6 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		pushConstants[ 17 ] = 1.0f - notLitShadowColor.y;
 		pushConstants[ 18 ] = 1.0f - notLitShadowColor.z;
 		pushConstants[ 30 ] = 0.0f;
-	}
-	if ( amblitShadow ) {
-		const VkPipeline unshadowedPipeline = hardwareSkinned ?
-			state.worldInteractionSkinnedUnshadowedPipeline : state.worldInteractionUnshadowedPipeline;
-		const idVec3 sunColor( pushConstants[ 36 ], pushConstants[ 37 ], pushConstants[ 38 ] );
-		state.CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, unshadowedPipeline );
-		pushConstants[ 36 ] = sunColor.x * amblitShadowColor.x;
-		pushConstants[ 37 ] = sunColor.y * amblitShadowColor.y;
-		pushConstants[ 38 ] = sunColor.z * amblitShadowColor.z;
-		state.CmdPushConstants( frame.commandBuffer, pipelineLayout,
-			VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-			sizeof( float ) * 40, pushConstants );
-		state.CmdDrawIndexed( frame.commandBuffer, tri->numIndexes, 1, 0, 0, 0 );
-		state.worldDrawCalls++;
-		state.worldInteractionDrawCalls++;
-		state.CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
-		pushConstants[ 36 ] = sunColor.x * ( 1.0f - amblitShadowColor.x );
-		pushConstants[ 37 ] = sunColor.y * ( 1.0f - amblitShadowColor.y );
-		pushConstants[ 38 ] = sunColor.z * ( 1.0f - amblitShadowColor.z );
 	}
 	state.CmdPushConstants( frame.commandBuffer, pipelineLayout,
 		VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
@@ -12479,24 +12446,30 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 				}
 
 				// Render mtInteractions (atmosphere interactions on MegaTexture terrains,
-				// and the amblit surfaces under the sun).  Under a shadowed sun retail
-				// draws them unstenciled, then the shadow volumes, then multiplies their
-				// shadowed pixels by minSpecShadowColor (R_DrawMTInteractions,
-				// shadow/multiplitive): (ambient + sun) x minSpecShadowColor (#265).
-				// Here each amblit surface's shadowed ambient is scaled first (not a
-				// decal's: the surface under it scales that pixel once), then its sun
-				// term goes in split; the terrain keeps its own split.
+				// and the amblit surfaces under the sun).  Under a shadowed sun, as retail
+				// (R_DrawMTInteractions, shadow/multiplitive), the sun lights all of them,
+				// and then their shadowed pixels are multiplied by minSpecShadowColor, once
+				// (#265).
 				const bool amblitShadow = lightHasShadows && light == view->atmosphereLight &&
 					r_megaDrawMethod.GetInteger() != 0 && light->lightDef != NULL &&
-					state->worldAmbientShadowPipeline != VK_NULL_HANDLE;
+					state->worldAmbientShadowPipeline != VK_NULL_HANDLE &&
+					( state->worldAmbientShadowSkinnedPipeline != VK_NULL_HANDLE ||
+					state->worldInteractionSkinnedPipeline == VK_NULL_HANDLE );
+				for ( const drawSurf_s* surf = light->mtInteractions; surf != NULL; surf = surf->nextOnLight ) {
+					const bool terrain = IsMegaTextureMaterial( surf->material );
+					if ( light == terrainSun && terrain ) {
+						continue;	// lit already
+					}
+					vulkanInstanceSurfaces.ForEach( surf, [&]( const drawSurf_s* drawSurf ) {
+						DrawVulkanLightInteraction( *state, drawSurf, light, view,
+							!lightHasShadows || ( amblitShadow && !terrain ) ); } );
+				}
 				if ( amblitShadow ) {
 					const unsigned int packed = light->lightDef->minSpecShadowColor;	// sdColor4::PackColor
 					const float shadowTerms[ 8 ] = { 1.0f, 1.0f, 2.0f, 0.0f, ( packed & 0xFF ) / 255.0f,
 						( ( packed >> 8 ) & 0xFF ) / 255.0f, ( ( packed >> 16 ) & 0xFF ) / 255.0f, 1.0f };
 					for ( const drawSurf_s* surf = light->mtInteractions; surf != NULL; surf = surf->nextOnLight ) {
-						const idMaterial* material = surf->material;
-						if ( material == NULL || material->GetSort() >= static_cast< float >( SS_DECAL ) ||
-							IsMegaTextureMaterial( material ) ) {
+						if ( IsMegaTextureMaterial( surf->material ) ) {
 							continue;
 						}
 						vulkanInstanceSurfaces.ForEach( surf, [&]( const drawSurf_s* drawSurf ) {
@@ -12511,14 +12484,6 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 							DrawVulkanLightInteraction( *state, surf, light, view, true, NULL, shadowTerms );
 						}
 					}
-				}
-				for ( const drawSurf_s* surf = light->mtInteractions; surf != NULL; surf = surf->nextOnLight ) {
-					if ( light == terrainSun && IsMegaTextureMaterial( surf->material ) ) {
-						continue;	// lit already
-					}
-					vulkanInstanceSurfaces.ForEach( surf, [&]( const drawSurf_s* drawSurf ) {
-						DrawVulkanLightInteraction( *state, drawSurf, light, view, !lightHasShadows,
-							NULL, NULL, amblitShadow ); } );
 				}
 
 				// Render globalInteractions
