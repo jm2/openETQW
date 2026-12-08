@@ -115,11 +115,11 @@ int rvBSEParm::Allocated() const {
 
 idVec4 rvBSEParm::Evaluate( float fraction, int components, const idVec4 &defaultValue,
 		idRandom &random, float linearFraction, bseModelSample_t modelSampler, idVec3 *normal ) const {
-	if ( components <= 0 ) {
+	if ( components <= 0 || ( !hasStart && !hasEnd && !start.attenuate && !start.inverseAttenuate ) ) {
 		if ( normal != NULL ) normal->Zero();
 		return defaultValue;
 	}
-	idVec3 startNormal;
+	idVec3 startNormal = vec3_origin;
 	idVec4 startValue = hasStart ? start.Sample( components, random, linearFraction, modelSampler, &startNormal ) : defaultValue;
 	idVec4 endValue = hasEnd ? end.Sample( components, random, linearFraction, modelSampler, NULL ) : startValue;
 	if ( hasEnd && end.relative ) {
@@ -133,8 +133,9 @@ idVec4 rvBSEParm::Evaluate( float fraction, int components, const idVec4 &defaul
 
 	idVec4 result = startValue;
 	for ( int i = 0; i < components; i++ ) {
-		const float envelopeFraction = envelope.Evaluate( fraction, i );
-		result[i] = startValue[i] + envelopeFraction * ( endValue[i] - startValue[i] );
+		if ( endValue[i] != startValue[i] ) {
+			result[i] = startValue[i] + envelope.Evaluate( fraction, i ) * ( endValue[i] - startValue[i] );
+		}
 	}
 	return result;
 }
@@ -260,16 +261,18 @@ bool bseParticle::Evaluate( const rvParticleSpawnInfo &spawn, rvBSEParticle &res
 	result.type = particleTemplate.type;
 	result.segmentIndex = spawn.segmentIndex;
 	result.particleTemplate = spawn.particleTemplate;
-	result.materialName = particleTemplate.materialName;
-	result.modelName = particleTemplate.modelName;
-	result.entityDefName = particleTemplate.entityDefName;
+	result.materialName = particleTemplate.materialName.c_str();
+	result.modelName = particleTemplate.modelName.c_str();
+	result.entityDefName = particleTemplate.entityDefName.c_str();
 	// ETQW evaluates the angle envelope in turns, converts it to radians, and
 	// uses that orientation to rotate the offset envelope.  Particle visual
 	// rotation is a separate envelope and must not be multiplied by age.
-	const idVec3 angleTurns = values[BSE_PARM_ANGLE].ToVec3();
-	const idMat3 offsetAxis = idAngles( angleTurns.x * 360.0f, angleTurns.y * 360.0f,
-		angleTurns.z * 360.0f ).ToMat3();
-	const idVec3 rotatedOffset = values[BSE_PARM_OFFSET].ToVec3() * offsetAxis;
+	idVec3 rotatedOffset = values[BSE_PARM_OFFSET].ToVec3();
+	if ( rotatedOffset != vec3_origin ) {
+		const idVec3 angleTurns = values[BSE_PARM_ANGLE].ToVec3();
+		rotatedOffset = rotatedOffset * idAngles( angleTurns.x * 360.0f, angleTurns.y * 360.0f,
+			angleTurns.z * 360.0f ).ToMat3();
+	}
 	result.position = startPosition + displacement + rotatedOffset;
 	result.velocity = velocity + acceleration * clampedAge + owner.gravity * ( gravityScale * clampedAge );
 	result.length = values[BSE_PARM_LENGTH].ToVec3();
@@ -300,7 +303,7 @@ bool bseParticle::Evaluate( const rvParticleSpawnInfo &spawn, rvBSEParticle &res
 	result.textureS1 = static_cast<float>( frame + 1 ) / particleTemplate.numFrames;
 	result.tiling = particleTemplate.tiling;
 	result.trailType = particleTemplate.trailType;
-	result.trailMaterialName = particleTemplate.trailMaterialName;
+	result.trailMaterialName = particleTemplate.trailMaterialName.c_str();
 	result.trailTime = Max( 0.0f, ParticleRange( particleTemplate.trailTime, random ) );
 	result.trailCount = Max( 0, idMath::Ftoi( ParticleRange( particleTemplate.trailCount, random ) ) );
 	result.trailScale = particleTemplate.trailScale;

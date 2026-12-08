@@ -40,8 +40,23 @@ public:
 	bool			hasCount;
 	bool			hasOffset;
 	bool			hasRate;
-};
 
-float BSE_EvaluateNamedEnvelope( const char *name, const idDeclTable *table, float fraction );
+private:
+	typedef enum {
+		CURVE_UNKNOWN = 0,
+		CURVE_LINEAR,
+		CURVE_SINE,
+		CURVE_FASTIN,
+		CURVE_SLOWIN,
+		CURVE_SMOOTH
+	} curve_t;
+
+	void			FindCurve() const;
+	float			EvaluateCurve( float fraction ) const;
+
+	// what the name of an envelope without a table stands for, found on its first use
+	mutable curve_t	curve;
+	mutable bool	inverse;
+};
 
 #endif
