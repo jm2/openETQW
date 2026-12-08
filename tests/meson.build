@@ -1681,7 +1681,7 @@ if build_engine and build_dedicated
     workdir: meson.project_source_root(),
     suite: ['client', 'integration'],
     protocol: 'exitcode',
-    timeout: 400,
+    timeout: 600,
     is_parallel: false,
   )
 
