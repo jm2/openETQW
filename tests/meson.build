@@ -675,6 +675,22 @@ if build_engine
     timeout: 600,
     is_parallel: false,
   )
+  # a map that failed to load, put right and loaded again, gets a whole level load (#509)
+  test(
+    'map-load-error',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_map_load_error.py',
+      '--client-binary', campaign_client,
+      '--port', '29850',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'map-load-error',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 600,
+    is_parallel: false,
+  )
   # game #51: a GUI owned by a HUD module is freed by MapShutdown while its
   # Load is still on the stack; the catch must not read through the freed this
   test(
@@ -2031,6 +2047,26 @@ if build_engine
       '--client-binary', campaign_client,
       '--port', '29909',
       '--log-dir', meson.project_build_root() / 'meson-logs' / 'portal-picture',
+    ],
+    env: client_test_env,
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
+    is_parallel: false,
+  )
+endif
+
+# 12g2. The terrain drawn in one draw and lit by scaling (#475) looks as it did
+if build_engine
+  test(
+    'terrain-picture',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_terrain_picture.py',
+      '--client-binary', campaign_client,
+      '--port', '29922',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'terrain-picture',
     ],
     env: client_test_env,
     workdir: meson.project_source_root(),
