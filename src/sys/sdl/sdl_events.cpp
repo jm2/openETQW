@@ -15,6 +15,7 @@ SDL_Window* Sys_GetGameSDLWindow( void );
 void Sys_SDLWindowLeftFullscreen( void );
 #ifdef __APPLE__
 void Sys_KeepFullscreenComposited( void ); // macosx_sdl3.cpp (#385)
+void Sys_KeepMouseOnGameWindow( void ); // macosx_sdl3.cpp (#512)
 #endif
 
 /*
@@ -344,6 +345,18 @@ void Sys_ProcessSDLEvents( void ) {
 				Sys_SDLWindowLeftFullscreen();
 				break;
 
+#ifdef __APPLE__
+			case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: {
+				// a game that is slow to start loses the focus to another app as it goes to
+				// fullscreen, and then gets neither keys nor the mouse (#514)
+				SDL_Window *window = Sys_GetGameSDLWindow();
+				if ( window != NULL && ( SDL_GetWindowFlags( window ) & SDL_WINDOW_INPUT_FOCUS ) == 0 ) {
+					SDL_RaiseWindow( window );
+				}
+				break;
+			}
+#endif
+
 			case SDL_EVENT_KEY_DOWN:
 			case SDL_EVENT_KEY_UP: {
 				// Alt+Return, or Command+Return on macOS (FullscreenChord.h)
@@ -468,5 +481,6 @@ void Sys_ProcessSDLEvents( void ) {
 	}
 #ifdef __APPLE__
 	Sys_KeepFullscreenComposited();
+	Sys_KeepMouseOnGameWindow();
 #endif
 }
