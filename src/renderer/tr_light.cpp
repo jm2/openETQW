@@ -1752,7 +1752,8 @@ namespace {
 		unsigned long long offView;		// volumes of casters the view culled (#128)
 		unsigned long long cut;			// the sun's that end below everything lit in them (#475)
 		unsigned long long baked;		// the sun's from the map (#485)
-	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+		unsigned long long uncutViews;	// views where something lit had no known bounds, so none was cut
+	} shadowVolumeStats = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 	idList< idRenderModel* > frontEndDynamicModels;
 	struct ambientSurfaceCandidate_t {
 		viewEntity_s*			space;
@@ -2689,7 +2690,13 @@ namespace {
 		const drawSurf_s* const receivers[ 3 ] = { light->localInteractions, light->globalInteractions, light->mtInteractions };
 		for ( int list = 0; list < 3; ++list ) {
 			for ( const drawSurf_s* surface = receivers[ list ]; surface != NULL; surface = surface->nextOnLight ) {
-				if ( surface->geo != NULL && surface->space != NULL && !AddShadowReceiver( surface, light, view ) ) return;
+				// a surface without triangles has nothing lit, and may have no bounds: one that
+				// the game's effects have emptied (sdHardcodedParticleSystem, #515)
+				if ( surface->geo != NULL && surface->geo->numIndexes > 0 && surface->space != NULL &&
+						!AddShadowReceiver( surface, light, view ) ) {
+					shadowVolumeStats.uncutViews++;
+					return;
+				}
 			}
 		}
 		drawSurf_s* const shadows[ 2 ] = { light->localShadows, light->globalShadows };
@@ -4169,10 +4176,11 @@ void R_PrintInteractionCacheMetrics() {
 		interactionCacheStats.hits, interactionCacheStats.misses,
 		cached > 0 ? 100.0 * interactionCacheStats.hits / cached : 0.0,
 		interactionCacheStats.uncached, static_cast< unsigned int >( interactionCache.size() ) );
-	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached, %llu baked, %llu cut\n",
+	common->Printf( "Vulkan shadow volumes: %llu drawn (%llu depth-fail, %llu off-view casters), %llu reused, %llu built, %llu silhouette builds, %.0f indexes per volume, %u cached, %llu baked, %llu cut, %llu views uncut\n",
 		shadowVolumeStats.volumes, shadowVolumeStats.depthFail, shadowVolumeStats.offView, shadowVolumeStats.hits, shadowVolumeStats.built,
 		shadowVolumeStats.silBuilds, shadowVolumeStats.volumes > 0 ? static_cast< double >( shadowVolumeStats.indexes ) / shadowVolumeStats.volumes : 0.0,
-		static_cast< unsigned int >( shadowVolumeCache.size() ), shadowVolumeStats.baked, shadowVolumeStats.cut );
+		static_cast< unsigned int >( shadowVolumeCache.size() ), shadowVolumeStats.baked, shadowVolumeStats.cut,
+		shadowVolumeStats.uncutViews );
 }
 
 void R_RemoveUnecessaryViewLights() {

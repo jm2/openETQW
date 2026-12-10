@@ -15,6 +15,7 @@ SDL_Window* Sys_GetGameSDLWindow( void );
 void Sys_SDLWindowLeftFullscreen( void );
 #ifdef __APPLE__
 void Sys_KeepFullscreenComposited( void ); // macosx_sdl3.cpp (#385)
+void Sys_KeepMouseOnGameWindow( void ); // macosx_sdl3.cpp (#512)
 #endif
 
 /*
@@ -480,5 +481,6 @@ void Sys_ProcessSDLEvents( void ) {
 	}
 #ifdef __APPLE__
 	Sys_KeepFullscreenComposited();
+	Sys_KeepMouseOnGameWindow();
 #endif
 }
