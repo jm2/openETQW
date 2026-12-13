@@ -14,7 +14,10 @@ and a password; raw UDP peers then run the connectionless handshake
      and no bot is dropped (the password is checked before a bot is kicked);
   J3 a connect with the right password gets connectResponse, and one bot is
      dropped: 3 bots and 1 human hold the 4 slots;
-  J4 a second human, from another port, gets in the same way: 2 bots, 2 humans;
+  J4 a second human, from another port, gets in the same way: 2 bots, 2 humans
+     (half a second after J3: a connect in the same game tick as J3's can kick
+     J3's human, since the kicked bot's player is removed on the next tick,
+     jm2/openETQW-game#75);
   J5 no failure marker and the server exits 0 on quit.
 
 Exit 77 when ETQW_DATA_PATH is unset/invalid or the binary is missing.
@@ -161,6 +164,7 @@ def run(binary, data, port, map_name, log_dir):
                 failures.append(f"J2: a refused connect cost a bot: dropped {gone}, slots {kinds(table)}")
 
             join(srv, first, addr, 4002, "J3", MAX_PLAYERS, failures)
+            time.sleep(0.5)   # past the tick that removes the kicked bot's player (openETQW-game#75)
             join(srv, second, addr, 4003, "J4", MAX_PLAYERS - 1, failures)
     finally:
         code = srv.quit()
