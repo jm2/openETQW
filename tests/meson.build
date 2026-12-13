@@ -824,6 +824,23 @@ if build_dedicated
     timeout: 300,
     is_parallel: false,
   )
+  # a human joins a server that bots fill, and a bot leaves to make room; a
+  # wrong password costs no bot (#466)
+  test(
+    'bot-full-server-join',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_bot_full_server_join.py',
+      '--ded-binary', all_stock_maps_ded,
+      '--port', '29961',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'bot-full-server-join',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['integration'],
+    protocol: 'exitcode',
+    timeout: 300,
+    is_parallel: false,
+  )
   # a connected client ignores a late, duplicate challengeResponse (#216)
   test(
     'client-stray-challenge',

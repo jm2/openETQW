@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "totalFiles": 5673,
+  "totalFiles": 5674,
   "counts": {
     "SDK": 1070,
     "Doom3_GPL": 309,
@@ -9,7 +9,7 @@
     "Reconstruction_original": 394
   },
   "postSplitCounts": {
-    "Reconstruction_original": 390,
+    "Reconstruction_original": 391,
     "ThirdParty": 1,
     "Retail_asset": 4,
     "Doom3_GPL": 2,
@@ -49801,9 +49801,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "eefd1150f9edefb9e2a939e8a573594b9fa22831dc12b4f0a69f264884b2cbfb",
-      "canonicalSha256": "eefd1150f9edefb9e2a939e8a573594b9fa22831dc12b4f0a69f264884b2cbfb",
-      "bytes": 72182,
+      "rawSha256": "a1328efc12c5d7d7e8a77e3c7494e559d457cca35502cd90d943785543fe5126",
+      "canonicalSha256": "a1328efc12c5d7d7e8a77e3c7494e559d457cca35502cd90d943785543fe5126",
+      "bytes": 72734,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": "GPL-3.0-or-later"
@@ -49926,6 +49926,18 @@
       "bytes": 8560,
       "addedAfterSplit": true,
       "addedIn": "a61fb91e25fafb3904cb1f684a0c79977e30e3bc",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/test_bot_full_server_join.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "5216853d5ac9c825e6c15013b7c294308eadff2355ae80b315d157110339b3e2",
+      "canonicalSha256": "5216853d5ac9c825e6c15013b7c294308eadff2355ae80b315d157110339b3e2",
+      "bytes": 8555,
+      "addedAfterSplit": true,
+      "addedIn": "ee5aba84ae694c46989f765b383b798d50fc674f",
       "spdx": "GPL-3.0-or-later"
     },
     {
@@ -51553,8 +51565,8 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "0b5f5b9a0ba5057f5ee8cdc597b04a885d643e58da800c2b054cbb46da5e3306",
-      "canonicalSha256": "0b5f5b9a0ba5057f5ee8cdc597b04a885d643e58da800c2b054cbb46da5e3306",
+      "rawSha256": "d82317cb89f39ab29763b2ce5998883cb1265bd44716d4f52829dc8f85f4a7d8",
+      "canonicalSha256": "d82317cb89f39ab29763b2ce5998883cb1265bd44716d4f52829dc8f85f4a7d8",
       "bytes": 566,
       "addedAfterSplit": true,
       "addedIn": "f0adead014ab4e881c41a9390a4b1abc6b66f724",
