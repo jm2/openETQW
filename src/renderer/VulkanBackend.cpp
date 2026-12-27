@@ -6271,6 +6271,10 @@ static idImage* VulkanStageMegaTextureImage( idMegaTexture* megaTexture ) {
 	return level != NULL ? level->GetImage() : NULL;
 }
 
+static bool VulkanStageProgramIsInteraction( const sdDeclRenderProgram* program ) {
+	return program->IsInteraction();
+}
+
 // VulkanSurfaceStage.h's stage choice, with this renderer's bindings and images
 static vulkanStageChoiceContext_t VulkanStageChoiceContext() {
 	vulkanStageChoiceContext_t context;
@@ -6287,6 +6291,7 @@ static vulkanStageChoiceContext_t VulkanStageChoiceContext() {
 	}
 	context.imageUsable = VulkanStageImageUsable;
 	context.megaTextureImage = VulkanStageMegaTextureImage;
+	context.programIsInteraction = VulkanStageProgramIsInteraction;
 	return context;
 }
 
@@ -11465,7 +11470,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		selectedImage = choice.image;
 	}
 	if ( stage == NULL ) {
-		return;	// the base pass drew no stage (AnalyzeVulkanSurfaces): nothing to light
+		return;	// OpenGL's interaction pass would draw no stage either: nothing to light
 	}
 	if ( selectedImage == NULL && globalImages != NULL ) {
 		selectedImage = globalImages->whiteImage;
