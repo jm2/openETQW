@@ -31,7 +31,7 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
 | #463 Linux acquire-ahead | Parked. On the headless compositor, FIFO presents run at about 15 fps. Windows x64 passed all three tests at `1cfd3f9`, but on a 640x480 virtual display (its session was disconnected) | A waived run on a real, connected display. And the issue's open question: whether the client's stop after injected failures under a slow compositor is an engine stall | Stays open, parked. Its runs go to the ledger |
 | #478 MD5 bounds | Ground cover fixed (#490). Three MD5 sites still use `+=`: `src/renderer/Model.cpp:640`, `:1271`, `:1419` | `AddPoint` at all three sites, plus a culling check | Wave 1 |
 | #505 polygon offset not lit | From reading: `DrawVulkanLightInteraction` sets the depth bias to 0 (`VulkanBackend.cpp:11776`) | The fix | Wave 1 |
-| #508 glow stage lit | From reading: the interaction takes the first stage that has a texture (`VulkanBackend.cpp:11472`). The base pass instead scores the stages (`:1781`) and skips any that is switched off | The fix | Wave 1 |
+| #508 glow stage lit | From reading: the interaction takes the first stage that has a texture (`VulkanBackend.cpp:11472`). The base pass instead scores the stages (`selectedImageScore`, `:6304`) and skips any that is switched off | The fix | Wave 1 |
 | #510 bump/specular matrix | From reading: #500 gives the bump and specular maps the diffuse map's matrix. Four retail materials are affected | The fix | Wave 1 |
 | #484 HUD spare ammo `40 / 8` | Seen on both renderers. Not investigated | A root cause and a fix | Wave 1 |
 | #418 macOS fullscreen black after High | Filed under MoltenVK on 2026-11-02. #409 names it. The macOS driver has been KosmicKrisp since then. Not re-tested | A re-test, then a fix or a close | Wave 1 |
@@ -125,9 +125,9 @@ Each is one PR on the author's host, with Phase F's runs logged in the ledger.
 - **#505, #508, #510: the Vulkan interaction pass (M, one lane, in sequence).** All three
   are in `DrawVulkanLightInteraction` (`VulkanBackend.cpp:11371`), so they share a lane to
   avoid conflicts:
-  1. **#508:** pick the stage with the base pass's scorer (`:1781`), which skips stages that
-     are switched off and prefers one with a diffuse map. Unit test: `volcano/reactor` in
-     the form a glow stage plus a material-level `diffusemap`.
+  1. **#508:** pick the stage with the base pass's scorer (`selectedImageScore`, `:6304`),
+     which skips stages that are switched off and prefers one with a diffuse map. Unit
+     test: `volcano/reactor` in the form a glow stage plus a material-level `diffusemap`.
   2. **#510:** give the bump, diffuse and specular maps a matrix each, as
      `interaction/basic_vertex.inc` and the OpenGL path do. Unit test: the four materials
      named in the issue.
