@@ -6,10 +6,14 @@ This is the order of work for every issue and PR open on 2026-12-27 in both repo
 is `6e672ee` (last merge 2026-12-14) and game `main` is `545c354`. v0.1.2 was published on
 2026-12-11.
 
-The cross-platform and screenshot runs are deferred to the end of the burndown
-(`docs/decisions/0006-cross-platform-test-waiver.md`). Until Phase F (§7), a PR is tested on
-its author's own host and by hosted CI. What it did not run goes into the deferred-test
-ledger (§8).
+The full suite, the screenshot set and the cross-platform runs are deferred to the end of
+the burndown (`docs/decisions/0006-cross-platform-test-waiver.md`). Until Phase F (§7), a PR
+is tested by its targeted tests on its author's own host and by hosted CI. What it did not
+run goes into the deferred-test ledger (§8).
+
+The owner's answers of 2026-12-27 are in: the waiver also covers the author's own full suite,
+#317's stage 2 is not planned, #475's exit criterion is as proposed in §6, and #416's retail
+question is answered from the retail game code (§3.3). §10 lists them.
 
 Revise this file as items land. Every claim about an issue below comes from the issue
 thread or from reading `main` on 2026-12-27. Nothing here was run.
@@ -19,8 +23,8 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
 | Item | State on 2026-12-27 | What is left | Where it goes |
 |---|---|---|---|
 | game #75, game #76 | The fix is in game #76 (`8cfc71e`). CI has passed every job once (macOS runners needed re-runs). The independent review's findings are answered. The full suite on macOS arm64: 135 OK, 1 FAIL (`vid-restart`, a locked screen, pre-existing), 7 SKIP | A merge. Then the engine PR with the pin and J6 in `bot-full-server-join`. J6 is not pushed to any branch | Wave 0 |
-| #416 in-game menu black | Root cause found. The fix is on `fix/416-ingame-menu-background` (`dc2488c`, 2026-12-06): a built-in image matches whatever filter a material names. No PR yet, and the branch is 144 commits behind `main` | A PR. The owner's answer on what retail's in-game Escape menu shows | Wave 0 |
-| #318 (draft), #317 render portals | Stage 1 is parked on `feat/render-portal-culling`. `main` has had its own portal flood since #483 and #486 (`PortalFlood.h`), so that branch is superseded | Close #318 and delete the branch. The owner decides stage 2 | Wave 0 |
+| #416 in-game menu black | Root cause found. The fix is on `fix/416-ingame-menu-background` (`dc2488c`, 2026-12-06): a built-in image matches whatever filter a material names. No PR yet, and the branch is 144 commits behind `main`. Retail's game code shows that the in-game menu has no 3D scene (§3.3) | A test and a PR. Then #416 closes as matching retail | Wave 0 |
+| #318 (draft), #317 render portals | Stage 1 is parked on `feat/render-portal-culling`. `main` has had its own portal flood since #483 and #486 (`PortalFlood.h`), so that branch is superseded. Stage 2: not planned (owner, 2026-12-27) | #318 closed. #317 closes when this plan merges. The branch is to be deleted | Wave 0: done |
 | #436 game audio | Code complete with #438, #439, #441 and #442. `sound-mix` and `sound-params` pass on Windows x64, macOS arm64 and Linux x64 | Only waived runs: both arm64 platforms, and a person listening | Wave 0: close, ledger |
 | #456 LAN menus off screen | Fixed on `main` (#473, #474, game #74) | Only a waived run: confirmation on the owner's 3840x2160 panel at 200% | Wave 0: close, ledger |
 | #392 X11 typed text | The cause is the test setup (a headless mutter's Xwayland). Under Xvfb, XTest typing works and is tested by `text-input-x11` (#405) | Only waived runs: a real keyboard on an Xorg desktop, and a non-US layout | Wave 0: close, ledger |
@@ -34,16 +38,19 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
 | #482 interiors too bright | The sun half is fixed (#486). The ambient half: canyon hangar 52.2 against retail's 43.9 | Ambient gated by indoor area | Wave 2 |
 | #493 Vulkan trees too bright | #500 removed the outlines. Each bunch of leaves is still lit on its own (top 10% luma 101 against retail's 91) | A root cause and a fix | Wave 2 |
 | #492 valley distant terrain grey | Both renderers. Six CVars ruled out | A root cause and a fix | Wave 2 |
-| #475 macOS 120 fps | Battles run at a median of 138 to 145 fps. Eight of 12 maps have seconds below 119 (CPU-bound in sewer and refinery, GPU-bound in ark explosions; outskirts and volcano not looked at) | Perf work against an exit criterion the owner sets | Wave 3 |
+| #475 macOS 120 fps | Battles run at a median of 138 to 145 fps. Eight of 12 maps have seconds below 119 (CPU-bound in sewer and refinery, GPU-bound in ark explosions; outskirts and volcano not looked at) | Perf work until the exit criterion in §6 holds (owner, 2026-12-27) | Wave 3 |
 | #469 bundled library pins | The bot issue. Pins have drifted since v0.1.2 | One pin PR before the next release | Wave 4 |
-| #495 A10 control flake | The negative control depends on the client's tick phase | A phase-independent control (owner OK under rule 4) | Phase F, first |
+| #495 A10 control flake | The negative control depends on the client's tick phase | A phase-independent control (owner's OK still needed, rule 4) | Phase F, first |
 | #451 pivot gunner L4 flake | Seen once (1.56x against 1.5x), in the #381 family | Watch. Investigate if it fails again | Phase F, first |
 
 ## 2. Rules for the burndown
 
 - **The waiver** is decision 0006. The author runs gate 1 and, for a runtime change, the
-  retail suite on their own host. Hosted CI builds every platform. Everything that needs
-  another platform, the screenshot set, or a particular machine moves to the ledger.
+  targeted tests with retail data on their own host: the PR's own test that fails without
+  the fix, the meson tests that exercise the changed code, and `vehicle-physics-golden` and
+  `seat-gate` where gate 2 names them. Hosted CI builds every platform. The full suite, the
+  screenshot set, and anything that needs another platform or a particular machine move to
+  the ledger.
 - **Small PRs.** One defect per PR, with a test that fails without it. Phase F will bisect
   over these merges, so size matters more than usual.
 - **Bugs first** (`AGENTS.md`): Waves 1 and 2, then performance (Wave 3), then release
@@ -66,19 +73,37 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
    offline. Review findings 2 and 3 (console `addbot` into a freed slot, and connects
    during a map load) are pre-existing: file each as its own game issue. Run on: macOS arm64.
    Ledger: J6 on Linux and Windows.
-3. **#416.** Merge `main` into `fix/416-ingame-menu-background` (no rebase, rule 2). Add a
-   unit or client test showing that a second request for `_white` with another repeat
-   returns the same image. Open the PR. The fix stands on its own: a duplicate defaulted
-   built-in is an engine bug, whatever the menu shows. The owner's answer on retail's Escape
-   menu decides whether #416 closes as "matches retail" (`partialLoad` covers the scene by
-   design) or needs a second change to fade `overlaycolor`. Run on: macOS arm64.
+3. **#416.** The owner asked for the retail question to be checked in a container. The
+   cloud container has no retail data and no GPU, so retail could not be run there. The
+   retail 1.5 game code answers it instead:
+   - At map start, `idGameLocal::OnPreMapStart` calls `PurgeMainMenuPartialMedia`
+     (game `src/game/Game_local.cpp:3767`). That purges the partial-load images of the
+     main menu's models: the Earth, the stars and the Strogg fleet (`:11082`).
+   - Those images come back only when the map is over: `MapShutdown` calls
+     `LoadMainMenuPartialMedia( false )` (`:4228`). The only other load is the blocking one
+     in `Init` (`:2390`).
+   - So in retail the in-game menu has no background scene to draw for the whole map. The
+     `partialLoad` window's opaque black cover over the scene (traced on the issue,
+     2026-11-05) is what retail shows.
+   - Our engine stubs out the purge, the load and `IsFinishedPartialLoading`
+     (`src/renderer/Model.cpp:367-369`). That is why the scene can be seen at all, under the
+     cover, once Apply's defaulted `_white` copy stops the cover from drawing.
+
+   This is read from code, not seen on screen. A look at retail's Escape menu goes to the
+   ledger. The fix on the branch is still needed, because it is what stops Apply from
+   taking the cover away. Merge `main` into `fix/416-ingame-menu-background` (no rebase,
+   rule 2). Add a unit or client test showing that a second request for `_white` with
+   another repeat returns the same image. Open the PR. The test plan says the in-game menu
+   stays black after Apply, as retail's does. #416 then closes as matching retail. Run on:
+   macOS arm64.
 4. **Owner closes** #436, #456, #392 and #463. Their code is done, or their cause is outside
    the client. Each goes to the ledger. #463 also gets a row in
    `docs/platform-matrix.md` § Accepted test gaps.
-5. **Owner decides #317.** The recommendation is no for now. Stage 2 is a network and
-   gameplay change (snapshot culling, `AreasAreConnected` for the game), and no measurement
-   asks for it. #482's ambient half doesn't need it (Wave 2). Either way, close #318 and
-   delete `feat/render-portal-culling`.
+5. **#317: no** (owner, 2026-12-27). Stage 2 would be a network and gameplay change
+   (snapshot culling, `AreasAreConnected` for the game), and no measurement asks for it.
+   `docs/render-portals.md` records the answer. #482's ambient half doesn't need stage 2
+   (Wave 2). #318 is closed. #317 closes when this plan merges. `feat/render-portal-culling`
+   is to be deleted.
 6. **Stale branches** with no open PR, for the owner to delete:
    `fix/390-aas-sample-density` and `fix/ark-retail-aas-gap` (#390 is closed and #399 was
    closed unmerged), and `fix/417-macos-point-size` (#417 is closed and #422 was closed
@@ -138,9 +163,12 @@ Each is one PR on the author's host, with Phase F's runs logged in the ledger.
 
 ## 6. Wave 3: macOS performance (#475)
 
-**The owner first sets the exit criterion.** The proposal is a per-map median of at least
-138 fps, with no more than 2 seconds below 119 in the issue's 16-bot battle, fullscreen at
-the panel's size with 4x MSAA. A "locked 120" on every frame may never close. Then:
+**The exit criterion** (owner, 2026-12-27): on every one of the twelve maps, the issue's
+16-bot battle runs at a median of at least 138 fps, with no more than 2 seconds below 119.
+It is measured fullscreen at the panel's size with 4x MSAA and no frame cap, on the Apple M1
+Max, by the issue's method (whole seconds from `com_logFrameTiming`). #475 closes when all
+twelve maps meet it. On the 2026-12-08 numbers, refinery (17 seconds below 119, before #515's fix), outskirts
+and ark (12 each), sewer (8), volcano (6), island (4) and area22 (3) don't yet. Then:
 
 1. Refinery and sewer, where the CPU is the limit (about 8.5 to 9.5 ms a frame). Profile
    the view build (40%, effects 13%) and the draw recording (35%), one cut per PR.
@@ -195,6 +223,8 @@ PR, the platforms it ran on, what is owed.
 | #456 | The owner's 3840x2160 panel at 200% on GNOME: the menus fit at 16:9, and a chosen resolution takes effect |
 | #392 | A real keyboard on an Xorg desktop. A non-US XKB layout |
 | #463 | `acquire-ahead`, `failed-frame-uploads` and `abandon-acquired-image` on a real display on Linux x64, or kept as an accepted gap |
+| #416 | Retail 1.5's in-game Escape menu, looked at: black over the scene, as its game code implies |
+| every runtime PR under 0006 | The full suite (Phase F step 3) |
 | every graphics PR under 0006 | The Phase F screenshot compare (step 4) |
 | `docs/platform-matrix.md` | A full suite on all five platforms (step 3) |
 
@@ -215,19 +245,22 @@ Dependencies across lanes: game #76 before the engine pin. #510 before #493. #41
 before #418's re-test. #478 before #475's CPU work. #317's decision before anyone touches
 `AreasAreConnected`. All of Waves 1 to 4 before Phase F step 2.
 
-## 10. Decisions the owner owes
+## 10. Decisions
 
-1. Merge decision 0006. One question about its scope: it keeps the author's own full suite
-   for runtime changes. Should that also drop to the targeted tests until Phase F?
+**Made (owner, 2026-12-27):**
+- Decision 0006, with its scope widened to the author's own full suite: "waiver yes for
+  tests".
+- #317 stage 2: no.
+- #475's exit criterion as proposed (§6): "sounds good".
+- #416: to be checked in a container. Answered from retail's game code (§3.3).
+
+**Still owed:**
+1. Merge decision 0006 and this plan.
 2. Merge game #76.
-3. #416: does retail 1.5's in-game Escape menu show the 3D scene or black? (One Escape press
-   in retail on any host.)
-4. Close #436, #456, #392 and #463 into the ledger.
-5. #317 stage 2: yes or no. Close #318 and delete its branch either way.
-6. Delete the three stale branches in §3.6.
-7. #475's exit criterion (§6).
-8. #495: OK to redesign the negative control (rule 4).
-9. #469: whether SDL3 3.5 on Windows and zlib 1.4 go in now.
+3. Close #436, #456, #392 and #463 into the ledger.
+4. Delete `feat/render-portal-culling` and the three stale branches in §3.6.
+5. #495: OK to redesign the negative control (rule 4).
+6. #469: whether SDL3 3.5 on Windows and zlib 1.4 go in now.
 
 ## 11. Risks
 
@@ -238,4 +271,8 @@ before #418's re-test. #478 before #475's CPU work. #317's decision before anyon
   then.
 - **Hosts offline at Phase F.** The arm64 hosts were offline in November. Phase F can't
   finish without them, so book them before step 2.
-- **#475 is open-ended.** Without the exit criterion, Wave 3 has no end.
+- **#475 may take a long time.** Refinery and ark are far from the criterion, and much of
+  the cost is spread over many places.
+- **Targeted tests miss more.** With the full suite deferred, a change can break a test its
+  author didn't select. Phase F step 3 finds it. Naming the tests in each PR keeps the gap
+  visible.

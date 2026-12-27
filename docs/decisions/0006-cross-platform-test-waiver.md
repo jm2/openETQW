@@ -4,10 +4,10 @@
 - **Date:** 2026-12-27
 - **Status:** decided by the owner. It binds the project's sessions once it is on `main`
   (`AGENTS.md`, hard rule 1).
-- **Scope:** `CONTRIBUTING.md` § Merge gates, gate 2 (the screenshot set and every run on a
-  platform other than the author's), the PR template's graphics line, and the per-platform
-  runs that open issues ask for. It runs until Phase F of `docs/burndown-plan.md` is done, or
-  until the owner ends it.
+- **Scope:** `CONTRIBUTING.md` § Merge gates, gate 2 (the full retail suite, the screenshot
+  set and every run on a platform other than the author's), the PR template's runtime and
+  graphics lines, and the per-platform runs that open issues ask for. It runs until Phase F
+  of `docs/burndown-plan.md` is done, or until the owner ends it.
 
 ## Context
 
@@ -23,22 +23,31 @@ The owner, 2026-12-27: "Waive all cross-platform local/screenshot tests that the
 are required to improve implementation/burndown velocity and we'll save the testing for
 the end."
 
+Asked next whether the author's own full suite should also drop to targeted tests until
+Phase F, the owner answered, the same day: "waiver yes for tests".
+
 **Waived until Phase F:**
-1. **The standard screenshot set** for graphics changes (gate 2): its captures on every
+1. **The full retail-data suite**, on the author's host too. In its place the author runs the
+   targeted tests (below).
+2. **The standard screenshot set** for graphics changes (gate 2): its captures on every
    platform, the author's own included, its `compare.md` and its contact sheets. An author
    may still capture views on their own host to check a fix. Doing so is encouraged but no
    longer required.
-2. **Any run on a platform other than the author's own.** That covers a second OS family,
+3. **Any run on a platform other than the author's own.** That covers a second OS family,
    the arm64 legs, `cross-os` pairs and "the other platforms test their legs as it lands".
-3. **Confirmation on one particular machine or display.** For example: the owner's panel, a
+4. **Confirmation on one particular machine or display.** For example: the owner's panel, a
    real keyboard on an Xorg desktop, a person listening to the sound, or a real display
    instead of the headless compositor.
 
 **Not waived:**
 - Gate 1 (the local checks) on the author's host.
-- Gate 2's retail-data suite **on the author's own host** for runtime changes, with
-  `vehicle-physics-golden` and `seat-gate` where they apply. The soak may be left out with
-  `--no-suite soak`, as before.
+- **The targeted tests, on the author's own host with retail data, for runtime changes:**
+  - the test the PR adds or changes, which must fail without the fix;
+  - every meson test that exercises the changed code (the PR names them);
+  - `vehicle-physics-golden` and `seat-gate`, where gate 2 names them for the files changed.
+
+  The raw output of each goes in the PR. A retail-data test that skipped (exit 77) did not
+  run.
 - The required hosted CI legs (Commit Validation, Linux ARM64 Cross Build). They build every
   platform on each PR, so a change that breaks another platform's build still shows before
   the merge.
@@ -71,7 +80,8 @@ the end."
 
 ## Consequences
 
-- A regression that only one platform shows can merge and stay unnoticed until Phase F. To
+- A regression in a test that the author didn't select can merge and stay unnoticed until
+  Phase F, as can one that only another platform shows. To
   keep bisection cheap, PRs stay small and single-purpose, and branches keep merging with a
   merge commit.
 - A graphics change merges without anyone looking at the other platforms' screens. The tests
