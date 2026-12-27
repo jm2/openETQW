@@ -105,7 +105,7 @@ Stage 1 was implemented on `feat/render-portal-culling` (9426634):
 - area culling of static models, entities and lights, behind `r_usePortals`;
 - counters.
 
-It is kept on that branch for stage 2's parsing, and **not merged**: on these maps frustum culling already removes what the portals would.
+It was kept on that branch as the base for stage 2, which is not planned (2026-12-27); PR #318's ref still holds it (`9426634`) as a record of the stage 1 code. It was **not merged**: on these maps frustum culling already removes what the portals would.
 
 Measured on Windows arm64 (Adreno X1-85, debugoptimized, main f3a468c / game 9d9c7d9): each map's GDF spawn, uncapped, 20 one-second `FRAME_TIMING` windows, `r_usePortals 1` against `0`.
 

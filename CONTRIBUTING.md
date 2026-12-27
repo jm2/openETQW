@@ -7,16 +7,18 @@ Agents: read `AGENTS.md` first. Work items are GitHub issues.
 are met.
 
 ## Merge gates
-**Waiver in force since 2026-12-27:** Phase F of `docs/burndown-plan.md` takes over these
-gate-2 runs (`docs/decisions/0006-cross-platform-test-waiver.md`):
+**Waiver (decision 0006, owner 2026-12-27; in force once that decision is on `main`, until
+Phase F of `docs/burndown-plan.md` is done):** Phase F takes over these gate-2 runs
+(`docs/decisions/0006-cross-platform-test-waiver.md`):
 - the full retail suite;
 - the screenshot set;
 - every run on a platform other than the author's own.
 
 The author's own host still runs gate 1 and, for runtime changes, the targeted tests with
 retail data: the PR's own failing-without-the-fix test, the tests that exercise the changed
-code, and `vehicle-physics-golden` and `seat-gate` where they apply. Each PR lists what it
-did not run and adds it to the deferred-test ledger.
+code, and `vehicle-physics-golden` and `seat-gate` where they apply. A PR written with no
+retail data or GPU (a cloud session) defers those too. Each PR lists what it did not run
+and adds it to the deferred-test ledger.
 
 1. **Local checks pass.** Run them from the repository root and put the result in the PR:
    - `actionlint` (workflow lint; CI used 1.7.12)

@@ -26,6 +26,10 @@ the end."
 Asked next whether the author's own full suite should also drop to targeted tests until
 Phase F, the owner answered, the same day: "waiver yes for tests".
 
+Asked then what should happen to the targeted retail-data tests of a PR written in a cloud
+session with no retail data or GPU, the owner chose, the same day, to defer them to Phase F
+as well.
+
 **Waived until Phase F:**
 1. **The full retail-data suite**, on the author's host too. In its place the author runs the
    targeted tests (below).
@@ -47,10 +51,13 @@ Phase F, the owner answered, the same day: "waiver yes for tests".
   - `vehicle-physics-golden` and `seat-gate`, where gate 2 names them for the files changed.
 
   The raw output of each goes in the PR. A retail-data test that skipped (exit 77) did not
-  run.
-- The required hosted CI legs (Commit Validation, Linux ARM64 Cross Build). They build every
-  platform on each PR, so a change that breaks another platform's build still shows before
-  the merge.
+  run. **A PR written where no retail data or GPU is available** (a cloud session) runs
+  every test it can without them: gate 1, the unit suite, and its own failing-without-the-fix
+  test where that needs no retail data. Its targeted retail-data tests go to the ledger.
+- The required hosted CI legs (Commit Validation's required jobs and Linux ARM64 Cross
+  Build; experimental legs report without blocking, as before). They build every platform
+  on each PR, so a change that breaks another platform's build still shows before the
+  merge.
 - Gates 3 to 6: an independent review, the bot reviews, an answer to every finding, and a
   merge commit.
 - A test that would fail without the fix (`AGENTS.md`, What counts as progress).
@@ -74,7 +81,10 @@ Phase F, the owner answered, the same day: "waiver yes for tests".
   - every item in the ledger.
 
   A regression found in Phase F is bisected over the merges made under the waiver, filed as
-  an issue and fixed. The phase then repeats on the affected platforms only.
+  an issue and fixed. The fix makes a new frozen pair, and the full suite and the screenshot
+  set run again at it on every platform. The one exception is a fix whose changed files are
+  built on one platform only: it re-runs that platform only, and its PR says so. Hosted CI
+  still builds every platform.
 - **The issues whose code is done** and that now wait only on waived runs may be closed by
   the owner. Their runs move to the ledger.
 

@@ -182,12 +182,18 @@ screenshot set.
 
 ## 7. Wave 4 and Phase F: release prep, then the deferred testing
 
-**Wave 4: #469 pins (S).** In one PR: glslang 16.7.0, SDL3 3.4.22 (the Linux packages and
-the macOS app), Mesa 26.3.3, SPIRV-Tools 1.4.370.0 and Vulkan-Loader 1.4.372 (the macOS
-app), and `tools/ci/vcpkg.ref` with sdl3 3.4.22 on Windows. SDL3 3.5 on Windows and zlib 1.4
-are bigger steps. Hold them unless an advisory asks for them (owner). Mesa: the macOS host
-measures a battle before and after, because a Mesa minor once cost 70% (#475). The release
-build already validates every platform (`manual-release.yml`).
+**Wave 4: #469 pins (S), in two PRs.**
+- **The pin PR (lane D):** glslang 16.7.0, SDL3 3.4.22 (the Linux packages and the macOS
+  app), SPIRV-Tools 1.4.370.0 and Vulkan-Loader 1.4.372 (the macOS app), and
+  `tools/ci/vcpkg.ref` with sdl3 3.4.22 on Windows. It is a packaging change: it changes no
+  engine or game source, and hosted CI builds every platform with the new pins. Its
+  packages' runs go to the ledger.
+- **The Mesa PR (lane A):** Mesa 26.3.3 for the macOS app. The macOS host measures a battle
+  before and after, because a Mesa minor once cost 70% (#475). It merges only after that
+  measurement.
+
+SDL3 3.5 on Windows and zlib 1.4 are bigger steps. Hold them unless an advisory asks for
+them (owner). The release build already validates every platform (`manual-release.yml`).
 
 **Phase F, in order:**
 1. **Fix the flakes first**, so the final runs read cleanly:
@@ -205,8 +211,11 @@ build already validates every platform (`manual-release.yml`).
    Look at every sheet (gate 2's own rule). Also compare against retail
    (`docs/retail-comparison.md`) for the views in #482, #484, #492, #493 and #508.
 5. **Work through the ledger** (§8), item by item.
-6. **A regression:** bisect over the waived merges, file an issue, fix it, and re-run that
-   platform only.
+6. **A regression:** bisect over the waived merges, file an issue and fix it. The fix makes
+   a new frozen pair, and steps 3 and 4 run again at it on every platform. The one
+   exception: a fix whose changed files are built on one platform only (for example under
+   `src/sys/osx/` or `src/sys/win32/`) re-runs steps 3 and 4 on that platform only. Hosted
+   CI still builds every platform at the new pair, and the PR names the exception.
 7. **Records:** `docs/platform-matrix.md` (every row is older than 2026-11-14 today),
    `STATUS.md` (last updated 2026-11-02, with a stale open-bugs list), and the release notes.
    Then the next release.
@@ -230,16 +239,17 @@ PR, the platforms it ran on, what is owed.
 
 ## 9. Lanes
 
-Each host's session runs one lane, and its PRs are tested on that host. Items with no
-retail data or GPU (decision records, docs, pin PRs, the tracking issue) can go to any
-session.
+Each host's session runs one lane, and its PRs are tested on that host. Items that need no
+retail data or GPU (decision records, docs, the #469 pin PR without Mesa, the tracking
+issue) can go to any session. So can fixes whose test runs without retail data. Their
+targeted retail-data tests go to the ledger when no host runs them (decision 0006).
 
 | Lane | Host | Order |
 |---|---|---|
-| A | macOS arm64 | game #76 → engine pin and J6 → #416 PR → #418 → #475 (Wave 3) → #469's Mesa check |
+| A | macOS arm64 | game #76 → engine pin and J6 → #416 PR → #418 → #475 (Wave 3) → #469's Mesa PR and its measurement |
 | B | Linux x64 | #484 → #482 ambient → #492 → Phase F flakes (#495, #451) |
 | C | Vulkan raster (Windows x64 with ray tracing off, or a second Linux x64 session) | #478 → #508 → #510 → #505 → #493 |
-| D | any (no retail data) | decision 0006, the tracking issue, the #469 pin PR, filing the issues from game #76's review |
+| D | any (no retail data) | decision 0006, the tracking issue, the #469 pin PR (no Mesa), filing the issues from game #76's review |
 
 Dependencies across lanes: game #76 before the engine pin. #510 before #493. #416's fix
 before #418's re-test. #478 before #475's CPU work. #317's decision before anyone touches
@@ -249,18 +259,19 @@ before #418's re-test. #478 before #475's CPU work. #317's decision before anyon
 
 **Made (owner, 2026-12-27):**
 - Decision 0006, with its scope widened to the author's own full suite: "waiver yes for
-  tests".
+  tests". Also widened to PRs written in a cloud session with no retail data or GPU: their
+  targeted retail-data tests go to the ledger.
 - #317 stage 2: no.
 - #475's exit criterion as proposed (§6): "sounds good".
 - #416: to be checked in a container. Answered from retail's game code (§3.3).
+- #495: the negative control may be redesigned (rule 4). Its bound stays.
+- Merges: the cloud session that wrote this plan merges PRs once their gates are met,
+  starting with this plan and game #76.
 
 **Still owed:**
-1. Merge decision 0006 and this plan.
-2. Merge game #76.
-3. Close #436, #456, #392 and #463 into the ledger.
-4. Delete `feat/render-portal-culling` and the three stale branches in §3.6.
-5. #495: OK to redesign the negative control (rule 4).
-6. #469: whether SDL3 3.5 on Windows and zlib 1.4 go in now.
+1. Delete `feat/render-portal-culling` and the three stale branches in §3.6. A cloud session
+   can push only its own branch.
+2. #469: whether SDL3 3.5 on Windows and zlib 1.4 go in now.
 
 ## 11. Risks
 
