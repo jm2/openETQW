@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the Vulkan raster passes take from a surface's material stages: the stage
+// the base pass draws (VulkanBaseStage), and the one the light, ambient and fog
+// passes draw over it (VulkanInteractionStage).  Pure functions over the stage
+// structs, so the unit suite can run them on synthetic stages
+// (tests/VulkanSurfaceStageTest.cpp).
+
+#ifndef __VULKAN_SURFACE_STAGE_H__
+#define __VULKAN_SURFACE_STAGE_H__
+
+// What the stage choice needs from the renderer: the render bindings it prefers,
+// the placeholder images it ranks low, and two questions about images that it
+// doesn't look into itself.  Any pointer may be NULL (no render bindings or no
+// image manager yet), which then matches nothing.
+struct vulkanStageChoiceContext_t {
+	const sdDeclRenderBinding*	diffuseMap;
+	const sdDeclRenderBinding*	map;
+	const sdDeclRenderBinding*	cinematicY;
+	const idImage*				placeholders[ 3 ];	// the white, black and grey images
+	// true for an image that can be drawn: not NULL, and not the default image a
+	// missing file left
+	bool						( *imageUsable )( const idImage* image );
+	// the image of the MegaTexture's coarsest level, or NULL while it has none
+	idImage*					( *megaTextureImage )( idMegaTexture* megaTexture );
+};
+
+struct vulkanStageChoice_t {
+	const materialStage_t*		stage;			// NULL: no stage draws the surface
+	idImage*					image;
+	idMegaTexture*				megaTexture;	// the stage's MegaTexture, if it is one
+};
+
+// A stage that blends with zero and one (GLS_SRCBLEND_ZERO | GLS_DSTBLEND_ONE)
+// leaves the colour as it was.
+inline bool VulkanStageDrawsNothing( const materialStage_t& stage ) {
+	return ( stage.drawStateBits & 0xFF ) == 0x21;
+}
+
+// The stage the base pass draws a surface with, and its image.  A stage whose
+// condition register is 0, or that draws nothing, is skipped.  A MegaTexture stage
+// whose coarsest level has an image wins over any texture.  Otherwise the
+// stage of the best texture: a diffuse map (100) over a map (90) over a cinematic
+// (80) over any other binding (10), less 50 for a placeholder image; the first of
+// equal textures wins.
+inline vulkanStageChoice_t VulkanBaseStage( const materialStage_t* stages, int numStages,
+	const float* registers, const vulkanStageChoiceContext_t& context ) {
+	vulkanStageChoice_t choice = { NULL, NULL, NULL };
+	if ( stages == NULL || registers == NULL ) {
+		return choice;
+	}
+	int selectedScore = -0x7fffffff;
+	for ( int stageIndex = 0; stageIndex < numStages; ++stageIndex ) {
+		const materialStage_t* stage = &stages[ stageIndex ];
+		if ( registers[ stage->conditionRegister ] == 0.0f || VulkanStageDrawsNothing( *stage ) ) {
+			continue;
+		}
+		if ( stage->megaTexture != NULL ) {
+			idImage* levelImage = context.megaTextureImage != NULL ?
+				context.megaTextureImage( stage->megaTexture ) : NULL;
+			if ( levelImage != NULL ) {
+				choice.stage = stage;
+				choice.image = levelImage;
+				choice.megaTexture = stage->megaTexture;
+				selectedScore = 10000;
+			}
+			continue;
+		}
+		for ( int textureIndex = 0; textureIndex < stage->numTextures; ++textureIndex ) {
+			const stageTexture_t& texture = stage->textures[ textureIndex ];
+			if ( context.imageUsable == NULL || !context.imageUsable( texture.image ) ) {
+				continue;
+			}
+			int score = 10;
+			if ( context.diffuseMap != NULL && texture.renderBinding == context.diffuseMap ) {
+				score = 100;
+			} else if ( context.map != NULL && texture.renderBinding == context.map ) {
+				score = 90;
+			} else if ( context.cinematicY != NULL && texture.renderBinding == context.cinematicY ) {
+				score = 80;
+			}
+			for ( int placeholder = 0; placeholder < 3; ++placeholder ) {
+				if ( context.placeholders[ placeholder ] != NULL &&
+					texture.image == context.placeholders[ placeholder ] ) {
+					score -= 50;
+					break;
+				}
+			}
+			if ( score > selectedScore ) {
+				choice.stage = stage;
+				choice.image = texture.image;
+				choice.megaTexture = NULL;
+				selectedScore = score;
+			}
+		}
+	}
+	return choice;
+}
+
+// The stage the light, ambient and fog passes draw a surface with
+// (DrawVulkanLightInteraction): the first stage with an image in its first
+// texture, whatever its condition register says.
+inline vulkanStageChoice_t VulkanInteractionStage( const materialStage_t* stages, int numStages,
+	const float* registers, const vulkanStageChoiceContext_t& context ) {
+	vulkanStageChoice_t choice = { NULL, NULL, NULL };
+	for ( int stageIndex = 0; stages != NULL && stageIndex < numStages; ++stageIndex ) {
+		const materialStage_t* stage = &stages[ stageIndex ];
+		if ( stage->numTextures > 0 && stage->textures[ 0 ].image != NULL ) {
+			choice.stage = stage;
+			choice.image = stage->textures[ 0 ].image;
+			break;
+		}
+	}
+	return choice;
+}
+
+#endif // !__VULKAN_SURFACE_STAGE_H__

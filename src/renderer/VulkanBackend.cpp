@@ -10,6 +10,7 @@
 #include "FrameSyncTiming.h"
 #include "GpuPciIds.h"
 #include "VulkanSlowCall.h"
+#include "VulkanSurfaceStage.h"
 #include "tr_render.h"
 #include "draw_local.h"
 #include "GuiScreen.h"
@@ -6261,10 +6262,39 @@ struct vulkanSurfaceAnalysisContext_t {
 	vulkanSurfaceSelection_t*	selections;
 };
 
+static bool VulkanStageImageUsable( const idImage* image ) {
+	return image != NULL && !image->defaulted;
+}
+
+static idImage* VulkanStageMegaTextureImage( idMegaTexture* megaTexture ) {
+	idMegaTextureLevel* level = megaTexture->GetLevel( megaTexture->GetNumLevels() - 1 );
+	return level != NULL ? level->GetImage() : NULL;
+}
+
+// VulkanSurfaceStage.h's stage choice, with this renderer's bindings and images
+static vulkanStageChoiceContext_t VulkanStageChoiceContext() {
+	vulkanStageChoiceContext_t context;
+	memset( &context, 0, sizeof( context ) );
+	if ( rbinds != NULL ) {
+		context.diffuseMap = rbinds->diffuseMap;
+		context.map = rbinds->map;
+		context.cinematicY = rbinds->cinematicY;
+	}
+	if ( globalImages != NULL ) {
+		context.placeholders[ 0 ] = globalImages->whiteImage;
+		context.placeholders[ 1 ] = globalImages->blackImage;
+		context.placeholders[ 2 ] = globalImages->grayImage;
+	}
+	context.imageUsable = VulkanStageImageUsable;
+	context.megaTextureImage = VulkanStageMegaTextureImage;
+	return context;
+}
+
 void AnalyzeVulkanSurfaces( void* opaqueContext, int firstItem, int itemCount,
 	int workerIndex ) {
 	vulkanSurfaceAnalysisContext_t* context =
 		static_cast< vulkanSurfaceAnalysisContext_t* >( opaqueContext );
+	const vulkanStageChoiceContext_t stageChoiceContext = VulkanStageChoiceContext();
 	const int lane = idMath::ClampInt( 0,
 		VULKAN_SURFACE_PREPARATION_LANES - 1, workerIndex );
 	for ( int surfaceIndex = firstItem;
@@ -6301,52 +6331,12 @@ void AnalyzeVulkanSurfaces( void* opaqueContext, int firstItem, int itemCount,
 			continue;
 		}
 
-		int selectedImageScore = -0x7fffffff;
-		for ( int stageIndex = 0;
-			stageIndex < surface->material->GetNumStages(); ++stageIndex ) {
-			const materialStage_t* stage =
-				surface->material->GetStage( stageIndex );
-			if ( surface->materialRegisters[ stage->conditionRegister ] == 0.0f ||
-				( stage->drawStateBits & 0xFF ) == 0x21 ) {
-				continue;
-			}
-			if ( stage->megaTexture != NULL ) {
-				idMegaTextureLevel* level = stage->megaTexture->GetLevel(
-					stage->megaTexture->GetNumLevels() - 1 );
-				if ( level != NULL && level->GetImage() != NULL ) {
-					selection.stage = stage;
-					selection.image = level->GetImage();
-					selection.megaTexture = stage->megaTexture;
-					selectedImageScore = 10000;
-				}
-				continue;
-			}
-			for ( int textureIndex = 0; textureIndex < stage->numTextures;
-				++textureIndex ) {
-				const stageTexture_t& texture = stage->textures[ textureIndex ];
-				if ( texture.image == NULL || texture.image->defaulted ) continue;
-				int score = 10;
-				if ( rbinds != NULL && texture.renderBinding == rbinds->diffuseMap ) {
-					score = 100;
-				} else if ( rbinds != NULL && texture.renderBinding == rbinds->map ) {
-					score = 90;
-				} else if ( rbinds != NULL &&
-					texture.renderBinding == rbinds->cinematicY ) {
-					score = 80;
-				}
-				if ( globalImages != NULL &&
-					( texture.image == globalImages->whiteImage ||
-					  texture.image == globalImages->blackImage ||
-					  texture.image == globalImages->grayImage ) ) {
-					score -= 50;
-				}
-				if ( score > selectedImageScore ) {
-					selection.stage = stage;
-					selection.image = texture.image;
-					selection.megaTexture = NULL;
-					selectedImageScore = score;
-				}
-			}
+		if ( surface->material->GetNumStages() > 0 ) {
+			const vulkanStageChoice_t choice = VulkanBaseStage( surface->material->GetStage( 0 ),
+				surface->material->GetNumStages(), surface->materialRegisters, stageChoiceContext );
+			selection.stage = choice.stage;
+			selection.image = choice.image;
+			selection.megaTexture = choice.megaTexture;
 		}
 		if ( selection.stage != NULL ) {
 			const char* programName = selection.stage->renderProgram != NULL ?
@@ -11468,15 +11458,11 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 
 	idImage* selectedImage = NULL;
 	const materialStage_t* stage = NULL;
-	if ( surface->material != NULL ) {
-		for ( int stageIdx = 0; stageIdx < surface->material->GetNumStages(); ++stageIdx ) {
-			const materialStage_t* testStage = surface->material->GetStage( stageIdx );
-			if ( testStage != NULL && testStage->numTextures > 0 && testStage->textures[ 0 ].image != NULL ) {
-				stage = testStage;
-				selectedImage = testStage->textures[ 0 ].image;
-				break;
-			}
-		}
+	if ( surface->material->GetNumStages() > 0 ) {
+		const vulkanStageChoice_t choice = VulkanInteractionStage( surface->material->GetStage( 0 ),
+			surface->material->GetNumStages(), surface->materialRegisters, VulkanStageChoiceContext() );
+		stage = choice.stage;
+		selectedImage = choice.image;
 	}
 	if ( selectedImage == NULL && globalImages != NULL ) {
 		selectedImage = globalImages->whiteImage;
