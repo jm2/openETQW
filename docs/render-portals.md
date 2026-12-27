@@ -1,6 +1,6 @@
 # Render-world portals: plan
 
-Status: stage 1 built and measured, not landed (see "Stage 1 result"); stage 3 done (2026-10-08). Stage 2 waits for an owner decision. Engine renderer only.
+Status: stage 1 built and measured, not landed (see "Stage 1 result"), and superseded by the portal flood on `main` (#483, #486); stage 3 done (2026-10-08). Stage 2: not planned (owner, 2026-12-27, #317). Engine renderer only.
 
 **Goal.** Restore idTech 4 area/portal visibility so the client stops submitting geometry, entities and lights that sit behind portals the view cannot see through. This hurts most where the frame rate ceiling is lowest: about 145–165 fps uncapped on Adreno X1-85, with the default cap now 240 (M5 step 18).
 
@@ -105,7 +105,7 @@ Stage 1 was implemented on `feat/render-portal-culling` (9426634):
 - area culling of static models, entities and lights, behind `r_usePortals`;
 - counters.
 
-It is kept on that branch for stage 2's parsing, and **not merged**: on these maps frustum culling already removes what the portals would.
+It was kept on that branch as the base for stage 2, which is not planned (2026-12-27); PR #318's ref still holds it (`9426634`) as a record of the stage 1 code. It was **not merged**: on these maps frustum culling already removes what the portals would.
 
 Measured on Windows arm64 (Adreno X1-85, debugoptimized, main f3a468c / game 9d9c7d9): each map's GDF spawn, uncapped, 20 one-second `FRAME_TIMING` windows, `r_usePortals 1` against `0`.
 
@@ -126,7 +126,9 @@ The outskirts "off" run in this series measured 33 fps, an outlier from somethin
   - Doom 3 avoids this because its interactions are per light and area, not per view.
 - **Found: the game's `BoundsInAreas` always returns no area.** `idRenderWorldLocal::BoundsInAreas`, which the game's PVS calls, starts its walk at node 0, which is also the "solid" child marker, and stops at once. The branch gives the renderer its own `BackendBoundsInAreas` and leaves the game-facing query alone. It is a known gap. Stage 2 depends on fixing it.
 
-### Stage 2: game-visible portals (needs an owner decision)
+### Stage 2: game-visible portals (not planned)
+
+**Owner, 2026-12-27: no** (#317; `docs/burndown-plan.md` §3). The game-facing portal API stays a stub. The renderer's own area flood (#483) and its indoor-area test (#486) don't need it. This section is kept as a record of what stage 2 would have changed.
 
 Thirteen game files use the portal API through the render world:
 - `gamesys/Pvs.cpp` and `Game_local.cpp`: the PVS, which today starts with every area visible;
