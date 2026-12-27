@@ -52,10 +52,10 @@ DRIVER_DEPLOYMENT_TARGET = "26.0"
 # Bump deliberately: tag and commit together. SDL3 matches the CI's SDL3_TAG.
 SOURCES = {
     "SDL3": ("https://github.com/libsdl-org/SDL.git", "release-3.4.16", "fa2c02bb6e21974a89ea9824bc53c9932abe5f9c"),
-    "Vulkan-Headers": ("https://github.com/KhronosGroup/Vulkan-Headers.git", "v1.4.364", "b0c3dd6851e22621f194306d511b9253e4c1577f"),
-    "Vulkan-Loader": ("https://github.com/KhronosGroup/Vulkan-Loader.git", "v1.4.364", "3270cf8a1349306f0ddee1b500ee2b0d552e1c82"),
-    "SPIRV-Headers": ("https://github.com/KhronosGroup/SPIRV-Headers.git", "vulkan-sdk-1.4.363.0", "496543121ce6419f23d6fa5d7194ba66c36212d2"),
-    "SPIRV-Tools": ("https://github.com/KhronosGroup/SPIRV-Tools.git", "vulkan-sdk-1.4.363.0", "ef96ed763b43b59b33b31b362f09a02b729fa1c9"),
+    "Vulkan-Headers": ("https://github.com/KhronosGroup/Vulkan-Headers.git", "v1.4.372", "b32b336a4e540ca06c830c48deee337b6f5bca20"),
+    "Vulkan-Loader": ("https://github.com/KhronosGroup/Vulkan-Loader.git", "v1.4.372", "624db06fcf3e47160a13aa9651601dc0f147c0dd"),
+    "SPIRV-Headers": ("https://github.com/KhronosGroup/SPIRV-Headers.git", "vulkan-sdk-1.4.370.0", "fb1379425b16e58dcbdda7be0f8604a7f5cdce78"),
+    "SPIRV-Tools": ("https://github.com/KhronosGroup/SPIRV-Tools.git", "vulkan-sdk-1.4.370.0", "340b4c41f92610d914abbf3754ba2354856a580f"),
 }
 MESA_VERSION = "26.3.1"
 MESA_URL = f"https://archive.mesa3d.org/mesa-{MESA_VERSION}.tar.xz"
