@@ -134,7 +134,8 @@ md5_deferred_mesh_test = executable(
 )
 test('md5-deferred-mesh', md5_deferred_mesh_test, suite: 'unit', timeout: 30)
 
-# 5a1e. what a view sees through the map's portals (#483)
+# 5a1e. what a view sees through the map's portals (#483), and which ambient cube map each
+#       area takes (#482)
 portal_flood_test = executable(
   'openetqw-portal-flood-test',
   files('PortalFloodTest.cpp'),

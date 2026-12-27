@@ -4259,6 +4259,7 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 	R_SetupExpressionMemory( view );
 	renderSystemBackend.RenderViewToViewport( renderView, &view->viewport );
 	R_SetupMatrices( view, true );
+	renderWorld->BackendReportAmbientSectors();
 	view->worldSpace.ambientCubeMap = renderWorld->BackendAmbientCubeMap();
 	SetFullScreenRect( view->scissor );
 	view->worldSpace.scissorRect = view->scissor;
