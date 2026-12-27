@@ -190,4 +190,43 @@ inline void VulkanInteractionTextureMatrices( const materialStage_t* stage, cons
 	}
 }
 
+// The polygon offset the base pass draws a stage with (SetVulkanPolygonOffset): the
+// stage's own (privatePolygonOffset) over the material's (polygonOffset, when the
+// material has MF_POLYGONOFFSET), as the legacy glPolygonOffset state applied
+// before that stage; 0 for none.
+inline float VulkanStagePolygonOffset( bool materialHasOffset, float materialOffset,
+	const materialStage_t* stage ) {
+	float polygonOffset = materialHasOffset ? materialOffset : 0.0f;
+	if ( stage != NULL && stage->privatePolygonOffset != 0.0f ) {
+		polygonOffset = stage->privatePolygonOffset;
+	}
+	return polygonOffset;
+}
+
+// vkCmdSetDepthBias's three values
+struct vulkanDepthBias_t {
+	float						constantFactor;
+	float						clamp;
+	float						slopeFactor;
+};
+
+// The depth bias of a polygon offset, as glPolygonOffset( r_offsetFactor,
+// r_offsetUnits * offset ): the factor is the slope bias, the units times the
+// offset the constant one; none for an offset of 0.
+inline vulkanDepthBias_t VulkanPolygonOffsetDepthBias( float polygonOffset, float offsetUnits, float offsetFactor ) {
+	vulkanDepthBias_t bias = { 0.0f, 0.0f, 0.0f };
+	if ( polygonOffset != 0.0f ) {
+		bias.constantFactor = offsetUnits * polygonOffset;
+		bias.slopeFactor = offsetFactor;
+	}
+	return bias;
+}
+
+// The depth bias the light, ambient and fog passes draw a surface's stage with: none.
+inline vulkanDepthBias_t VulkanInteractionDepthBias( bool materialHasOffset, float materialOffset,
+	const materialStage_t* stage, float offsetUnits, float offsetFactor ) {
+	vulkanDepthBias_t bias = { 0.0f, 0.0f, 0.0f };
+	return bias;
+}
+
 #endif // !__VULKAN_SURFACE_STAGE_H__

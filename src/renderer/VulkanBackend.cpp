@@ -6391,22 +6391,18 @@ bool StageUsesCoverageFade( const materialStage_t& stage ) {
 		idStr::FindText( stage.renderProgram->GetName(), "coverage", false ) >= 0;
 }
 
+// The polygon offset the base pass draws this material's stage with (VulkanSurfaceStage.h)
+float VulkanSurfacePolygonOffset( const idMaterial* material, const materialStage_t* stage ) {
+	return VulkanStagePolygonOffset( material != NULL && material->TestMaterialFlag( MF_POLYGONOFFSET ),
+		material != NULL ? material->GetPolygonOffset() : 0.0f, stage );
+}
+
 void SetVulkanPolygonOffset( sdVulkanBackendState& state,
 	VkCommandBuffer commandBuffer, const idMaterial* material,
 	const materialStage_t* stage ) {
-	float polygonOffset = 0.0f;
-	if ( material != NULL && material->TestMaterialFlag( MF_POLYGONOFFSET ) ) {
-		polygonOffset = material->GetPolygonOffset();
-	}
-	// A stage-local offset overrides the material-wide value, matching the
-	// legacy glPolygonOffset state applied immediately before that stage.
-	if ( stage != NULL && stage->privatePolygonOffset != 0.0f ) {
-		polygonOffset = stage->privatePolygonOffset;
-	}
-	const bool enabled = polygonOffset != 0.0f;
-	state.CmdSetDepthBias( commandBuffer,
-		enabled ? r_offsetUnits.GetFloat() * polygonOffset : 0.0f,
-		0.0f, enabled ? r_offsetFactor.GetFloat() : 0.0f );
+	const vulkanDepthBias_t bias = VulkanPolygonOffsetDepthBias( VulkanSurfacePolygonOffset( material, stage ),
+		r_offsetUnits.GetFloat(), r_offsetFactor.GetFloat() );
+	state.CmdSetDepthBias( commandBuffer, bias.constantFactor, bias.clamp, bias.slopeFactor );
 }
 
 bool GetVulkanFrontEndLayoutDescriptor( sdVulkanBackendState& state, const void* owner,
@@ -11789,7 +11785,12 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	sdVulkanFrame& frame = state.frames[ state.frameIndex ];
 	state.CmdSetViewport( frame.commandBuffer, 0, 1, &surfaceViewport );
 	state.CmdSetScissor( frame.commandBuffer, 0, 1, &vkScissor );
-	state.CmdSetDepthBias( frame.commandBuffer, 0.0f, 0.0f, 0.0f );
+	{
+		const vulkanDepthBias_t bias = VulkanInteractionDepthBias(
+			surface->material->TestMaterialFlag( MF_POLYGONOFFSET ), surface->material->GetPolygonOffset(), stage,
+			r_offsetUnits.GetFloat(), r_offsetFactor.GetFloat() );
+		state.CmdSetDepthBias( frame.commandBuffer, bias.constantFactor, bias.clamp, bias.slopeFactor );
+	}
 	state.CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
 	const VkPipelineLayout pipelineLayout = ambient != NULL && !terrainScale ? state.frontEndPipelineLayout :
 		state.guiPipelineLayout;
@@ -12010,18 +12011,11 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 	float submittedPolygonOffset = 0.0f;
 	auto SetPolygonOffset = [&]( const idMaterial* material,
 		const materialStage_t* stage ) {
-		float polygonOffset = 0.0f;
-		if ( material != NULL && material->TestMaterialFlag( MF_POLYGONOFFSET ) ) {
-			polygonOffset = material->GetPolygonOffset();
-		}
-		if ( stage != NULL && stage->privatePolygonOffset != 0.0f ) {
-			polygonOffset = stage->privatePolygonOffset;
-		}
+		const float polygonOffset = VulkanSurfacePolygonOffset( material, stage );
 		if ( polygonOffset != submittedPolygonOffset ) {
-			state->CmdSetDepthBias( frame.commandBuffer,
-				polygonOffset != 0.0f ? polygonOffsetUnits * polygonOffset : 0.0f,
-				0.0f,
-				polygonOffset != 0.0f ? polygonOffsetFactor : 0.0f );
+			const vulkanDepthBias_t bias = VulkanPolygonOffsetDepthBias( polygonOffset,
+				polygonOffsetUnits, polygonOffsetFactor );
+			state->CmdSetDepthBias( frame.commandBuffer, bias.constantFactor, bias.clamp, bias.slopeFactor );
 			submittedPolygonOffset = polygonOffset;
 		}
 	};
