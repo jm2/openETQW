@@ -825,7 +825,8 @@ if build_dedicated
     is_parallel: false,
   )
   # a human joins a server that bots fill, and a bot leaves to make room; a
-  # wrong password costs no bot (#466)
+  # wrong password costs no bot (#466); two connects back to back each take a
+  # different bot's slot (openETQW-game#75)
   test(
     'bot-full-server-join',
     py,
