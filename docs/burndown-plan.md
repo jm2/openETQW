@@ -96,8 +96,8 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
    another repeat returns the same image. Open the PR. The test plan says the in-game menu
    stays black after Apply, as retail's does. #416 then closes as matching retail. Run on:
    macOS arm64.
-4. **Owner closes** #436, #456, #392 and #463. Their code is done, or their cause is outside
-   the client. Each goes to the ledger. #463 also gets a row in
+4. **Close** #436, #456, #392 and #463 (owner's go-ahead, 2026-12-27). Their code is done,
+   or their cause is outside the client. Each goes to the ledger. #463 also gets a row in
    `docs/platform-matrix.md` § Accepted test gaps.
 5. **#317: no** (owner, 2026-12-27). Stage 2 would be a network and gameplay change
    (snapshot culling, `AreasAreConnected` for the game), and no measurement asks for it.
@@ -267,6 +267,8 @@ before #418's re-test. #478 before #475's CPU work. #317's decision before anyon
 - #495: the negative control may be redesigned (rule 4). Its bound stays.
 - Merges: the cloud session that wrote this plan merges PRs once their gates are met,
   starting with this plan and game #76.
+- The plan itself, in order: "do all proposed work in the recommended order". That
+  includes closing #436, #456, #392 and #463 into the ledger (§3.4).
 
 **Still owed:**
 1. Delete `feat/render-portal-culling` and the three stale branches in §3.6. A cloud session
