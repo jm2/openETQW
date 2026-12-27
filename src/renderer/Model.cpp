@@ -15,6 +15,7 @@
 #include "draw_local.h"
 #include "draw_raytracing.h"
 #include "MD5DeferredMesh.h"
+#include "SurfaceBounds.h"
 #include "../decllib/declTypeHolder.h"
 
 namespace {
@@ -561,7 +562,6 @@ public:
 					memcpy( geometry->indexes, sourceSurface.geometry->indexes,
 						geometry->numIndexes * sizeof( geometry->indexes[ 0 ] ) );
 				}
-				geometry->bounds = sourceSurface.geometry->bounds;
 				geometry->mode = sourceSurface.geometry->mode;
 				geometry->dsFlags = sourceSurface.geometry->dsFlags & ~0x10;
 				geometry->texCoordScale = sourceSurface.geometry->texCoordScale;
@@ -583,15 +583,11 @@ public:
 				geometry->joints = NULL;
 				geometry->numJoints = 0;
 			}
-			if ( !entity->bounds.IsCleared() ) {
-				geometry->bounds = entity->bounds;
-			}
-
 			const md5SkinSurface_t& skin = md5SkinSurfaces[ surfaceIndex ];
+			dynamicSurfacePose_t pose = DSP_UNPOSED;
 			if ( cpuSkinForVulkan && !skin.noAnimate &&
 				 skin.referencedJoints.Num() > 0 &&
 				 skin.weights.Num() == geometry->numVerts ) {
-				geometry->bounds.Clear();
 				for ( int vertexIndex = 0; vertexIndex < geometry->numVerts; ++vertexIndex ) {
 					const idDrawVert& source = sourceSurface.geometry->verts[ vertexIndex ];
 					const vertWeight_t& vertexWeight = skin.weights[ vertexIndex ];
@@ -637,8 +633,8 @@ public:
 						destination.SetNormal( normal );
 						destination.SetTangent( tangent );
 					}
-					geometry->bounds += destination.xyz;
 				}
+				pose = DSP_CPU_SKINNED;
 			} else if ( !cpuSkinForVulkan && !skin.noAnimate &&
 				skin.referencedJoints.Num() > 0 && geometry->weightCache != NULL ) {
 				const int requiredJoints = skin.referencedJoints.Num();
@@ -658,6 +654,7 @@ public:
 				}
 				geometry->hardwareSkinnedSurface = true;
 				geometry->dsFlags |= 0x10;
+				pose = DSP_GPU_SKINNED;
 			} else if ( !cpuSkinForVulkan ) {
 				Mem_FreeAligned( geometry->joints );
 				geometry->joints = NULL;
@@ -665,6 +662,8 @@ public:
 				geometry->hardwareSkinnedSurface = false;
 				geometry->dsFlags &= ~0x10;
 			}
+			geometry->bounds = R_DynamicSurfaceBounds( pose, entity->bounds, geometry->verts,
+				geometry->numVerts, sourceSurface.geometry->bounds );
 
 			modelSurface_t surface = sourceSurface;
 			surface.geometry = geometry;
@@ -1264,12 +1263,11 @@ private:
 		if ( triangles == NULL ) {
 			return false;
 		}
-		triangles->bounds.Clear();
 		triangles->tangentsCalculated = true;
 		for ( int i = 0; i < numVerts; ++i ) {
 			triangles->verts[ i ] = source->verts[ sourceOfCompact[ i ] ];
-			triangles->bounds += triangles->verts[ i ].xyz;
 		}
+		triangles->bounds = R_DrawVertBounds( triangles->verts, numVerts );
 		for ( int i = 0; i < indexes.Num(); ++i ) {
 			triangles->indexes[ i ] = static_cast< glIndex_t >( compactIndexes[ i ] );
 		}
@@ -1416,8 +1414,10 @@ private:
 					vertex.SetNormal( normal );
 					vertex.SetTangent( tangent.ToVec3() );
 					vertex.SetBiTangentSign( tangent.w );
-					triangles->bounds += vertex.xyz;
 				}
+			}
+			if ( valid ) {
+				triangles->bounds = R_DrawVertBounds( triangles->verts, numOutputVerts );
 			}
 		} else {
 			valid = CheckedByteCount( numOutputVerts, 12 * sizeof( float ) + 4, byteCount ) && ReadDiscard( file, byteCount );

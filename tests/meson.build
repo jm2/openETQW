@@ -134,6 +134,29 @@ md5_deferred_mesh_test = executable(
 )
 test('md5-deferred-mesh', md5_deferred_mesh_test, suite: 'unit', timeout: 30)
 
+# 5a1b2. the MD5 surfaces' bounds hold their vertices (#478): idBounds += idVec3 moved a
+#        cleared box instead of growing it, so CPU-skinned surfaces, deferred meshes and
+#        binary meshes had none. surface-bounds tests src/renderer/SurfaceBounds.h (a
+#        GPU-skinned surface with no entity bounds keeps none); surface-bounds-sites
+#        checks that Model.cpp takes it
+surface_bounds_test = executable(
+  'openetqw-surface-bounds-test',
+  files('SurfaceBoundsTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('surface-bounds', surface_bounds_test, suite: 'unit', timeout: 30)
+test(
+  'surface-bounds-sites',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_surface_bounds_sites.py'],
+  suite: 'unit',
+  timeout: 30,
+)
+
 # 5a1e. what a view sees through the map's portals (#483), and which ambient cube map each
 #       area takes (#482)
 portal_flood_test = executable(
