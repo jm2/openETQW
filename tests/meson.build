@@ -288,6 +288,20 @@ gui_stage_color_test = executable(
 )
 test('gui-stage-color', gui_stage_color_test, suite: 'unit', timeout: 30)
 
+# A material naming a built-in (_white, _black, _flat ...) or a render target gets that
+# image, whatever its filter and clamp keywords; a second, defaulted _white stopped every
+# GUI fill drawing once the menu's Apply had reparsed the materials (#416)
+image_match_test = executable(
+  'openetqw-image-match-test',
+  files('ImageMatchTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('image-match', image_match_test, suite: 'unit', timeout: 30)
+
 # The r_mode table's modes the display lists are marked available, so the game's
 # fullscreen mode list is not empty (#383)
 video_mode_availability_test = executable(
