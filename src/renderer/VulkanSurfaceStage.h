@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the Vulkan raster passes take from a surface's material stages: the stage
 // the base pass draws (VulkanBaseStage), and the one the light, ambient and fog
-// passes draw over it (VulkanInteractionStage).  Pure functions over the stage
-// structs, so the unit suite can run them on synthetic stages
-// (tests/VulkanSurfaceStageTest.cpp).
+// passes draw over it (VulkanInteractionStage); the texture matrix of each of its
+// maps (VulkanInteractionTextureMatrices); and the depth bias of its polygon offset
+// (VulkanInteractionDepthBias).  Pure functions over the stage structs, so the unit
+// suite can run them on synthetic stages (tests/VulkanSurfaceStageTest.cpp).
 
 #ifndef __VULKAN_SURFACE_STAGE_H__
 #define __VULKAN_SURFACE_STAGE_H__
@@ -222,11 +223,15 @@ inline vulkanDepthBias_t VulkanPolygonOffsetDepthBias( float polygonOffset, floa
 	return bias;
 }
 
-// The depth bias the light, ambient and fog passes draw a surface's stage with: none.
+// The depth bias the light, ambient and fog passes draw a surface's stage with: the
+// base pass's (#505).  They redraw the surface without writing depth, testing less or
+// equal against what the base pass wrote, and drew it with none: a surface the base
+// pass offset towards the viewer (a decal-like wall panel) failed that test against
+// itself and kept only the flat ambient.
 inline vulkanDepthBias_t VulkanInteractionDepthBias( bool materialHasOffset, float materialOffset,
 	const materialStage_t* stage, float offsetUnits, float offsetFactor ) {
-	vulkanDepthBias_t bias = { 0.0f, 0.0f, 0.0f };
-	return bias;
+	return VulkanPolygonOffsetDepthBias( VulkanStagePolygonOffset( materialHasOffset, materialOffset, stage ),
+		offsetUnits, offsetFactor );
 }
 
 #endif // !__VULKAN_SURFACE_STAGE_H__

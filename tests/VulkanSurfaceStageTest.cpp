@@ -12,6 +12,10 @@ What the Vulkan raster passes take from a surface's material stages
   idMaterial::SetRenderBindings sets them for the OpenGL interaction.  Since
   #500 all three took the diffuse map's, so a bare scale or scroll (which is the
   diffuse map's alone) moved the bump and specular maps too.
+- #505: the light, ambient and fog passes draw a surface with the depth bias the
+  base pass drew it with.  They drew every surface with none, so a surface with a
+  polygon offset failed their depth test against itself and was left with the
+  flat ambient.
 ===========================================================================
 */
 
@@ -403,15 +407,62 @@ static void TestTextureMatrices() {
 	Expect( identity, "no stage: every map unmoved" );
 }
 
+// The polygon offsets of #505, with r_offsetUnits' default (-600) and a slope factor
+// (r_offsetFactor's default is 0, which would hide that term)
+static const float OFFSET_UNITS = -600.0f;
+static const float OFFSET_FACTOR = -1.0f;
+
+// The light, ambient and fog passes draw the stage with the base pass's depth bias,
+// expected: ( constant, 0, slope )
+static void ExpectDepthBias( bool materialHasOffset, float materialOffset, const materialStage_t* stage,
+	float constant, float slope, const char* what ) {
+	const vulkanDepthBias_t base = VulkanPolygonOffsetDepthBias(
+		VulkanStagePolygonOffset( materialHasOffset, materialOffset, stage ), OFFSET_UNITS, OFFSET_FACTOR );
+	const vulkanDepthBias_t interaction = VulkanInteractionDepthBias( materialHasOffset, materialOffset, stage,
+		OFFSET_UNITS, OFFSET_FACTOR );
+	Expect( base.constantFactor == constant && base.clamp == 0.0f && base.slopeFactor == slope,
+		va( "%s: the base pass's depth bias", what ) );
+	if ( interaction.constantFactor != base.constantFactor || interaction.clamp != base.clamp ||
+		interaction.slopeFactor != base.slopeFactor ) {
+		std::printf( "  the interaction's depth bias ( %g, %g, %g ); the base pass's ( %g, %g, %g )\n",
+			interaction.constantFactor, interaction.clamp, interaction.slopeFactor,
+			base.constantFactor, base.clamp, base.slopeFactor );
+	}
+	Expect( interaction.constantFactor == base.constantFactor && interaction.clamp == base.clamp &&
+		interaction.slopeFactor == base.slopeFactor,
+		va( "%s: the light, ambient and fog passes take the base pass's depth bias", what ) );
+}
+
+static void TestDepthBias() {
+	testStage_t test;
+	InitInteractionStage( test, ON, DIFFUSE );
+
+	// wall_plaster08_256_offset's shape: a material with polygonOffset
+	ExpectDepthBias( true, 1.0f, &test.stage, -600.0f, -1.0f, "a material polygon offset" );
+	ExpectDepthBias( true, 2.0f, &test.stage, -1200.0f, -1.0f, "a material polygon offset of 2" );
+
+	// a stage's own offset wins over the material's
+	test.stage.privatePolygonOffset = 0.5f;
+	ExpectDepthBias( false, 0.0f, &test.stage, -300.0f, -1.0f, "a stage's privatePolygonOffset" );
+	ExpectDepthBias( true, 2.0f, &test.stage, -300.0f, -1.0f, "a stage's offset over the material's" );
+
+	// none: no bias at all, the slope term included
+	test.stage.privatePolygonOffset = 0.0f;
+	ExpectDepthBias( false, 0.0f, &test.stage, 0.0f, 0.0f, "no polygon offset" );
+	ExpectDepthBias( false, 3.0f, &test.stage, 0.0f, 0.0f, "an offset value without MF_POLYGONOFFSET" );
+	ExpectDepthBias( true, 1.0f, NULL, -600.0f, -1.0f, "a material polygon offset, no stage" );
+}
+
 int main() {
 	TestStageChoice();
 	TestTextureMatrices();
+	TestDepthBias();
 
 	if ( failures ) {
 		std::printf( "FAIL: %d check(s) failed\n", failures );
 		return 1;
 	}
-	std::printf( "PASS: the Vulkan raster passes draw each surface with the stage the base pass drew, "
-		"each of its maps with its own texture matrix\n" );
+	std::printf( "PASS: the Vulkan raster passes draw each surface with the stage and the depth bias the "
+		"base pass drew, each of its maps with its own texture matrix\n" );
 	return 0;
 }
