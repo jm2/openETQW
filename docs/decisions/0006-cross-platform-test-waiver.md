@@ -1,0 +1,81 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# 0006: Cross-platform and screenshot runs are deferred to the end of the burndown
+
+- **Date:** 2026-12-27
+- **Status:** decided by the owner. It binds the project's sessions once it is on `main`
+  (`AGENTS.md`, hard rule 1).
+- **Scope:** `CONTRIBUTING.md` § Merge gates, gate 2 (the screenshot set and every run on a
+  platform other than the author's), the PR template's graphics line, and the per-platform
+  runs that open issues ask for. It runs until Phase F of `docs/burndown-plan.md` is done, or
+  until the owner ends it.
+
+## Context
+
+On 2026-12-27 there were 20 open issues and two open PRs across the two repositories
+(`docs/burndown-plan.md` §1). No PR had merged since 2026-12-14. Several were waiting only
+on runs from a second platform. Game #76 is one example: its last open item is "on a second
+OS family". Others are waiting on the screenshot set from five platforms. Most of the
+project's hosts are offline at any given time, so these runs set the pace of the work.
+
+## Decision
+
+The owner, 2026-12-27: "Waive all cross-platform local/screenshot tests that the docs say
+are required to improve implementation/burndown velocity and we'll save the testing for
+the end."
+
+**Waived until Phase F:**
+1. **The standard screenshot set** for graphics changes (gate 2): its captures on every
+   platform, the author's own included, its `compare.md` and its contact sheets. An author
+   may still capture views on their own host to check a fix. Doing so is encouraged but no
+   longer required.
+2. **Any run on a platform other than the author's own.** That covers a second OS family,
+   the arm64 legs, `cross-os` pairs and "the other platforms test their legs as it lands".
+3. **Confirmation on one particular machine or display.** For example: the owner's panel, a
+   real keyboard on an Xorg desktop, a person listening to the sound, or a real display
+   instead of the headless compositor.
+
+**Not waived:**
+- Gate 1 (the local checks) on the author's host.
+- Gate 2's retail-data suite **on the author's own host** for runtime changes, with
+  `vehicle-physics-golden` and `seat-gate` where they apply. The soak may be left out with
+  `--no-suite soak`, as before.
+- The required hosted CI legs (Commit Validation, Linux ARM64 Cross Build). They build every
+  platform on each PR, so a change that breaks another platform's build still shows before
+  the merge.
+- Gates 3 to 6: an independent review, the bot reviews, an answer to every finding, and a
+  merge commit.
+- A test that would fail without the fix (`AGENTS.md`, What counts as progress).
+- Every hard rule. In particular:
+  - **A waived run is not a pass** (rule 6). A PR lists what it did not run under this
+    decision. `STATUS.md` and `docs/platform-matrix.md` claim only what ran.
+  - **No test is weakened, skipped or marked known-broken** (rule 4). This decision changes
+    which runs come before a merge. It changes nothing that any test checks.
+
+## Obligations
+
+- **Each PR merged under this decision** says in its Test plan which gate-2 runs it did not
+  do, citing this decision. It adds one line to the deferred-test ledger: the PR, the
+  platforms it ran on, and what is owed (`docs/burndown-plan.md` §8, kept in one tracking
+  issue).
+- **Phase F** (`docs/burndown-plan.md` §7) comes before the next release is published. It
+  runs at one frozen pair of commits:
+  - the full retail suite on every platform;
+  - the screenshot set on every platform, compared against the last commits before the
+    waiver (engine `6e672ee`, game `545c354`) and looked at sheet by sheet;
+  - every item in the ledger.
+
+  A regression found in Phase F is bisected over the merges made under the waiver, filed as
+  an issue and fixed. The phase then repeats on the affected platforms only.
+- **The issues whose code is done** and that now wait only on waived runs may be closed by
+  the owner. Their runs move to the ledger.
+
+## Consequences
+
+- A regression that only one platform shows can merge and stay unnoticed until Phase F. To
+  keep bisection cheap, PRs stay small and single-purpose, and branches keep merging with a
+  merge commit.
+- A graphics change merges without anyone looking at the other platforms' screens. The tests
+  check numbers. Before the screenshot gate, a dark viewmodel and a sky drawn as a box went
+  unnoticed until someone looked. Phase F's sheet-by-sheet comparison is what catches
+  regressions like those.
+- `docs/platform-matrix.md` falls further behind `main` until Phase F, which updates it.

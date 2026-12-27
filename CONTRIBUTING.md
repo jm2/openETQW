@@ -7,6 +7,12 @@ Agents: read `AGENTS.md` first. Work items are GitHub issues.
 are met.
 
 ## Merge gates
+**Waiver in force since 2026-12-27:** gate 2's screenshot set, and every gate-2 run on a
+platform other than the author's own, are deferred to Phase F of `docs/burndown-plan.md`
+(`docs/decisions/0006-cross-platform-test-waiver.md`). The author's own host still runs
+gate 1 and, for runtime changes, the retail suite. Each PR lists what it did not run and
+adds it to the deferred-test ledger.
+
 1. **Local checks pass.** Run them from the repository root and put the result in the PR:
    - `actionlint` (workflow lint; CI used 1.7.12)
    - `python3 tools/ci/check_python.py` (syntax and pyflakes over `tests/` and `tools/`; needs `pyflakes==4.0.0`, the version CI used)

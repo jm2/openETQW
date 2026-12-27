@@ -69,7 +69,8 @@ them.
 2. Work on a branch (`fix/…`, `feat/…`, `docs/…`, `net/…`) in a worktree. Never on `main`.
 3. Before you push, run the local checks for your change (`CONTRIBUTING.md` § Merge
    gates): `openetqw_validate.py pr`, plus the retail suite for runtime changes and the
-   screenshot set for graphics changes.
+   screenshot set for graphics changes. While decision 0006 is in force, the screenshot set
+   and runs on other platforms wait for Phase F of `docs/burndown-plan.md`.
 4. Open a PR using the template. Say what you verified and what you did not.
 5. Get an independent review. Answer every finding: fix it, or explain in the PR why not.
 6. Don't edit `docs/provenance-manifest.json` by hand; the merge regenerates it.
