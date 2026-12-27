@@ -541,6 +541,23 @@ def tick_control_check(phases, cap):
                       f" not unlocked, the pooled mean >= +{pool['bound'] + CONTROL_MARGIN_MS:.2f} ms"}
 
 
+def shift_frames(send, cap):
+    """Move the frame grid a third of a frame period earlier against the ticks before each
+    of A10's control phases after the first (#495): one frame paced at 1.5 x cap (11.1 ms
+    instead of 16.7 at cap 60), the next ones at cap. com_maxFPS is read once a frame, after
+    the event loop (idCommonLocal::Frame), and one frame's event loop runs every line the
+    engine's stdin holds: idEventLoop::RunEventLoop takes events until none is left, and
+    each idSysLocal::GetEvent reads the console again (Posix_ConsoleInput a line a call,
+    Win_ConsoleInput every line of a 256-byte read). Two lines would set both caps in one
+    frame and move nothing. So this sends one: ExecuteCommandBuffer splits it at ';', and
+    'wait' leaves the rest of the buffer to the next ExecuteCommandBuffer call, which is the
+    next frame's unless another event (an SDL event, another console line) follows in the
+    same frame: wait counts calls, not frames. Then the shift is lost and the phase repeats,
+    as the control measured it before #495. "send" is the observer's send."""
+    fast = round(cap * CONTROL_TICK_PHASES / (CONTROL_TICK_PHASES - 1))
+    send(f"set com_maxFPS {fast}; wait; set com_maxFPS {cap}")
+
+
 def peer_pose(p, slot):
     """The peer's render-world pose in a draw, or None."""
     return (p["clients"].get(slot) or {}).get("pose")
@@ -749,7 +766,9 @@ def replay(path, mode, slot):
     if ticked:
         # the negative control of M5 step 10: both parts of A10 must fail
         cap10 = ticked[0][1]
-        c10 = tick_control_check([seg(name, cap10) for name, c in ticked if c == cap10], cap10)
+        # each phase once: seg() reads a name's first segment, so a repeated name would pool it twice
+        names = list(dict.fromkeys(name for name, c in ticked if c == cap10))
+        c10 = tick_control_check([seg(name, cap10) for name in names], cap10)
         print(f"[replay {mode}] com_unlock_tickFrames 0: {c10['detail']}")
         if not c10["ok"]:
             failures.append(f"negative control: with com_unlock_tickFrames 0 the A10 detector did not fail ({c10['detail']})")
@@ -867,13 +886,6 @@ def main(argv):
         time.sleep(seconds)
         obs.send("-right")
 
-    def shift_frames(cap):
-        # move the frame grid a third of a frame period earlier against the ticks (#495):
-        # the engine runs one console line per frame, so the frame that runs the first line
-        # is paced at 1.5 x cap (11.1 ms instead of 16.7 at cap 60) and the next ones at cap
-        obs.send(f"set com_maxFPS {round(cap * CONTROL_TICK_PHASES / (CONTROL_TICK_PHASES - 1))}")
-        obs.send(f"set com_maxFPS {cap}")
-
     def walk_proc(proc):
         def drive(seconds):
             proc.send("clientMove 127 0 0")
@@ -985,7 +997,7 @@ def main(argv):
         time.sleep(1.0)
         n_ticks = [phase("controltick", cap, walk_proc(obs), args.phase_seconds)]
         for k in range(1, CONTROL_TICK_PHASES):
-            shift_frames(cap)
+            shift_frames(obs.send, cap)
             time.sleep(1.0)
             n_ticks.append(phase(f"controltick{k}", cap, turn_back, args.phase_seconds))
         obs.send("set com_unlock_tickFrames 1")

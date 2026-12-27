@@ -22,7 +22,14 @@ measured +3.66 ms mean (+3.30 median) over 104 tick frames, under the 4.3 ms it 
     move the phase (the same unfavourable phase three times);
   * every phase must show the feature off (one phase with its tick frames unlocked fails
     the control, though the pool is late), and every phase needs MIN_PAIRS tick frames;
-  * the bound and the margin are A10's: a pool late by 4.0 ms fails at cap 60.
+  * the bound and the margin are A10's: a pool late by 4.0 ms fails at cap 60;
+  * a phase with no render-only draws (A10 cannot judge its lag) never counts as the
+    feature off, on its own or beside late phases;
+  * replay() pools each phase once, also when a log names one twice;
+  * shift_frames sends one console line, and the engine's command buffer (modelled from
+    the code: no binary) then paces one frame at 90 fps and the next at 60, a third of a
+    frame period; the two lines sent before #495's review ran in one frame and moved
+    nothing.
 """
 
 from __future__ import annotations
@@ -210,6 +217,79 @@ code, line = replay([("controltick", CAP, draws(long_base, True)),
 check("replay: the same log with the feature on fails the control (exit 1)", code == 1, line)
 code, line = replay([("controltick", CAP, draws(long_base, False))])
 check("replay: a log from before #495 (the issue's phase only) fails it as before (exit 1)", code == 1, line)
+
+# 7. a phase with no render-only draws (every draw a tick frame, as at cap 30): A10 cannot
+#    judge its lag, so tick_control_check never counts it as the feature off
+no_ro = [d for d in draws(shifted(base, 2), False, T0_US + 20_000_000) if d["ud"] == 0]
+if need_new("a phase with no render-only draws alone does not pass the control"):
+    r = control([no_ro])
+    check("a phase with no render-only draws alone does not pass the control",
+          r["ok"] is False and r["phases"][0]["n"] == 104 and r["phases"][0]["mean"] is None
+          and "phase 0: 0 of 104 tick frames unlocked, no render-only draws" in r["detail"], r["detail"])
+    r = control([p0, p1, no_ro])
+    check("a phase with no render-only draws fails the control beside two phases, though the pool is late",
+          r["ok"] is False and r["pool"]["n"] == 312
+          and r["pool"]["mean"] >= r["pool"]["bound"] + T.CONTROL_MARGIN_MS, r["detail"])
+
+# 8. replay(): a repeated segment name is one phase. seg() reads a name's first segment, so
+#    without the dedupe controltick (+5.3 ms) counts twice beside controltick1 (+3.0 ms) and
+#    the pool, +4.53 ms, clears 4.33; each once it is +4.15 ms and the control fails
+code, line = replay([("controltick", CAP, draws([2.3] * 130, False)),
+                     ("controltick", CAP, draws([2.3] * 130, False, T0_US + 10_000_000)),
+                     ("controltick1", CAP, draws([0.0] * 130, False, T0_US + 20_000_000))])
+check("replay: a log naming controltick twice pools it once (2 phases, +4.15 ms: exit 1)",
+      code == 1 and "the 2 pooled" in line and "phase 2:" not in line, line)
+
+
+# 9. shift_frames, against a model of the engine's command buffer (from the code; no binary)
+def engine_frames(events: list, frames: int = 3) -> list[int]:
+    """com_maxFPS at the end of each frame, the events queued before the first: a str is a
+    console line, None another event (SDL). Every line on the engine's stdin is an event of
+    one frame: each idSysLocal::GetEvent reads the console again (Posix_ConsoleInput a line a
+    call; Win_ConsoleInput every line of a read). idEventLoop::RunEventLoop runs
+    ExecuteCommandBuffer(true) before each event and appends a console line's text and a
+    newline; ExecuteCommandBuffer splits at ';' and newlines, and while 'wait' is set it
+    counts it down and leaves the rest of the buffer; idCommonLocal::Frame paces the frame
+    by com_maxFPS read after the event loop."""
+    buf, wait, cap, out = "", 0, CAP, []
+    queued = list(events)
+    for f in range(frames):
+        pending = queued if f == 0 else []
+        while True:
+            while buf:   # ExecuteCommandBuffer( true )
+                if wait:
+                    wait -= 1
+                    break
+                cut = min([i for i in (buf.find(";"), buf.find("\n")) if i >= 0], default=len(buf))
+                cmd, buf = buf[:cut].split(), buf[cut + 1:]
+                if cmd[:1] == ["wait"]:
+                    wait = int(cmd[1]) if len(cmd) == 2 else 1
+                elif cmd[:2] == ["set", "com_maxFPS"]:
+                    cap = int(cmd[2])
+            if not pending:
+                break
+            ev = pending.pop(0)
+            if ev is not None:
+                buf += ev + "\n"
+        out.append(cap)
+    return out
+
+
+shift = getattr(T, "shift_frames", None)   # None before the review of #495 (two lines from main())
+if shift is None:
+    check("shift_frames: one frame at 90 fps, then 60", False, "test_frame_poses has no module-level shift_frames")
+else:
+    sent: list[str] = []
+    shift(sent.append, CAP)
+    paced = engine_frames(sent)
+    check("shift_frames: one frame at 90 fps, then 60: the frame grid a third of a frame period earlier",
+          paced == [90, 60, 60] and abs((1000.0 / CAP - 1000.0 / paced[0]) - 1000.0 / CAP / 3) < 1e-9,
+          f"sent {sent}; com_maxFPS at the end of each frame {paced}")
+two = engine_frames(["set com_maxFPS 90", f"set com_maxFPS {CAP}"])
+check("  the model: the two lines sent before run in one frame and move nothing", two == [60, 60, 60], f"{two}")
+lost = engine_frames([f"set com_maxFPS 90; wait; set com_maxFPS {CAP}", None])
+check("  the model: wait counts calls, not frames: an event after the line in its frame loses the shift",
+      lost == [60, 60, 60], f"{lost}")
 
 if failures:
     print(f"\nFAIL: {len(failures)} checks: " + "; ".join(failures))
