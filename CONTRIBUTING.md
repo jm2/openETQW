@@ -23,7 +23,7 @@ code, and `vehicle-physics-golden` and `seat-gate` where they apply. A PR writte
 retail data or GPU (a cloud session) defers those of them that need what it lacks. Such a
 session takes only fixes whose failing-without-the-fix test needs neither, so that test
 always runs there, without the fix and with it. Each PR lists what it did not run and adds
-it to the deferred-test ledger.
+it to the deferred-test ledger (#529).
 
 1. **Local checks pass.** Run them from the repository root and put the result in the PR:
    - `actionlint` (workflow lint; CI used 1.7.12)
