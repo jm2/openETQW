@@ -8,6 +8,10 @@ What the Vulkan raster passes take from a surface's material stages
   pass drew.  They took the first stage with a texture, whatever its condition
   register said, so a material with a glow stage and a material-wide diffusemap
   (which becomes its last stage) was lit with the glow's texture.
+- #510: the bump and specular maps take texture matrices of their own, as
+  idMaterial::SetRenderBindings sets them for the OpenGL interaction.  Since
+  #500 all three took the diffuse map's, so a bare scale or scroll (which is the
+  diffuse map's alone) moved the bump and specular maps too.
 ===========================================================================
 */
 
@@ -36,7 +40,7 @@ static void Expect( bool ok, const char* what ) {
 
 // Stand-ins: the stage choice only compares these pointers, or hands them to the
 // context's callbacks, and never looks into them.
-static char bindingStorage[ 8 ];
+static char bindingStorage[ 16 ];
 static char imageStorage[ 16 ];
 static char megaTextureStorage[ 2 ];
 
@@ -235,13 +239,179 @@ static void TestStageChoice() {
 	Expect( none.stage == NULL && none.image == NULL, "no registers: no stage" );
 }
 
+// The texture matrices of #510, on stages of the shapes the issue names
+static const sdDeclRenderBinding* const DIFFUSE_S = Binding( 5 );
+static const sdDeclRenderBinding* const DIFFUSE_T = Binding( 6 );
+static const sdDeclRenderBinding* const BUMP_S = Binding( 7 );
+static const sdDeclRenderBinding* const BUMP_T = Binding( 8 );
+static const sdDeclRenderBinding* const SPECULAR_S = Binding( 9 );
+static const sdDeclRenderBinding* const SPECULAR_T = Binding( 10 );
+
+static vulkanTextureMatrixBindings_t MatrixBindings() {
+	vulkanTextureMatrixBindings_t bindings;
+	bindings.rows[ VULKAN_DIFFUSE_MAP ][ 0 ] = DIFFUSE_S;
+	bindings.rows[ VULKAN_DIFFUSE_MAP ][ 1 ] = DIFFUSE_T;
+	bindings.rows[ VULKAN_BUMP_MAP ][ 0 ] = BUMP_S;
+	bindings.rows[ VULKAN_BUMP_MAP ][ 1 ] = BUMP_T;
+	bindings.rows[ VULKAN_SPECULAR_MAP ][ 0 ] = SPECULAR_S;
+	bindings.rows[ VULKAN_SPECULAR_MAP ][ 1 ] = SPECULAR_T;
+	return bindings;
+}
+
+// The registers the matrices below read: the constants a material's expressions
+// leave there
+enum {
+	R_ZERO, R_ONE, R_TWO, R_FOUR, R_HALF, R_SCROLL, R_QUARTER,
+	NUM_MATRIX_REGISTERS
+};
+static const float matrixRegisters[ NUM_MATRIX_REGISTERS ] = { 0.0f, 1.0f, 2.0f, 4.0f, 0.5f, 0.375f, 0.25f };
+
+struct matrixStage_t {
+	materialStage_t			stage;
+	stageVector_t			vectors[ 6 ];
+	stageTextureMatrix_t	matrices[ 3 ];
+};
+
+static void InitMatrixStage( matrixStage_t& test ) {
+	std::memset( &test, 0, sizeof( test ) );
+	test.stage.vectors = test.vectors;
+	test.stage.textureMatrices = test.matrices;
+}
+
+// A texture matrix: a bare scale, scroll or rotate (diffuseMatrix_s and _t), or a
+// textureMatrix block for one map; s = sScale * s + sOffset, t = tScale * t + tOffset
+static void AddMatrix( matrixStage_t& test, const sdDeclRenderBinding* s, const sdDeclRenderBinding* t,
+	int sScale, int sOffset, int tScale, int tOffset ) {
+	stageTextureMatrix_t& matrix = test.matrices[ test.stage.numTextureMatrices++ ];
+	matrix.renderBinding_s = s;
+	matrix.renderBinding_t = t;
+	const int rows[ 2 ][ 3 ] = { { sScale, R_ZERO, sOffset }, { R_ZERO, tScale, tOffset } };
+	std::memcpy( matrix.matrix, rows, sizeof( rows ) );
+	if ( s == DIFFUSE_S ) {
+		test.stage.diffuseTextureMatrix = &matrix;	// as idMaterial::FinishStage finds it
+	}
+}
+
+// A matrix row given as a vector (x, y the factors, w the offset), as
+// idMaterial::CompleteInterationStage adds each row that has no matrix, with its
+// default
+static void AddRow( matrixStage_t& test, const sdDeclRenderBinding* binding, int x, int y, int w ) {
+	stageVector_t& vector = test.vectors[ test.stage.numVectors++ ];
+	vector.renderBinding = binding;
+	vector.registers[ 0 ] = x;
+	vector.registers[ 1 ] = y;
+	vector.registers[ 2 ] = R_ZERO;
+	vector.registers[ 3 ] = w;
+}
+
+static void AddIdentityRows( matrixStage_t& test, const sdDeclRenderBinding* s, const sdDeclRenderBinding* t ) {
+	AddRow( test, s, R_ONE, R_ZERO, R_ZERO );
+	AddRow( test, t, R_ZERO, R_ONE, R_ZERO );
+}
+
+static const char* const mapNames[ VULKAN_INTERACTION_MAPS ] = { "diffuse", "bump", "specular" };
+
+// The matrix of one map: s = ( a, b, c ), t = ( d, e, f )
+static void ExpectMatrix( const matrixStage_t& test, int map, float a, float b, float c, float d, float e, float f,
+	const char* what ) {
+	vulkanTextureMatrix_t matrices[ VULKAN_INTERACTION_MAPS ];
+	VulkanInteractionTextureMatrices( &test.stage, matrixRegisters, MatrixBindings(), matrices );
+	const float expected[ 2 ][ 3 ] = { { a, b, c }, { d, e, f } };
+	bool same = true;
+	for ( int row = 0; row < 2; ++row ) {
+		for ( int column = 0; column < 3; ++column ) {
+			same &= matrices[ map ].rows[ row ][ column ] == expected[ row ][ column ];
+		}
+	}
+	if ( !same ) {
+		const float ( *got )[ 3 ] = matrices[ map ].rows;
+		std::printf( "  %s map: s ( %g, %g, %g ), t ( %g, %g, %g ); expected s ( %g, %g, %g ), t ( %g, %g, %g )\n",
+			mapNames[ map ], got[ 0 ][ 0 ], got[ 0 ][ 1 ], got[ 0 ][ 2 ], got[ 1 ][ 0 ], got[ 1 ][ 1 ], got[ 1 ][ 2 ],
+			a, b, c, d, e, f );
+	}
+	Expect( same, va( "%s: the %s map's matrix", what, mapNames[ map ] ) );
+}
+
+static void TestTextureMatrices() {
+	matrixStage_t test;
+
+	// factory_treads' shape: a bare scroll moves the diffuse map; the bump and specular
+	// maps keep their default rows, unmoved
+	InitMatrixStage( test );
+	AddMatrix( test, DIFFUSE_S, DIFFUSE_T, R_ONE, R_SCROLL, R_ONE, R_ZERO );
+	AddIdentityRows( test, BUMP_S, BUMP_T );
+	AddIdentityRows( test, SPECULAR_S, SPECULAR_T );
+	ExpectMatrix( test, VULKAN_DIFFUSE_MAP, 1, 0, 0.375f, 0, 1, 0, "a bare scroll" );
+	ExpectMatrix( test, VULKAN_BUMP_MAP, 1, 0, 0, 0, 1, 0, "a bare scroll" );
+	ExpectMatrix( test, VULKAN_SPECULAR_MAP, 1, 0, 0, 0, 1, 0, "a bare scroll" );
+
+	// sh_grate_01's shape: a bare scale, the same
+	InitMatrixStage( test );
+	AddMatrix( test, DIFFUSE_S, DIFFUSE_T, R_TWO, R_ZERO, R_TWO, R_ZERO );
+	AddIdentityRows( test, BUMP_S, BUMP_T );
+	AddIdentityRows( test, SPECULAR_S, SPECULAR_T );
+	ExpectMatrix( test, VULKAN_DIFFUSE_MAP, 2, 0, 0, 0, 2, 0, "a bare scale" );
+	ExpectMatrix( test, VULKAN_BUMP_MAP, 1, 0, 0, 0, 1, 0, "a bare scale" );
+	ExpectMatrix( test, VULKAN_SPECULAR_MAP, 1, 0, 0, 0, 1, 0, "a bare scale" );
+
+	// a_wire_fence2's shape: the diffuse and bump maps scaled by 2, the specular map by 4
+	InitMatrixStage( test );
+	AddMatrix( test, DIFFUSE_S, DIFFUSE_T, R_TWO, R_ZERO, R_TWO, R_ZERO );
+	AddMatrix( test, BUMP_S, BUMP_T, R_TWO, R_ZERO, R_TWO, R_ZERO );
+	AddMatrix( test, SPECULAR_S, SPECULAR_T, R_FOUR, R_ZERO, R_FOUR, R_ZERO );
+	ExpectMatrix( test, VULKAN_DIFFUSE_MAP, 2, 0, 0, 0, 2, 0, "a specular map scaled apart" );
+	ExpectMatrix( test, VULKAN_BUMP_MAP, 2, 0, 0, 0, 2, 0, "a specular map scaled apart" );
+	ExpectMatrix( test, VULKAN_SPECULAR_MAP, 4, 0, 0, 0, 4, 0, "a specular map scaled apart" );
+
+	// fake_gui_bottom's shape: the diffuse and bump maps scaled and offset, the specular
+	// map scaled the same but not offset
+	InitMatrixStage( test );
+	AddMatrix( test, DIFFUSE_S, DIFFUSE_T, R_ONE, R_ZERO, R_HALF, R_HALF );
+	AddMatrix( test, BUMP_S, BUMP_T, R_ONE, R_ZERO, R_HALF, R_HALF );
+	AddMatrix( test, SPECULAR_S, SPECULAR_T, R_ONE, R_ZERO, R_HALF, R_ZERO );
+	ExpectMatrix( test, VULKAN_DIFFUSE_MAP, 1, 0, 0, 0, 0.5f, 0.5f, "a specular map offset apart" );
+	ExpectMatrix( test, VULKAN_BUMP_MAP, 1, 0, 0, 0, 0.5f, 0.5f, "a specular map offset apart" );
+	ExpectMatrix( test, VULKAN_SPECULAR_MAP, 1, 0, 0, 0, 0.5f, 0, "a specular map offset apart" );
+
+	// a row given as a vector: x and y the factors, w the offset
+	InitMatrixStage( test );
+	AddMatrix( test, DIFFUSE_S, DIFFUSE_T, R_TWO, R_ZERO, R_TWO, R_ZERO );
+	AddRow( test, BUMP_S, R_FOUR, R_ZERO, R_QUARTER );
+	AddRow( test, BUMP_T, R_ZERO, R_HALF, R_ZERO );
+	ExpectMatrix( test, VULKAN_BUMP_MAP, 4, 0, 0.25f, 0, 0.5f, 0, "a bump matrix given as vectors" );
+	ExpectMatrix( test, VULKAN_SPECULAR_MAP, 1, 0, 0, 0, 1, 0, "a specular map with no matrix rows" );
+
+	// a stage with no texture matrix: the diffuse map unmoved, as SetRenderBindings sets it
+	// whatever its diffuseMatrix rows say; the others from their rows
+	InitMatrixStage( test );
+	AddRow( test, DIFFUSE_S, R_TWO, R_ZERO, R_ZERO );
+	AddRow( test, DIFFUSE_T, R_ZERO, R_TWO, R_ZERO );
+	AddRow( test, SPECULAR_S, R_TWO, R_ZERO, R_HALF );
+	AddRow( test, SPECULAR_T, R_ZERO, R_TWO, R_ZERO );
+	ExpectMatrix( test, VULKAN_DIFFUSE_MAP, 1, 0, 0, 0, 1, 0, "no texture matrix" );
+	ExpectMatrix( test, VULKAN_SPECULAR_MAP, 2, 0, 0.5f, 0, 2, 0, "no texture matrix" );
+
+	// no stage: all three unmoved
+	vulkanTextureMatrix_t matrices[ VULKAN_INTERACTION_MAPS ];
+	VulkanInteractionTextureMatrices( NULL, matrixRegisters, MatrixBindings(), matrices );
+	bool identity = true;
+	for ( int map = 0; map < VULKAN_INTERACTION_MAPS; ++map ) {
+		identity &= matrices[ map ].rows[ 0 ][ 0 ] == 1.0f && matrices[ map ].rows[ 0 ][ 1 ] == 0.0f &&
+			matrices[ map ].rows[ 0 ][ 2 ] == 0.0f && matrices[ map ].rows[ 1 ][ 0 ] == 0.0f &&
+			matrices[ map ].rows[ 1 ][ 1 ] == 1.0f && matrices[ map ].rows[ 1 ][ 2 ] == 0.0f;
+	}
+	Expect( identity, "no stage: every map unmoved" );
+}
+
 int main() {
 	TestStageChoice();
+	TestTextureMatrices();
 
 	if ( failures ) {
 		std::printf( "FAIL: %d check(s) failed\n", failures );
 		return 1;
 	}
-	std::printf( "PASS: the Vulkan raster passes draw each surface with the stage the base pass drew\n" );
+	std::printf( "PASS: the Vulkan raster passes draw each surface with the stage the base pass drew, "
+		"each of its maps with its own texture matrix\n" );
 	return 0;
 }

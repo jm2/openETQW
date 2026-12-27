@@ -29,6 +29,10 @@ layout( push_constant ) uniform InteractionPushConstants {
 	vec4 parameters;
 	vec4 lightOriginRadius;
 	vec4 lightColorDirectional;
+	vec4 bumpMatrixS;		// the bump and specular maps' texture matrices (interaction.vert, #510)
+	vec4 bumpMatrixT;
+	vec4 specularMatrixS;
+	vec4 specularMatrixT;
 } pc;
 
 layout( location = 0 ) out vec2 fragmentTexCoord;
@@ -37,6 +41,7 @@ layout( location = 2 ) out vec3 fragmentPosition;
 layout( location = 3 ) out vec3 fragmentTangent;
 layout( location = 4 ) out vec3 fragmentBitangent;
 layout( location = 5 ) out vec3 fragmentNormal;
+layout( location = 6 ) out vec4 fragmentBumpSpecularTexCoord;	// xy: the bump map's, zw: the specular map's
 
 void blendedJointRows( out vec4 row0, out vec4 row1, out vec4 row2 ) {
 	vec4 weights = inJointWeights;
@@ -70,6 +75,12 @@ void main() {
 	fragmentTexCoord = vec2(
 		dot( pc.textureMatrixS.xyz, vec3( texCoord, 1.0 ) ),
 		dot( pc.textureMatrixT.xyz, vec3( texCoord, 1.0 ) )
+	);
+	fragmentBumpSpecularTexCoord = vec4(
+		dot( pc.bumpMatrixS.xyz, vec3( texCoord, 1.0 ) ),
+		dot( pc.bumpMatrixT.xyz, vec3( texCoord, 1.0 ) ),
+		dot( pc.specularMatrixS.xyz, vec3( texCoord, 1.0 ) ),
+		dot( pc.specularMatrixT.xyz, vec3( texCoord, 1.0 ) )
 	);
 	// pc.color is not a colour here: rgb carries the view origin in model space
 	// (interaction.frag's specular), or for MegaTexture terrain (a < 0) the

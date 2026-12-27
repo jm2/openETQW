@@ -137,21 +137,56 @@ inline void VulkanIdentityTextureMatrix( vulkanTextureMatrix_t& matrix ) {
 	}
 }
 
-// The texture matrix of each of the interaction's maps for this stage: the diffuse
-// map's matrix (#500), or none, for all three.
+// The texture matrix of each of the interaction's maps for this stage, as
+// idMaterial::SetRenderBindings sets the six bindings for the OpenGL interaction
+// and retail's interaction programs read them (interaction/basic_vertex.inc and
+// foliage_vertex.inc: a matrix for each map, #510):
+// - first the stage's vectors: a row given as a vector (x and y the factors, w the
+//   offset).  idMaterial::CompleteInterationStage gives each row of an
+//   interaction stage that no texture matrix sets its binding's default;
+// - then its texture matrices: a bare scale, rotate or scroll is the diffuse map's
+//   alone, a textureMatrix block names its map;
+// - a stage with no texture matrix draws its diffuse map unmoved, whatever its
+//   diffuseMatrix rows say.
+// A row that nothing sets stays unmoved.  Since #500 the bump and specular maps took
+// the diffuse map's matrix.
 inline void VulkanInteractionTextureMatrices( const materialStage_t* stage, const float* registers,
 	const vulkanTextureMatrixBindings_t& bindings, vulkanTextureMatrix_t matrices[ VULKAN_INTERACTION_MAPS ] ) {
-	vulkanTextureMatrix_t diffuse;
-	VulkanIdentityTextureMatrix( diffuse );
-	if ( stage != NULL && stage->diffuseTextureMatrix != NULL && registers != NULL ) {
-		for ( int row = 0; row < 2; ++row ) {
-			for ( int column = 0; column < 3; ++column ) {
-				diffuse.rows[ row ][ column ] = registers[ stage->diffuseTextureMatrix->matrix[ row ][ column ] ];
+	for ( int map = 0; map < VULKAN_INTERACTION_MAPS; ++map ) {
+		VulkanIdentityTextureMatrix( matrices[ map ] );
+	}
+	if ( stage == NULL || registers == NULL ) {
+		return;
+	}
+	for ( int vectorIndex = 0; vectorIndex < stage->numVectors; ++vectorIndex ) {
+		const stageVector_t& vector = stage->vectors[ vectorIndex ];
+		for ( int map = 0; map < VULKAN_INTERACTION_MAPS; ++map ) {
+			for ( int row = 0; row < 2; ++row ) {
+				if ( bindings.rows[ map ][ row ] != NULL && vector.renderBinding == bindings.rows[ map ][ row ] ) {
+					matrices[ map ].rows[ row ][ 0 ] = registers[ vector.registers[ 0 ] ];
+					matrices[ map ].rows[ row ][ 1 ] = registers[ vector.registers[ 1 ] ];
+					matrices[ map ].rows[ row ][ 2 ] = registers[ vector.registers[ 3 ] ];
+				}
 			}
 		}
 	}
-	for ( int map = 0; map < VULKAN_INTERACTION_MAPS; ++map ) {
-		matrices[ map ] = diffuse;
+	for ( int matrixIndex = 0; matrixIndex < stage->numTextureMatrices; ++matrixIndex ) {
+		const stageTextureMatrix_t& textureMatrix = stage->textureMatrices[ matrixIndex ];
+		for ( int map = 0; map < VULKAN_INTERACTION_MAPS; ++map ) {
+			for ( int row = 0; row < 2; ++row ) {
+				const sdDeclRenderBinding* binding = row == 0 ? textureMatrix.renderBinding_s :
+					textureMatrix.renderBinding_t;
+				if ( bindings.rows[ map ][ row ] == NULL || binding != bindings.rows[ map ][ row ] ) {
+					continue;
+				}
+				for ( int column = 0; column < 3; ++column ) {
+					matrices[ map ].rows[ row ][ column ] = registers[ textureMatrix.matrix[ row ][ column ] ];
+				}
+			}
+		}
+	}
+	if ( stage->numTextureMatrices == 0 ) {
+		VulkanIdentityTextureMatrix( matrices[ VULKAN_DIFFUSE_MAP ] );
 	}
 }
 
