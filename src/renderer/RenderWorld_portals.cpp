@@ -152,6 +152,9 @@ bool idRenderWorldLocal::BackendWorldModelVisible( idRenderModel* model ) const 
 }
 
 
+static_assert( PortalFlood::FLAG_VIS == BIT( PORTAL_VIS ) && PortalFlood::FLAG_OUTSIDE == BIT( PORTAL_OUTSIDE ) &&
+	PortalFlood::FLAG_BLOCKAMBIENT == BIT( PORTAL_BLOCKAMBIENT ), "PortalFlood's flags are portalFlags_t's bits" );
+
 void idRenderWorldLocal::BackendSetSun( const idVec3& origin ) {
 	const int area = PointInArea( origin );
 	if ( area == sunArea ) {

@@ -4,9 +4,27 @@
 Agents: read `AGENTS.md` first. Work items are GitHub issues.
 
 `main` changes only through pull requests, merged by the maintainer once the gates below
-are met.
+are met. On 2026-12-27 the maintainer delegated these merges, for the PRs of
+`docs/burndown-plan.md`, to the one cloud session named in its §10; that session merges
+only once every gate is met.
 
 ## Merge gates
+**Waiver (decision 0006, owner 2026-12-27; in force once that decision is on `main`, until
+Phase F of `docs/burndown-plan.md` is done):** Phase F takes over these gate-2 runs
+(`docs/decisions/0006-cross-platform-test-waiver.md`):
+- the full retail suite;
+- the screenshot set;
+- every run on a platform other than the author's own;
+- confirmation on one particular machine or display (a panel, a keyboard, a listener).
+
+The author's own host still runs gate 1 and, for runtime changes, the targeted tests with
+retail data: the PR's own failing-without-the-fix test, the tests that exercise the changed
+code, and `vehicle-physics-golden` and `seat-gate` where they apply. A PR written with no
+retail data or GPU (a cloud session) defers those of them that need what it lacks. Such a
+session takes only fixes whose failing-without-the-fix test needs neither, so that test
+always runs there, without the fix and with it. Each PR lists what it did not run and adds
+it to the deferred-test ledger (#529).
+
 1. **Local checks pass.** Run them from the repository root and put the result in the PR:
    - `actionlint` (workflow lint; CI used 1.7.12)
    - `python3 tools/ci/check_python.py` (syntax and pyflakes over `tests/` and `tools/`; needs `pyflakes==4.0.0`, the version CI used)
