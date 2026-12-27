@@ -71,7 +71,8 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
    `tests/test_bot_full_server_join.py`. Its PASS line says "back to back", not "same tick"
    (review finding 4). Write J6 from the game PR's description if the host that wrote it is
    offline. Review findings 2 and 3 (console `addbot` into a freed slot, and connects
-   during a map load) are pre-existing: file each as its own game issue. Run on: macOS arm64.
+   during a map load) are pre-existing: file each as its own issue. Both trace to engine code,
+   so they are engine #525 and #526. Run on: macOS arm64.
    Ledger: J6 on Linux and Windows.
 3. **#416.** The owner asked for the retail question to be checked in a container. The
    cloud container has no retail data and no GPU, so retail could not be run there. The
@@ -230,7 +231,7 @@ SDL3 3.5 on Windows and zlib 1.4 are bigger steps. Hold them until the owner dec
 
 ## 8. Deferred-test ledger (seed)
 
-Keep it in the tracking issue. A PR merged under decision 0006 adds one line in this form:
+It is kept in the tracking issue, #529. A PR merged under decision 0006 adds one line in this form:
 PR, the platforms it ran on, what is owed.
 
 | From | Owed |

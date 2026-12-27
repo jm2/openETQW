@@ -80,7 +80,7 @@ questions and answers are in that session (https://claude.ai/code/session_013Hcu
 - **Each PR merged under this decision** says in its Test plan which gate-2 runs it did not
   do, citing this decision. It adds one line to the deferred-test ledger: the PR, the
   platforms it ran on, and what is owed (`docs/burndown-plan.md` §8, kept in one tracking
-  issue).
+  issue, #529).
 - **Phase F** (`docs/burndown-plan.md` §7) comes before the next release is published. It
   runs at one frozen pair of commits:
   - the full retail suite on every platform;
