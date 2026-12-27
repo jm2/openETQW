@@ -30,8 +30,8 @@ from pathlib import Path
 
 # Bump deliberately: tag and commit together (git ls-remote --tags).
 GLSLANG_REPO = "https://github.com/KhronosGroup/glslang.git"
-GLSLANG_TAG = "16.6.0"
-GLSLANG_COMMIT = "e1b562a8bed273a02f30b59b66a5d499793cede5"
+GLSLANG_TAG = "16.7.0"
+GLSLANG_COMMIT = "d1af4663be4afac702c852479b233a93272165b9"
 MACOS_DEPLOYMENT_TARGET = "11.0"
 
 
