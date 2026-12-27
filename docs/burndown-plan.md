@@ -65,7 +65,7 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
 ## 3. Wave 0: unblock and close (owner actions and ready merges)
 
 1. **Merge decision 0006 and this plan.** Open the deferred-test ledger as one tracking
-   issue, seeded from §8.
+   issue, seeded from §8 (done: #529).
 2. **game #76 → engine pin and J6.** Merge game #76. Then, on an engine branch:
    `python3 tools/ci/bump_companion.py --sha <merged game sha>`, plus J6 in
    `tests/test_bot_full_server_join.py`. Its PASS line says "back to back", not "same tick"
@@ -258,7 +258,7 @@ targeted retail-data tests go to the ledger when no host runs them (decision 000
 | A | macOS arm64 | game #76 → engine pin and J6 → #416 PR → #418 → #475 (Wave 3) → #469's Mesa PR and its measurement |
 | B | Linux x64 | #484 → #482 ambient → #492 → Phase F flakes (#495, #451) |
 | C | Vulkan raster (Windows x64 with ray tracing off, or a second Linux x64 session) | #478 → #508 → #510 → #505 → #493 |
-| D | any (no retail data) | decision 0006, the tracking issue, the #469 pin PR (no Mesa), filing the issues from game #76's review |
+| D | any (no retail data) | decision 0006, the ledger (#529), the #469 pin PR (no Mesa), filing the issues from game #76's review |
 
 Dependencies across lanes: game #76 before the engine pin. #510 before #493. #416's fix
 before #418's re-test. #478 before #475's CPU work. `AreasAreConnected` stays a stub
