@@ -15,6 +15,7 @@
 #include "draw_local.h"
 #include "draw_raytracing.h"
 #include "MD5DeferredMesh.h"
+#include "SurfaceBounds.h"
 #include "../decllib/declTypeHolder.h"
 
 namespace {
@@ -591,7 +592,6 @@ public:
 			if ( cpuSkinForVulkan && !skin.noAnimate &&
 				 skin.referencedJoints.Num() > 0 &&
 				 skin.weights.Num() == geometry->numVerts ) {
-				geometry->bounds.Clear();
 				for ( int vertexIndex = 0; vertexIndex < geometry->numVerts; ++vertexIndex ) {
 					const idDrawVert& source = sourceSurface.geometry->verts[ vertexIndex ];
 					const vertWeight_t& vertexWeight = skin.weights[ vertexIndex ];
@@ -637,8 +637,8 @@ public:
 						destination.SetNormal( normal );
 						destination.SetTangent( tangent );
 					}
-					geometry->bounds += destination.xyz;
 				}
+				geometry->bounds = R_DrawVertBounds( geometry->verts, geometry->numVerts );
 			} else if ( !cpuSkinForVulkan && !skin.noAnimate &&
 				skin.referencedJoints.Num() > 0 && geometry->weightCache != NULL ) {
 				const int requiredJoints = skin.referencedJoints.Num();
@@ -1264,12 +1264,11 @@ private:
 		if ( triangles == NULL ) {
 			return false;
 		}
-		triangles->bounds.Clear();
 		triangles->tangentsCalculated = true;
 		for ( int i = 0; i < numVerts; ++i ) {
 			triangles->verts[ i ] = source->verts[ sourceOfCompact[ i ] ];
-			triangles->bounds += triangles->verts[ i ].xyz;
 		}
+		triangles->bounds = R_DrawVertBounds( triangles->verts, numVerts );
 		for ( int i = 0; i < indexes.Num(); ++i ) {
 			triangles->indexes[ i ] = static_cast< glIndex_t >( compactIndexes[ i ] );
 		}
@@ -1416,8 +1415,10 @@ private:
 					vertex.SetNormal( normal );
 					vertex.SetTangent( tangent.ToVec3() );
 					vertex.SetBiTangentSign( tangent.w );
-					triangles->bounds += vertex.xyz;
 				}
+			}
+			if ( valid ) {
+				triangles->bounds = R_DrawVertBounds( triangles->verts, numOutputVerts );
 			}
 		} else {
 			valid = CheckedByteCount( numOutputVerts, 12 * sizeof( float ) + 4, byteCount ) && ReadDiscard( file, byteCount );
