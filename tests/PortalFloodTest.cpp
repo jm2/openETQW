@@ -139,7 +139,9 @@ struct cube_t {
 };
 
 static void AmbientSectorsTest() {
-	const int vis = 1, outsidePortal = 2, blockAmbient = 4;
+	// portalFlags_t's bits (RenderWorld_portals.cpp checks them against the enum)
+	const int vis = PortalFlood::FLAG_VIS, outsidePortal = PortalFlood::FLAG_OUTSIDE, blockAmbient = PortalFlood::FLAG_BLOCKAMBIENT;
+	Expect( vis == 1 && outsidePortal == 2 && blockAmbient == 4, "the portal flags are the .procb's bits (7 on an outside portal)" );
 	PortalFlood flood;
 	flood.Clear( 6 );
 	const vec_t square[ 4 ] = { { { 0, 0, 0 } }, { { 0, 64, 0 } }, { { 64, 64, 0 } }, { { 64, 0, 0 } } };
@@ -180,11 +182,36 @@ static void AmbientSectorsTest() {
 	Expect( sectors.ForArea( false, 3, own[ 3 ], world ) == &hall, "and the light's own area its own" );
 	Expect( sectors.ForAreas( false, store, 1, ownOf, world ) == &sky, "and a model in the store room the world's" );
 
+	// a world model, _areaN, whose list of areas may be empty
+	Expect( sectors.ForModel( true, 2, NULL, 0, ownOf, world ) == &hall, "the hall's _area model with no list takes the hall's, not the world's" );
+	Expect( sectors.ForModel( true, 5, NULL, 0, ownOf, world ) == NULL, "and the store room's takes none" );
+	Expect( sectors.ForModel( true, 2, doorway, 2, ownOf, world ) == &hall, "an _area model goes by its name, not its list" );
+	Expect( sectors.ForModel( true, -1, store, 1, ownOf, world ) == NULL && sectors.ForModel( true, -1, doorway, 2, ownOf, world ) == &sky,
+		"another world model goes by its list" );
+	const int lightRoom[ 1 ] = { 3 };
+	Expect( sectors.ForModel( false, 2, NULL, 0, ownOf, world ) == &sky && sectors.ForModel( false, 3, NULL, 0, ownOf, world ) == &sky &&
+		sectors.ForModel( false, 2, lightRoom, 1, ownOf, world ) == &hall, "with sectors off, by its list, else the world's, as before" );
+
+	// the world's, and the areas no cube map reaches
+	Expect( sectors.World( true, own[ 0 ] ) == &sky && sectors.World( false, own[ 0 ] ) == &sky, "the world takes area 0's" );
+	std::vector< int > unreached;
+	Expect( sectors.Unreached( unreached ) == 2 && unreached.size() == 2 && unreached[ 0 ] == 4 && unreached[ 1 ] == 5,
+		"no cube map reaches the cave and the store room" );
+
 	// the last cube map set in a sector is the one it takes, as after the game's loop
 	const cube_t dusk = { "dusk", false };
 	sectors.Set( flood, blockAmbient, 1, &dusk );
 	Expect( sectors.ForArea( true, 0, own[ 0 ], world ) == &dusk && sectors.ForArea( true, 2, own[ 2 ], world ) == &hall,
 		"a cube map set again outdoors replaces the outdoor one only" );
+	Expect( sectors.World( true, own[ 0 ] ) == &dusk && sectors.World( false, own[ 0 ] ) == &sky,
+		"with sectors, the world takes the one flooded into area 0" );
+
+	// an atmosphere on the porch: area 0 is set by the flood alone
+	AmbientSectors< cube_t > porch;
+	Expect( porch.World( true, NULL ) == NULL, "no world cube map before one is set" );
+	porch.Set( flood, blockAmbient, 1, &sky );
+	Expect( porch.World( true, NULL ) == &sky && porch.World( false, NULL ) == NULL,
+		"the world takes the atmosphere's through the flood, as the game's loop would set area 0" );
 
 	// without the map's portals (a GUI's world), as before
 	AmbientSectors< cube_t > gui;
@@ -296,12 +323,13 @@ int main() {
 
 	// outdoors (0), a porch (1), a room indoors (2) with a back room (3), and a cave (4)
 	{
-		const int outside = 2;
+		const int outside = PortalFlood::FLAG_OUTSIDE;
 		PortalFlood flood;
 		flood.Clear( 5 );
 		const vec_t square[ 4 ] = { { { 0, 0, 0 } }, { { 0, 64, 0 } }, { { 64, 64, 0 } }, { { 64, 0, 0 } } };
-		Expect( flood.AddPortal( 0, 1, square, 4, 1 ) && flood.AddPortal( 2, 1, square, 4, 1 | outside | 4 ) &&
-			flood.AddPortal( 2, 3, square, 4, 1 ), "the house's portals are added" );
+		const int vis = PortalFlood::FLAG_VIS;
+		Expect( flood.AddPortal( 0, 1, square, 4, vis ) && flood.AddPortal( 2, 1, square, 4, vis | outside | PortalFlood::FLAG_BLOCKAMBIENT ) &&
+			flood.AddPortal( 2, 3, square, 4, vis ), "the house's portals are added" );
 		std::vector< char > areas;
 		flood.Connected( 0, outside, areas );
 		Expect( areas[ 0 ] && areas[ 1 ] && !areas[ 2 ] && !areas[ 3 ] && !areas[ 4 ], "the porch is outdoors; the rooms are not" );

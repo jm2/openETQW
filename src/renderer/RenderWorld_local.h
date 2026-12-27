@@ -185,9 +185,11 @@ public:
 	// The ambient cube map of the world, of an area and of a world model.  The game's cube
 	// maps reach the areas it means them for, in the renderer (AmbientSectors.h, #482): the
 	// atmosphere's, the outdoor ambient, stays out of the areas behind a blockAmbient portal.
-	const sdDeclAmbientCubeMap* BackendAmbientCubeMap() const { return ambientCubeMap; }
+	const sdDeclAmbientCubeMap* BackendAmbientCubeMap() const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForArea( int areaNum ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForModel( idRenderModel* model ) const;
+	// once a map's view is drawn, which of its areas take no ambient cube map (developer 1)
+	void BackendReportAmbientSectors();
 	void BackendPrepareEffects( const renderView_t* renderView );
 	int BackendNumPreparedEffects() const;
 	renderEntity_t* BackendPreparedEffect( int index ) const;
@@ -215,6 +217,7 @@ private:
 	const sdDeclAmbientCubeMap* ambientCubeMap;
 	idList< portalAreaState_t > portalAreas;
 	AmbientSectors< sdDeclAmbientCubeMap > ambientSectors;	// the game's cube maps, flooded
+	bool ambientSectorsReported;
 	idList< areaNode_t > areaNodes;
 	idList< bakedShadow_t > bakedShadows;
 	std::unordered_map< unsigned long long, int > bakedShadowHeads;	// by sun and entity
