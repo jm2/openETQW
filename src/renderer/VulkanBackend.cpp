@@ -6290,6 +6290,21 @@ static vulkanStageChoiceContext_t VulkanStageChoiceContext() {
 	return context;
 }
 
+// VulkanSurfaceStage.h's interaction texture matrices, with this renderer's bindings
+static vulkanTextureMatrixBindings_t VulkanTextureMatrixBindings() {
+	vulkanTextureMatrixBindings_t bindings;
+	memset( &bindings, 0, sizeof( bindings ) );
+	if ( rbinds != NULL ) {
+		bindings.rows[ VULKAN_DIFFUSE_MAP ][ 0 ] = rbinds->diffuseMatrix_s;
+		bindings.rows[ VULKAN_DIFFUSE_MAP ][ 1 ] = rbinds->diffuseMatrix_t;
+		bindings.rows[ VULKAN_BUMP_MAP ][ 0 ] = rbinds->bumpMatrix_s;
+		bindings.rows[ VULKAN_BUMP_MAP ][ 1 ] = rbinds->bumpMatrix_t;
+		bindings.rows[ VULKAN_SPECULAR_MAP ][ 0 ] = rbinds->specularMatrix_s;
+		bindings.rows[ VULKAN_SPECULAR_MAP ][ 1 ] = rbinds->specularMatrix_t;
+	}
+	return bindings;
+}
+
 void AnalyzeVulkanSurfaces( void* opaqueContext, int firstItem, int itemCount,
 	int workerIndex ) {
 	vulkanSurfaceAnalysisContext_t* context =
@@ -11578,14 +11593,13 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	pushConstants[ 17 ] = lightColor.y;
 	pushConstants[ 18 ] = lightColor.z;
 	pushConstants[ 19 ] = 1.0f;
-	pushConstants[ 20 ] = 1.0f;
-	pushConstants[ 25 ] = 1.0f;
-	if ( stage != NULL && stage->diffuseTextureMatrix != NULL && surface->materialRegisters != NULL ) {
+	{
 		// where the base pass drew the texture (#499)
-		const int ( *matrix )[ 3 ] = stage->diffuseTextureMatrix->matrix;
+		vulkanTextureMatrix_t matrices[ VULKAN_INTERACTION_MAPS ];
+		VulkanInteractionTextureMatrices( stage, surface->materialRegisters, VulkanTextureMatrixBindings(), matrices );
 		for ( int column = 0; column < 3; ++column ) {
-			pushConstants[ 20 + column ] = surface->materialRegisters[ matrix[ 0 ][ column ] ];
-			pushConstants[ 24 + column ] = surface->materialRegisters[ matrix[ 1 ][ column ] ];
+			pushConstants[ 20 + column ] = matrices[ VULKAN_DIFFUSE_MAP ].rows[ 0 ][ column ];
+			pushConstants[ 24 + column ] = matrices[ VULKAN_DIFFUSE_MAP ].rows[ 1 ][ column ];
 		}
 	}
 	pushConstants[ 28 ] = fog == NULL && VulkanStageUsesVertexColor( stage ) ? 1.0f : 0.0f;

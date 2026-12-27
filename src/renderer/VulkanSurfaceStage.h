@@ -108,4 +108,51 @@ inline vulkanStageChoice_t VulkanInteractionStage( const materialStage_t* stages
 	return VulkanBaseStage( stages, numStages, registers, context );
 }
 
+// The interaction's three maps, each with a texture matrix of its own in retail's
+// interaction programs
+enum vulkanInteractionMap_t {
+	VULKAN_DIFFUSE_MAP,
+	VULKAN_BUMP_MAP,
+	VULKAN_SPECULAR_MAP,
+	VULKAN_INTERACTION_MAPS
+};
+
+// The render bindings of each map's matrix rows ($diffuseMatrix_s and _t, $bumpMatrix_s
+// and _t, $specularMatrix_s and _t); NULL matches nothing.
+struct vulkanTextureMatrixBindings_t {
+	const sdDeclRenderBinding*	rows[ VULKAN_INTERACTION_MAPS ][ 2 ];
+};
+
+// A texture matrix as the Vulkan shaders take it: for the s and the t row, the
+// factors of the texture coordinate's s and t, and the offset.
+struct vulkanTextureMatrix_t {
+	float						rows[ 2 ][ 3 ];
+};
+
+inline void VulkanIdentityTextureMatrix( vulkanTextureMatrix_t& matrix ) {
+	for ( int row = 0; row < 2; ++row ) {
+		for ( int column = 0; column < 3; ++column ) {
+			matrix.rows[ row ][ column ] = row == column ? 1.0f : 0.0f;
+		}
+	}
+}
+
+// The texture matrix of each of the interaction's maps for this stage: the diffuse
+// map's matrix (#500), or none, for all three.
+inline void VulkanInteractionTextureMatrices( const materialStage_t* stage, const float* registers,
+	const vulkanTextureMatrixBindings_t& bindings, vulkanTextureMatrix_t matrices[ VULKAN_INTERACTION_MAPS ] ) {
+	vulkanTextureMatrix_t diffuse;
+	VulkanIdentityTextureMatrix( diffuse );
+	if ( stage != NULL && stage->diffuseTextureMatrix != NULL && registers != NULL ) {
+		for ( int row = 0; row < 2; ++row ) {
+			for ( int column = 0; column < 3; ++column ) {
+				diffuse.rows[ row ][ column ] = registers[ stage->diffuseTextureMatrix->matrix[ row ][ column ] ];
+			}
+		}
+	}
+	for ( int map = 0; map < VULKAN_INTERACTION_MAPS; ++map ) {
+		matrices[ map ] = diffuse;
+	}
+}
+
 #endif // !__VULKAN_SURFACE_STAGE_H__
