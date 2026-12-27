@@ -157,6 +157,12 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
 - **`$diffuseColor`:** the light interaction doesn't apply the stage's `$diffuseColor`
   (OpenGL multiplies it into the light colour). No retail material sets it, so this only
   matters for mods.
+- **The interaction's stage** (`VulkanInteractionStage`, `VulkanSurfaceStage.h`): the light,
+  ambient-cube and fog passes draw a surface with the stage the base pass drew (#508), where
+  OpenGL's interaction filter (`RB_ARB2_UseStage`, `RBP_INTERACTION`: condition on, not a
+  depth stage, an interaction program) would draw it. Otherwise they fall back to the first
+  stage that filter draws, such as an interaction stage blended zero, one, which the base
+  pass skips; with none, the surface isn't lit.
 - **Recreating the swapchain:** toggling `r_swapInterval` recreates it in `BeginFrame`
   without a resize. That's the cheapest way to exercise swapchain-recreation paths.
 - **A probe for OpenGL's amblit surfaces:** `r_skipInteractions 1`, `r_ambientScale 0` and a
@@ -186,7 +192,19 @@ A new stencil user must pick its baseline and say where it clears.
     notlit terrain;
   - 40–55 are the bump and specular maps' texture matrices, as `textureMatrixS` and `T` are
     the diffuse map's (#510; `VulkanInteractionTextureMatrices`). The lit interaction so
-    needs 224 bytes of push constants (160 before); a device with fewer keeps the old albedo pass.
+    needs 224 bytes of push constants (160 before). On a device whose `maxPushConstantsSize`
+    is below 224 bytes, `CreateInteractionPipeline` creates none of its lit pipelines, so
+    the view loses all that 160 bytes used to give it:
+    - the lit interaction: lights add the old albedo pass (`material.frag`) instead;
+    - the whole ambient stage: the ambient-cube pass and its self-illumination and specular
+      add, the sun's terrain scale (`VulkanSunTerrainFactors`) and the flat
+      `r_rayTracingAmbient` multiply, so the base pass's albedo is left unscaled;
+    - the atmosphere fog;
+    - the scene-albedo snapshot that lights MegaTexture terrain;
+    - GPU-skinned lighting: a GPU-skinned surface is lit in its bind pose, which misses the
+      base pass's depth.
+
+    Vulkan init logs the device's maximum and the floats in use (`Vulkan push constants:`).
 - **The world base pass** (`ambient.vert`/`.frag`): out = texture × `pc.color` ×
   mix(1, vertex colour, `parameters.x`).
   - `parameters` = {vertex colour, texcoord scale, alpha reference, alpha-test flag: 1

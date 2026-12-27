@@ -4997,8 +4997,9 @@ bool CreateShadowPipelines( sdVulkanBackendState& state ) {
 
 bool CreateInteractionPipeline( sdVulkanBackendState& state ) {
 	// The lit interaction needs its 224 bytes of push constants (the light block and the
-	// bump and specular maps' texture matrices); on a device with fewer, such as the
-	// minimum 128 bytes, the old albedo pass remains.
+	// bump and specular maps' texture matrices).  On a device with fewer (the minimum
+	// is 128 bytes) the old albedo pass remains, and none of the lit pipelines below
+	// is created: no ambient pass, fog, sun terrain scale or skinned lighting.
 	const bool litInteraction = state.pushConstantFloats >= VULKAN_INTERACTION_PUSH_FLOATS;
 	VkShaderModule vertexModule = VK_NULL_HANDLE;
 	VkShaderModule fragmentModule = VK_NULL_HANDLE;
@@ -6278,6 +6279,10 @@ static idImage* VulkanStageMegaTextureImage( idMegaTexture* megaTexture ) {
 	return level != NULL ? level->GetImage() : NULL;
 }
 
+static bool VulkanStageProgramIsInteraction( const sdDeclRenderProgram* program ) {
+	return program->IsInteraction();
+}
+
 // VulkanSurfaceStage.h's stage choice, with this renderer's bindings and images
 static vulkanStageChoiceContext_t VulkanStageChoiceContext() {
 	vulkanStageChoiceContext_t context;
@@ -6294,6 +6299,7 @@ static vulkanStageChoiceContext_t VulkanStageChoiceContext() {
 	}
 	context.imageUsable = VulkanStageImageUsable;
 	context.megaTextureImage = VulkanStageMegaTextureImage;
+	context.programIsInteraction = VulkanStageProgramIsInteraction;
 	return context;
 }
 
@@ -7896,6 +7902,13 @@ bool sdVulkanBackend::Init( void* nativeWindow, int width, int height ) {
 		}
 	}
 	common->Printf( "Vulkan device: %s\n", state->deviceName );
+	// With fewer than VULKAN_INTERACTION_PUSH_FLOATS, CreateInteractionPipeline
+	// creates none of its lit pipelines (docs/render-path.md lists what is lost)
+	common->Printf( "Vulkan push constants: device maximum %u bytes, %d floats (%d bytes) in use%s\n",
+		state->maxPushConstantsSize, state->pushConstantFloats,
+		state->pushConstantFloats * static_cast< int >( sizeof( float ) ),
+		state->pushConstantFloats >= VULKAN_INTERACTION_PUSH_FLOATS ? "" :
+		"; too few for the lit interaction, the ambient pass, fog and skinned lighting" );
 	common->Printf( "---------------------------------\n" );
 	return true;
 }
@@ -11483,7 +11496,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		selectedImage = choice.image;
 	}
 	if ( stage == NULL ) {
-		return;	// the base pass drew no stage (AnalyzeVulkanSurfaces): nothing to light
+		return;	// OpenGL's interaction pass would draw no stage either: nothing to light
 	}
 	if ( selectedImage == NULL && globalImages != NULL ) {
 		selectedImage = globalImages->whiteImage;
