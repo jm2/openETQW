@@ -75,7 +75,13 @@ Checks (0.25 s dropped at each edge of a phase; a phase needs >= 20 draw pairs):
                (8 ms at cap 60; less where the display phase-locks the frames to the
                ticks: +5.7 ms mean on a 120 Hz Mac). With com_unlock_tickFrames 0 (the
                negative control, at the lowest cap) both parts must fail, the lag's mean
-               by at least CONTROL_MARGIN_MS beyond the bound
+               by at least CONTROL_MARGIN_MS beyond the bound. That lag is the phase of
+               the frames against the ticks, which on a network client follows the
+               server's clock and differed per connection (3.66 to 10.13 ms mean, #495),
+               so the control measures CONTROL_TICK_PHASES phases: the walk, then turns
+               there and back, the frame grid moved a third of a frame period earlier
+               against the ticks before each. Every phase must fail the unlocked part,
+               and their tick frames pooled the lag part (tick_control_check)
   A8 phase     a draw with the same game time as the previous one is an unlocked
                draw (ud=1); within one game time the fraction never falls, and at most
                max(1, 1%) draws may repeat it (timeLeft is whole milliseconds; when a
@@ -483,7 +489,8 @@ def tick_frame_check(phases, cap):
             lags += [lag[i] - median for i in starts]
     unlocked_ok = tick_frames >= MIN_PAIRS and tick_frames - unlocked <= allowed_misses(tick_frames)
     bound = max(TICK_LAG_MS, 0.2 * 1000.0 / cap) if cap > 0 else TICK_LAG_MS
-    res = {"n": tick_frames, "unlocked_ok": unlocked_ok, "bound": bound, "mean": None}
+    res = {"n": tick_frames, "unlocked": unlocked, "unlocked_ok": unlocked_ok, "bound": bound, "mean": None,
+           "median": None}
     if not lags:
         res.update(ok=unlocked_ok, lag_ok=None,
                    detail=f"{unlocked} of {tick_frames} tick frames unlocked; no render-only draws to compare their lag with",
@@ -494,11 +501,61 @@ def tick_frame_check(phases, cap):
     median = lags[len(lags) // 2]
     bound = max(TICK_LAG_MS, 0.2 * 1000.0 / cap) if cap > 0 else TICK_LAG_MS
     lag_ok = abs(mean) <= bound and abs(median) <= bound
-    res.update(ok=unlocked_ok and lag_ok, lag_ok=lag_ok, mean=mean,
+    res.update(ok=unlocked_ok and lag_ok, lag_ok=lag_ok, mean=mean, median=median,
                detail=f"{unlocked} of {tick_frames} tick frames unlocked at a fraction; they present {mean:+.2f} ms"
                       f" (median {median:+.2f}) from the render-only draws (need"
                       f" {tick_frames - allowed_misses(tick_frames)}+ unlocked, mean and median within +-{bound:.1f} ms)")
     return res
+
+
+CONTROL_TICK_PHASES = 3   # A10's negative control: its phases, the frame grid a third of a frame period apart
+CONTROL_TICK_RE = re.compile(r"FP_BEGIN (controltick\d*) (-?\d+)$")
+
+
+def tick_control_check(phases, cap):
+    """A10's negative control (com_unlock_tickFrames 0) over several phases of the frames
+    against the ticks (#495; owner, 2026-12-27). With the feature off a tick frame is a base
+    draw, late by the part of the tick already elapsed when it is prepared, so its lag is
+    the phase of the frames against the ticks, which at cap 60 can be anything from about
+    0 to 16.7 ms plus the tick's work. On a network client the ticks follow the server's
+    clock and that phase differed per connection (one phase's mean, the Linux x64 host:
+    3.66 to 10.13 ms; listen and devmap 7.8 to 8.4). The live run therefore measures
+    CONTROL_TICK_PHASES phases and moves the frame grid a third of a frame period against
+    the ticks before each one after the first. Every phase must show the feature off as
+    before: at least MIN_PAIRS tick frames, A10's unlocked part failed, and render-only
+    draws to compare with. The tick frames of all the phases, each against its own phase's
+    render-only draws as A10 pools turn, walk and peerwalk, must then fail A10's lag part
+    with the mean at least CONTROL_MARGIN_MS beyond A10's own bound (3.3 ms at cap 60, so
+    4.3 ms). With one phase this is the control as it was before #495. "ok": the control
+    passed, that is, the detector failed as it must."""
+    per = [tick_frame_check([ps], cap) for ps in phases]
+    pool = tick_frame_check(list(phases), cap)
+    phases_off = bool(per) and all(r["n"] >= MIN_PAIRS and not r["unlocked_ok"] and r["mean"] is not None for r in per)
+    lag_late = (pool["lag_ok"] is False and pool["mean"] is not None
+                and pool["mean"] >= pool["bound"] + CONTROL_MARGIN_MS)
+    each = "; ".join(f"phase {k}: {r['unlocked']} of {r['n']} tick frames unlocked, "
+                     + (f"{r['mean']:+.2f} ms (median {r['median']:+.2f})" if r["mean"] is not None
+                        else "no render-only draws") for k, r in enumerate(per))
+    return {"ok": phases_off and pool["n"] >= MIN_PAIRS and lag_late, "pool": pool, "phases": per,
+            "detail": f"{each}; the {len(per)} pooled: {pool['detail']}; every phase needs {MIN_PAIRS}+ tick frames"
+                      f" not unlocked, the pooled mean >= +{pool['bound'] + CONTROL_MARGIN_MS:.2f} ms"}
+
+
+def shift_frames(send, cap):
+    """Move the frame grid a third of a frame period earlier against the ticks before each
+    of A10's control phases after the first (#495): one frame paced at 1.5 x cap (11.1 ms
+    instead of 16.7 at cap 60), the next ones at cap. com_maxFPS is read once a frame, after
+    the event loop (idCommonLocal::Frame), and one frame's event loop runs every line the
+    engine's stdin holds: idEventLoop::RunEventLoop takes events until none is left, and
+    each idSysLocal::GetEvent reads the console again (Posix_ConsoleInput a line a call,
+    Win_ConsoleInput every line of a 256-byte read). Two lines would set both caps in one
+    frame and move nothing. So this sends one: ExecuteCommandBuffer splits it at ';', and
+    'wait' leaves the rest of the buffer to the next ExecuteCommandBuffer call, which is the
+    next frame's unless another event (an SDL event, another console line) follows in the
+    same frame: wait counts calls, not frames. Then the shift is lost and the phase repeats,
+    as the control measured it before #495. "send" is the observer's send."""
+    fast = round(cap * CONTROL_TICK_PHASES / (CONTROL_TICK_PHASES - 1))
+    send(f"set com_maxFPS {fast}; wait; set com_maxFPS {cap}")
 
 
 def peer_pose(p, slot):
@@ -704,13 +761,16 @@ def replay(path, mode, slot):
         print(f"[replay {mode}] com_unlockFPS 0: {lk['detail']}")
         if not lk["ok"]:
             failures.append(f"com_unlockFPS 0 does not draw once per tick: {lk['detail']}")
-    ticked = [int(ln.split()[2]) for ln in lines if ln.startswith("FP_BEGIN controltick ")]
+    # controltick, then controltick1, ... (#495; a log from before it has controltick only)
+    ticked = [(m.group(1), int(m.group(2))) for ln in lines if (m := CONTROL_TICK_RE.match(ln.strip()))]
     if ticked:
         # the negative control of M5 step 10: both parts of A10 must fail
-        c10 = tick_frame_check([seg("controltick", ticked[0])], ticked[0])
+        cap10 = ticked[0][1]
+        # each phase once: seg() reads a name's first segment, so a repeated name would pool it twice
+        names = list(dict.fromkeys(name for name, c in ticked if c == cap10))
+        c10 = tick_control_check([seg(name, cap10) for name in names], cap10)
         print(f"[replay {mode}] com_unlock_tickFrames 0: {c10['detail']}")
-        if (c10["unlocked_ok"] or c10["lag_ok"] is not False or c10["n"] < MIN_PAIRS
-                or c10["mean"] is None or c10["mean"] < c10["bound"] + CONTROL_MARGIN_MS):
+        if not c10["ok"]:
             failures.append(f"negative control: with com_unlock_tickFrames 0 the A10 detector did not fail ({c10['detail']})")
     for f in failures:
         print(f"  - {f}")
@@ -818,6 +878,14 @@ def main(argv):
         time.sleep(seconds)
         obs.send("-left")
 
+    def turn_back(seconds):
+        # a turn there and back: the view ends facing where it began, and nobody moves, so
+        # the walks after it keep their lanes (A10's control phases after the first; #495)
+        turn(seconds)
+        obs.send("+right")
+        time.sleep(seconds)
+        obs.send("-right")
+
     def walk_proc(proc):
         def drive(seconds):
             proc.send("clientMove 127 0 0")
@@ -920,21 +988,27 @@ def main(argv):
                 if c["ok"] or c["n"] < MIN_PAIRS or c["misaligned"] > max(1, int(0.05 * c["n"])):
                     failures.append(f"negative control: with the unlock updates off {name} did not fail in the"
                                     f" per_tick shape ({c['detail']}; {c['misaligned']} misaligned)")
-        # M5 step 10: with com_unlock_tickFrames 0 the tick frames are base draws again (A10)
+        # M5 step 10: with com_unlock_tickFrames 0 the tick frames are base draws again (A10),
+        # at CONTROL_TICK_PHASES phases of the frames against the ticks (#495): the walk, then
+        # turns there and back, each after the frame grid moved a third of a frame period
         for cv in ("g_unlock_updateAngles", "g_unlock_updateViewpos", "g_unlock_interpolateMoving"):
             obs.send(f"set {cv} 1")
         obs.send("set com_unlock_tickFrames 0")
         time.sleep(1.0)
-        n_tick = phase("controltick", cap, walk_proc(obs), args.phase_seconds)
+        n_ticks = [phase("controltick", cap, walk_proc(obs), args.phase_seconds)]
+        for k in range(1, CONTROL_TICK_PHASES):
+            shift_frames(obs.send, cap)
+            time.sleep(1.0)
+            n_ticks.append(phase(f"controltick{k}", cap, turn_back, args.phase_seconds))
         obs.send("set com_unlock_tickFrames 1")
         for cv in ("g_unlock_updateAngles", "g_unlock_updateViewpos", "g_unlock_interpolateMoving"):
             obs.send(f"set {cv} 0")
         time.sleep(1.0)
-        c10 = tick_frame_check([n_tick], cap)
+        c10 = tick_control_check(n_ticks, cap)
         print(f"[{mode}] negative control at cap {cap}: com_unlock_tickFrames 0: {c10['detail']}")
-        # both parts must fail: no tick frame unlocked, and the lag detector sees the base draws
-        if (c10["unlocked_ok"] or c10["lag_ok"] is not False or c10["n"] < MIN_PAIRS
-                or c10["mean"] is None or c10["mean"] < c10["bound"] + CONTROL_MARGIN_MS):
+        # both parts must fail: every phase's tick frames are not unlocked, and the lag
+        # detector sees the pooled base draws late (tick_control_check)
+        if not c10["ok"]:
             failures.append(f"negative control: with com_unlock_tickFrames 0 the A10 detector did not fail ({c10['detail']})")
         # M5 steps 8 and 9: with g_unlock_interpolateMoving off the client or listen host
         # draws the peer where the last tick left it, so the A7 and A7b detectors must fail too

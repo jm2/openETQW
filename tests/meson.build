@@ -476,6 +476,16 @@ test(
   timeout: 30,
 )
 
+# frame-poses' A10 negative control, judged over several tick phases, on synthetic frame
+# timings (#495; owner decision 2026-12-27)
+test(
+  'frame-poses-a10-control',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_frame_poses_control.py'],
+  suite: 'unit',
+  timeout: 30,
+)
+
 # Failure-marker classification: a bot-thread pacing warning fails only a failed run (#294)
 test(
   'harness-failure-markers',
