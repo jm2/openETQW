@@ -50,6 +50,14 @@ def fetch(source: Path, tag: str, commit: str) -> None:
     run(["git", "-C", str(source), "checkout", "--quiet", "--detach", commit])
 
 
+def checked_out(source: Path) -> str | None:
+    """The commit a source tree from an earlier run has checked out, or None."""
+    if not (source / ".git").is_dir():
+        return None
+    result = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def configure_and_build(source: Path, build: Path, extra: list[str]) -> Path:
     args = [
         "cmake", "-S", str(source), "-B", str(build),
@@ -90,9 +98,22 @@ def main(argv: list[str]) -> int:
     work = args.work_dir or Path(tempfile.mkdtemp(prefix="openetqw-glslang-"))
     try:
         source = work / "glslang"
-        if not (source / ".git").is_dir():
+        build = work / "build"
+        existing = checked_out(source)
+        if existing is not None and existing != args.commit:
+            # a --work-dir from an earlier pin: fetch the pinned commit again, and build afresh
+            print(f"build_glslang: {source} has {existing[:12]}, not {args.commit[:12]}; fetching again", flush=True)
+            shutil.rmtree(source)
+            shutil.rmtree(build, ignore_errors=True)
+            existing = None
+        if existing is None:
             fetch(source, args.tag, args.commit)
-        binary = configure_and_build(source, work / "build", args.cmake_arg)
+        binary = configure_and_build(source, build, args.cmake_arg)
+        # check what was built before anything reaches --output-dir
+        version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, check=True).stdout
+        print(version.strip().splitlines()[0])
+        if f"{args.tag}" not in version:
+            raise SystemExit(f"build_glslang: {binary} does not report version {args.tag}")
         args.output_dir.mkdir(parents=True, exist_ok=True)
         suffix = ".exe" if sys.platform.startswith("win") else ""
         target = args.output_dir / f"glslangValidator{suffix}"
@@ -100,10 +121,6 @@ def main(argv: list[str]) -> int:
         if not suffix:
             os.chmod(target, 0o755)
         shutil.copy2(source / "LICENSE.txt", args.output_dir / "LICENSE.txt")
-        version = subprocess.run([str(target), "--version"], capture_output=True, text=True, check=True).stdout
-        print(version.strip().splitlines()[0])
-        if f"{args.tag}" not in version:
-            raise SystemExit(f"build_glslang: {target} does not report version {args.tag}")
         print(f"build_glslang: {target} (glslang {args.tag}, {args.commit[:12]})")
     finally:
         if args.work_dir is None:
