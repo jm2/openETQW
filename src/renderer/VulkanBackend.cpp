@@ -122,6 +122,9 @@ const VkDeviceSize VULKAN_JOINT_BUFFER_BYTES = 4 * 1024 * 1024;
 const VkDeviceSize VULKAN_JOINT_PALETTE_BYTES =
 	MAX_JOINTS_PER_MESH * sizeof( idJointMat );
 const int VULKAN_MATERIAL_TEXTURES = 5;
+// the lit interaction's push constants (interaction.vert): the light block (40 floats),
+// then the bump and specular maps' texture matrices (#510)
+const int VULKAN_INTERACTION_PUSH_FLOATS = 56;
 // retail's front-end ambient programs (sfx/feAmbDecal and the programs built on its
 // vertex program) also read the ambient cube map's specular cube map
 const int VULKAN_FRONTEND_TEXTURES = 8;	// the megatexture's six levels, detail and mask
@@ -826,8 +829,9 @@ struct sdVulkanBackendState {
 	// set while the light block's snapshot of the opaque base is in _currentRender
 	bool					sceneAlbedoCopied;
 	VkPipeline				worldLightAmbientPipeline;
-	// floats in the shared push-constant range: 40 when the device allows the
-	// interaction's light block (160 bytes), else the original 32
+	// floats in the shared push-constant range: VULKAN_INTERACTION_PUSH_FLOATS when the
+	// device allows the lit interaction's (224 bytes), else 40 for the MegaTexture's
+	// levels in one draw (160 bytes), else the original 32
 	int						pushConstantFloats;
 	uint32_t				maxPushConstantsSize;
 	VkFormat				depthStencilFormat;
@@ -4992,9 +4996,11 @@ bool CreateShadowPipelines( sdVulkanBackendState& state ) {
 }
 
 bool CreateInteractionPipeline( sdVulkanBackendState& state ) {
-	// The lit interaction needs the 160-byte light block; on a device whose
-	// push-constant limit is the minimum 128 bytes the old albedo pass remains.
-	const bool litInteraction = state.pushConstantFloats >= 40;
+	// The lit interaction needs its 224 bytes of push constants (the light block and the
+	// bump and specular maps' texture matrices).  On a device with fewer (the minimum
+	// is 128 bytes) the old albedo pass remains, and none of the lit pipelines below
+	// is created: no ambient pass, fog, sun terrain scale or skinned lighting.
+	const bool litInteraction = state.pushConstantFloats >= VULKAN_INTERACTION_PUSH_FLOATS;
 	VkShaderModule vertexModule = VK_NULL_HANDLE;
 	VkShaderModule fragmentModule = VK_NULL_HANDLE;
 	if ( !CompileVulkanShaderModule( state, litInteraction ?
@@ -5857,7 +5863,9 @@ bool CreateGuiResources( sdVulkanBackendState& state ) {
 	memset( &pushRange, 0, sizeof( pushRange ) );
 	pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT |
 		VK_SHADER_STAGE_FRAGMENT_BIT;
-	state.pushConstantFloats = state.maxPushConstantsSize >= sizeof( float ) * 40 ? 40 : 32;
+	state.pushConstantFloats =
+		state.maxPushConstantsSize >= sizeof( float ) * VULKAN_INTERACTION_PUSH_FLOATS ? VULKAN_INTERACTION_PUSH_FLOATS :
+		state.maxPushConstantsSize >= sizeof( float ) * 40 ? 40 : 32;
 	pushRange.size = sizeof( float ) * state.pushConstantFloats;
 	VkPipelineLayoutCreateInfo pipelineLayoutInfo;
 	memset( &pipelineLayoutInfo, 0, sizeof( pipelineLayoutInfo ) );
@@ -6293,6 +6301,21 @@ static vulkanStageChoiceContext_t VulkanStageChoiceContext() {
 	context.megaTextureImage = VulkanStageMegaTextureImage;
 	context.programIsInteraction = VulkanStageProgramIsInteraction;
 	return context;
+}
+
+// VulkanSurfaceStage.h's interaction texture matrices, with this renderer's bindings
+static vulkanTextureMatrixBindings_t VulkanTextureMatrixBindings() {
+	vulkanTextureMatrixBindings_t bindings;
+	memset( &bindings, 0, sizeof( bindings ) );
+	if ( rbinds != NULL ) {
+		bindings.rows[ VULKAN_DIFFUSE_MAP ][ 0 ] = rbinds->diffuseMatrix_s;
+		bindings.rows[ VULKAN_DIFFUSE_MAP ][ 1 ] = rbinds->diffuseMatrix_t;
+		bindings.rows[ VULKAN_BUMP_MAP ][ 0 ] = rbinds->bumpMatrix_s;
+		bindings.rows[ VULKAN_BUMP_MAP ][ 1 ] = rbinds->bumpMatrix_t;
+		bindings.rows[ VULKAN_SPECULAR_MAP ][ 0 ] = rbinds->specularMatrix_s;
+		bindings.rows[ VULKAN_SPECULAR_MAP ][ 1 ] = rbinds->specularMatrix_t;
+	}
+	return bindings;
 }
 
 void AnalyzeVulkanSurfaces( void* opaqueContext, int firstItem, int itemCount,
@@ -7883,6 +7906,13 @@ bool sdVulkanBackend::Init( void* nativeWindow, int width, int height ) {
 		}
 	}
 	common->Printf( "Vulkan device: %s\n", state->deviceName );
+	// With fewer than VULKAN_INTERACTION_PUSH_FLOATS, CreateInteractionPipeline
+	// creates none of its lit pipelines (docs/render-path.md lists what is lost)
+	common->Printf( "Vulkan push constants: device maximum %u bytes, %d floats (%d bytes) in use%s\n",
+		state->maxPushConstantsSize, state->pushConstantFloats,
+		state->pushConstantFloats * static_cast< int >( sizeof( float ) ),
+		state->pushConstantFloats >= VULKAN_INTERACTION_PUSH_FLOATS ? "" :
+		"; too few for the lit interaction, the ambient pass, fog and skinned lighting" );
 	common->Printf( "---------------------------------\n" );
 	return true;
 }
@@ -11571,7 +11601,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	VkViewport surfaceViewport;
 	BuildVulkanSurfaceTransform( state, view, surface->space, mvp, surfaceViewport );
 
-	float pushConstants[ 40 ];
+	float pushConstants[ VULKAN_INTERACTION_PUSH_FLOATS ];
 	memset( pushConstants, 0, sizeof( pushConstants ) );
 	memcpy( pushConstants, mvp, sizeof( mvp ) );
 	idVec3 lightColor( 1.0f, 1.0f, 1.0f );
@@ -11583,14 +11613,19 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	pushConstants[ 17 ] = lightColor.y;
 	pushConstants[ 18 ] = lightColor.z;
 	pushConstants[ 19 ] = 1.0f;
-	pushConstants[ 20 ] = 1.0f;
-	pushConstants[ 25 ] = 1.0f;
-	if ( stage != NULL && stage->diffuseTextureMatrix != NULL && surface->materialRegisters != NULL ) {
-		// where the base pass drew the texture (#499)
-		const int ( *matrix )[ 3 ] = stage->diffuseTextureMatrix->matrix;
+	{
+		// the diffuse map where the base pass drew it (#499), and the bump and specular
+		// maps by their own matrices (#510; 40-43 and 44-47 the bump map's s and t,
+		// 48-51 and 52-55 the specular map's, w unused)
+		vulkanTextureMatrix_t matrices[ VULKAN_INTERACTION_MAPS ];
+		VulkanInteractionTextureMatrices( stage, surface->materialRegisters, VulkanTextureMatrixBindings(), matrices );
 		for ( int column = 0; column < 3; ++column ) {
-			pushConstants[ 20 + column ] = surface->materialRegisters[ matrix[ 0 ][ column ] ];
-			pushConstants[ 24 + column ] = surface->materialRegisters[ matrix[ 1 ][ column ] ];
+			pushConstants[ 20 + column ] = matrices[ VULKAN_DIFFUSE_MAP ].rows[ 0 ][ column ];
+			pushConstants[ 24 + column ] = matrices[ VULKAN_DIFFUSE_MAP ].rows[ 1 ][ column ];
+			pushConstants[ 40 + column ] = matrices[ VULKAN_BUMP_MAP ].rows[ 0 ][ column ];
+			pushConstants[ 44 + column ] = matrices[ VULKAN_BUMP_MAP ].rows[ 1 ][ column ];
+			pushConstants[ 48 + column ] = matrices[ VULKAN_SPECULAR_MAP ].rows[ 0 ][ column ];
+			pushConstants[ 52 + column ] = matrices[ VULKAN_SPECULAR_MAP ].rows[ 1 ][ column ];
 		}
 	}
 	pushConstants[ 28 ] = fog == NULL && VulkanStageUsesVertexColor( stage ) ? 1.0f : 0.0f;
@@ -11816,7 +11851,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		pushConstants[ 18 ] = notLitShadowColor.z;
 		state.CmdPushConstants( frame.commandBuffer, state.guiPipelineLayout,
 			VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-			sizeof( float ) * 40, pushConstants );
+			sizeof( float ) * VULKAN_INTERACTION_PUSH_FLOATS, pushConstants );
 		state.CmdDrawIndexed( frame.commandBuffer, tri->numIndexes, 1, 0, 0, 0 );
 		state.worldDrawCalls++;
 		state.worldInteractionDrawCalls++;
@@ -11829,7 +11864,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	}
 	state.CmdPushConstants( frame.commandBuffer, pipelineLayout,
 		VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-		sizeof( float ) * ( litInteraction ? 40 : 32 ), pushConstants );
+		sizeof( float ) * ( litInteraction ? VULKAN_INTERACTION_PUSH_FLOATS : 32 ), pushConstants );
 	state.CmdDrawIndexed( frame.commandBuffer, tri->numIndexes, 1, 0, 0, 0 );
 	state.worldDrawCalls++;
 	if ( lightPass || terrainScale ) {

@@ -314,7 +314,7 @@ test('gui-stage-color', gui_stage_color_test, suite: 'unit', timeout: 30)
 # What the Vulkan raster passes take from a surface's material stages
 # (src/renderer/VulkanSurfaceStage.h): the light, ambient and fog passes draw the
 # stage the base pass drew, or else the first stage OpenGL's interaction pass
-# draws (#508)
+# draws (#508), each of its maps with its own texture matrix (#510)
 vulkan_surface_stage_test = executable(
   'openetqw-vulkan-surface-stage-test',
   files('VulkanSurfaceStageTest.cpp'),

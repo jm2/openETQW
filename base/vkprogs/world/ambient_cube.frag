@@ -53,6 +53,7 @@ layout( location = 2 ) in vec3 fragmentPosition;
 layout( location = 3 ) in vec3 fragmentTangent;
 layout( location = 4 ) in vec3 fragmentBitangent;
 layout( location = 5 ) in vec3 fragmentNormal;
+layout( location = 6 ) in vec4 fragmentBumpSpecularTexCoord;	// xy: the bump map's, zw: the specular map's (#510)
 layout( location = 0 ) out vec4 outColor;
 
 vec3 rotateToWorld( vec3 value, vec4 idQuaternion ) {
@@ -75,7 +76,7 @@ void main() {
 		return;
 	}
 	// the bumped normal as interaction.frag decodes it, in model space
-	vec2 tangentXY = texture( bumpTexture, fragmentTexCoord ).rg * 2.0 - 1.0;
+	vec2 tangentXY = texture( bumpTexture, fragmentBumpSpecularTexCoord.xy ).rg * 2.0 - 1.0;
 	float tangentZ = sqrt( max( 0.0, 1.0 - dot( tangentXY, tangentXY ) ) );
 	vec3 normal = normalize( fragmentTangent * tangentXY.x +
 		fragmentBitangent * tangentXY.y + normalize( fragmentNormal ) * tangentZ );
@@ -89,7 +90,7 @@ void main() {
 	} else {
 		vec3 viewDirection = normalize( pc.color.rgb - fragmentPosition );
 		vec3 reflection = viewDirection - 2.0 * dot( viewDirection, normal ) * normal;
-		vec3 specular = 2.0 * texture( specularTexture, fragmentTexCoord ).rgb *
+		vec3 specular = 2.0 * texture( specularTexture, fragmentBumpSpecularTexCoord.zw ).rgb *
 			texture( specularCubeTexture, rotateToWorld( reflection, modelRotation ) ).rgb;
 		vec3 color = flatLit ? vec3( 0.0 ) : specular * pc.ambientParameters.y * fragmentColor.rgb;
 		if ( pc.ambientParameters.w > 0.5 ) {

@@ -24,6 +24,7 @@ layout( location = 2 ) in vec3 fragmentPosition;
 layout( location = 3 ) in vec3 fragmentTangent;
 layout( location = 4 ) in vec3 fragmentBitangent;
 layout( location = 5 ) in vec3 fragmentNormal;
+layout( location = 6 ) in vec4 fragmentBumpSpecularTexCoord;	// xy: the bump map's, zw: the specular map's (#510)
 layout( location = 0 ) out vec4 outColor;
 
 void main() {
@@ -77,7 +78,7 @@ void main() {
 	// alpha), and the BC5 view swizzle and the decode fallback swap them; RXGB has
 	// its alpha moved into red; uncompressed maps carry X in red; and the generated
 	// _flat image reads as X = Y = 0.  Z is rebuilt from X and Y.
-	vec4 packedNormal = relative ? vec4( 0.5, 0.5, 1.0, 1.0 ) : texture( bumpTexture, fragmentTexCoord );
+	vec4 packedNormal = relative ? vec4( 0.5, 0.5, 1.0, 1.0 ) : texture( bumpTexture, fragmentBumpSpecularTexCoord.xy );
 	vec3 normal = geometricNormal;
 	{
 		vec2 tangentXY = packedNormal.rg * 2.0 - 1.0;
@@ -96,7 +97,7 @@ void main() {
 		vec3 viewDirection = normalize( pc.color.rgb - fragmentPosition );
 		vec3 halfAngle = normalize( lightDirection + viewDirection );
 		float specular = clamp( 4.0 * dot( halfAngle, normal ) - 3.0, 0.0, 1.0 );
-		color += specular * specular * pc.color.a * 2.0 * texture( specularTexture, fragmentTexCoord ).rgb;
+		color += specular * specular * pc.color.a * 2.0 * texture( specularTexture, fragmentBumpSpecularTexCoord.zw ).rgb;
 	}
 	vec3 lit = color * pc.lightColorDirectional.rgb * ( lambert * attenuation );
 	// additive into colour only; destination alpha is left as the base pass wrote it

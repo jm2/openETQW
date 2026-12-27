@@ -139,7 +139,8 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
   5 and the specular cube, and terrain takes six MegaTexture levels, all 2D, the detail texture
   and its mask. The ambient-cube pipelines use
   `frontEndPipelineLayout`, so bind the joint set (set 1) with that same layout.
-- **Ambient-cube push constants** (40 floats):
+- **Ambient-cube push constants** (40 floats, then the interaction's texture matrices, which
+  `interaction.vert` reads):
   - 16–18: the view origin in model space;
   - 32–35: brightness, `$ambientScale.x`, mode (0 scale, 1 add specular and
     self-illumination, 2 shadow scale), the self-illumination flag;
@@ -188,7 +189,22 @@ A new stencil user must pick its baseline and say where it clears.
   - `parameters.x` turns the vertex colour on;
   - `parameters.z` is the alpha reference, or the ambient already applied for notlit;
   - `lightColorDirectional.w` = 1 for the sun, + 2 for a two-sided material, + 4 for
-    notlit terrain.
+    notlit terrain;
+  - 40–55 are the bump and specular maps' texture matrices, as `textureMatrixS` and `T` are
+    the diffuse map's (#510; `VulkanInteractionTextureMatrices`). The lit interaction so
+    needs 224 bytes of push constants (160 before). On a device whose `maxPushConstantsSize`
+    is below 224 bytes, `CreateInteractionPipeline` creates none of its lit pipelines, so
+    the view loses all that 160 bytes used to give it:
+    - the lit interaction: lights add the old albedo pass (`material.frag`) instead;
+    - the whole ambient stage: the ambient-cube pass and its self-illumination and specular
+      add, the sun's terrain scale (`VulkanSunTerrainFactors`) and the flat
+      `r_rayTracingAmbient` multiply, so the base pass's albedo is left unscaled;
+    - the atmosphere fog;
+    - the scene-albedo snapshot that lights MegaTexture terrain;
+    - GPU-skinned lighting: a GPU-skinned surface is lit in its bind pose, which misses the
+      base pass's depth.
+
+    Vulkan init logs the device's maximum and the floats in use (`Vulkan push constants:`).
 - **The world base pass** (`ambient.vert`/`.frag`): out = texture × `pc.color` ×
   mix(1, vertex colour, `parameters.x`).
   - `parameters` = {vertex colour, texcoord scale, alpha reference, alpha-test flag: 1
