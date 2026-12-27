@@ -81,9 +81,10 @@ as well.
   - every item in the ledger.
 
   A regression found in Phase F is bisected over the merges made under the waiver, filed as
-  an issue and fixed. The fix makes a new frozen pair, and the full suite and the screenshot
-  set run again at it on every platform. The one exception is a fix whose changed files are
-  built on one platform only: it re-runs that platform only, and its PR says so. Hosted CI
+  an issue and fixed. The fix makes a new frozen pair, and the full suite, the screenshot
+  set and every ledger item run again at it, on every platform. The one exception is a fix
+  whose changed files are built on one platform only: it re-runs that platform only (its
+  suite, its screenshots and the ledger items that name it), and its PR says so. Hosted CI
   still builds every platform.
 - **The issues whose code is done** and that now wait only on waived runs may be closed by
   the owner. Their runs move to the ledger.

@@ -17,8 +17,9 @@ Phase F of `docs/burndown-plan.md` is done):** Phase F takes over these gate-2 r
 The author's own host still runs gate 1 and, for runtime changes, the targeted tests with
 retail data: the PR's own failing-without-the-fix test, the tests that exercise the changed
 code, and `vehicle-physics-golden` and `seat-gate` where they apply. A PR written with no
-retail data or GPU (a cloud session) defers those too. Each PR lists what it did not run
-and adds it to the deferred-test ledger.
+retail data or GPU (a cloud session) defers those of them that need what it lacks. Its
+failing-without-the-fix test still runs there whenever that test needs neither. Each PR
+lists what it did not run and adds it to the deferred-test ledger.
 
 1. **Local checks pass.** Run them from the repository root and put the result in the PR:
    - `actionlint` (workflow lint; CI used 1.7.12)

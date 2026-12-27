@@ -212,10 +212,13 @@ them (owner). The release build already validates every platform (`manual-releas
    (`docs/retail-comparison.md`) for the views in #482, #484, #492, #493 and #508.
 5. **Work through the ledger** (§8), item by item.
 6. **A regression:** bisect over the waived merges, file an issue and fix it. The fix makes
-   a new frozen pair, and steps 3 and 4 run again at it on every platform. The one
-   exception: a fix whose changed files are built on one platform only (for example under
-   `src/sys/osx/` or `src/sys/win32/`) re-runs steps 3 and 4 on that platform only. Hosted
-   CI still builds every platform at the new pair, and the PR names the exception.
+   a new frozen pair, and steps 3, 4 and 5 run again at it: the full suite and the
+   screenshot set on every platform, and every ledger item. The one exception: a fix whose
+   changed files are built on one platform only (for example under `src/sys/osx/` or
+   `src/sys/win32/`) re-runs steps 3 and 4 on that platform only, and the ledger items that
+   name that platform. The other platforms build the same code at both pairs, so their
+   results stand. Hosted CI still builds every platform at the new pair, and the PR names
+   the exception.
 7. **Records:** `docs/platform-matrix.md` (every row is older than 2026-11-14 today),
    `STATUS.md` (last updated 2026-11-02, with a stale open-bugs list), and the release notes.
    Then the next release.
