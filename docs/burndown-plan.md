@@ -3,7 +3,7 @@
 
 This is the order of work for every issue and PR open on 2026-12-27 in both repositories:
 19 engine issues, the engine draft PR #318, game issue #75 and game PR #76. Engine `main`
-is `6e672ee` (last merge 2026-12-14) and game `main` is `545c354`. v0.1.2 was published on
+is `6e672ee` (last merge 2026-12-13) and game `main` is `545c354`. v0.1.2 was published on
 2026-12-11.
 
 The full suite, the screenshot set and the cross-platform runs are deferred to the end of
@@ -23,12 +23,12 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
 | Item | State on 2026-12-27 | What is left | Where it goes |
 |---|---|---|---|
 | game #75, game #76 | The fix is in game #76 (`8cfc71e`). CI has passed every job once (macOS runners needed re-runs). The independent review's findings are answered. The full suite on macOS arm64: 135 OK, 1 FAIL (`vid-restart`, a locked screen, pre-existing), 7 SKIP | A merge. Then the engine PR with the pin and J6 in `bot-full-server-join`. J6 is not pushed to any branch | Wave 0 |
-| #416 in-game menu black | Root cause found. The fix is on `fix/416-ingame-menu-background` (`dc2488c`, 2026-12-06): a built-in image matches whatever filter a material names. No PR yet, and the branch is 144 commits behind `main`. Retail's game code shows that the in-game menu has no 3D scene (§3.3) | A test and a PR. Then #416 closes as matching retail | Wave 0 |
+| #416 in-game menu black | Root cause found. The fix is on `fix/416-ingame-menu-background` (`dc2488c`, 2026-12-06): a built-in image matches whatever filter a material names. No PR yet, and the branch is 144 commits behind `main`. Retail's game code implies that its in-game menu has no 3D scene (§3.3) | A test and a PR. Then the owner may close #416, with the look at retail's menu in the ledger | Wave 0 |
 | #318 (draft), #317 render portals | Stage 1 is parked on `feat/render-portal-culling`. `main` has had its own portal flood since #483 and #486 (`PortalFlood.h`), so that branch is superseded. Stage 2: not planned (owner, 2026-12-27) | #318 closed. #317 closes when this plan merges. The branch is to be deleted | Wave 0: done |
 | #436 game audio | Code complete with #438, #439, #441 and #442. `sound-mix` and `sound-params` pass on Windows x64, macOS arm64 and Linux x64 | Only waived runs: both arm64 platforms, and a person listening | Wave 0: close, ledger |
 | #456 LAN menus off screen | Fixed on `main` (#473, #474, game #74) | Only a waived run: confirmation on the owner's 3840x2160 panel at 200% | Wave 0: close, ledger |
 | #392 X11 typed text | The cause is the test setup (a headless mutter's Xwayland). Under Xvfb, XTest typing works and is tested by `text-input-x11` (#405) | Only waived runs: a real keyboard on an Xorg desktop, and a non-US layout | Wave 0: close, ledger |
-| #463 Linux acquire-ahead | Parked. On the headless compositor, FIFO presents run at about 15 fps. Windows x64 passes all three tests on a desktop (`1cfd3f9`) | A waived run: a real display on Linux x64 | Wave 0: close as an accepted test gap, ledger |
+| #463 Linux acquire-ahead | Parked. On the headless compositor, FIFO presents run at about 15 fps. Windows x64 passed all three tests at `1cfd3f9`, but on a 640x480 virtual display (its session was disconnected) | A waived run on a real, connected display. And the issue's open question: whether the client's stop after injected failures under a slow compositor is an engine stall | Stays open, parked. Its runs go to the ledger |
 | #478 MD5 bounds | Ground cover fixed (#490). Three MD5 sites still use `+=`: `src/renderer/Model.cpp:640`, `:1271`, `:1419` | `AddPoint` at all three sites, plus a culling check | Wave 1 |
 | #505 polygon offset not lit | From reading: `DrawVulkanLightInteraction` sets the depth bias to 0 (`VulkanBackend.cpp:11776`) | The fix | Wave 1 |
 | #508 glow stage lit | From reading: the interaction takes the first stage that has a texture (`VulkanBackend.cpp:11472`). The base pass instead scores the stages (`:1781`) and skips any that is switched off | The fix | Wave 1 |
@@ -40,7 +40,7 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
 | #492 valley distant terrain grey | Both renderers. Six CVars ruled out | A root cause and a fix | Wave 2 |
 | #475 macOS 120 fps | Battles run at a median of 138 to 145 fps. Eight of 12 maps have seconds below 119 (CPU-bound in sewer and refinery, GPU-bound in ark explosions; outskirts and volcano not looked at) | Perf work until the exit criterion in §6 holds (owner, 2026-12-27) | Wave 3 |
 | #469 bundled library pins | The bot issue. Pins have drifted since v0.1.2 | One pin PR before the next release | Wave 4 |
-| #495 A10 control flake | The negative control depends on the client's tick phase | A phase-independent control (owner's OK still needed, rule 4) | Phase F, first |
+| #495 A10 control flake | The negative control depends on the client's tick phase | A phase-independent control (owner's OK given 2026-12-27, rule 4, §10). It must still fail with `com_unlock_tickFrames 0` at the 3.3 ms bound plus the 1.0 ms margin | Phase F, first |
 | #451 pivot gunner L4 flake | Seen once (1.56x against 1.5x), in the #381 family | Watch. Investigate if it fails again | Phase F, first |
 
 ## 2. Rules for the burndown
@@ -78,13 +78,14 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
    retail 1.5 game code answers it instead:
    - At map start, `idGameLocal::OnPreMapStart` calls `PurgeMainMenuPartialMedia`
      (game `src/game/Game_local.cpp:3767`). That purges the partial-load images of the
-     main menu's models: the Earth, the stars and the Strogg fleet (`:11082`).
+     main menu's models (`PurgeMainMenuPartialMedia`, `:11082`): the Earth, the stars and
+     the Strogg fleet, as `src/game/guis/UserInterfaceLocal_Script.cpp:271` names them.
    - Those images come back only when the map is over: `MapShutdown` calls
      `LoadMainMenuPartialMedia( false )` (`:4228`). The only other load is the blocking one
      in `Init` (`:2390`).
-   - So in retail the in-game menu has no background scene to draw for the whole map. The
-     `partialLoad` window's opaque black cover over the scene (traced on the issue,
-     2026-11-05) is what retail shows.
+   - So, as retail's game code implies, its in-game menu has no background scene to draw
+     for the whole map. The `partialLoad` window's opaque black cover over the scene
+     (traced on the issue, 2026-11-05) is what retail would show.
    - Our engine stubs out the purge, the load and `IsFinishedPartialLoading`
      (`src/renderer/Model.cpp:367-369`). That is why the scene can be seen at all, under the
      cover, once Apply's defaulted `_white` copy stops the cover from drawing.
@@ -94,11 +95,13 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
    taking the cover away. Merge `main` into `fix/416-ingame-menu-background` (no rebase,
    rule 2). Add a unit or client test showing that a second request for `_white` with
    another repeat returns the same image. Open the PR. The test plan says the in-game menu
-   stays black after Apply, as retail's does. #416 then closes as matching retail. Run on:
-   macOS arm64.
-4. **Close** #436, #456, #392 and #463 (owner's go-ahead, 2026-12-27). Their code is done,
-   or their cause is outside the client. Each goes to the ledger. #463 also gets a row in
-   `docs/platform-matrix.md` § Accepted test gaps.
+   stays black after Apply, as retail's game code implies. The PR refers to #416 without
+   closing it: the owner closes it, with the look at retail's menu in the ledger (rule 8).
+   Run on: macOS arm64.
+4. **Close** #436, #456 and #392 (the owner's go-ahead, 2026-12-27, §10). Their code is
+   done, and what is left of each is waived runs, which go to the ledger. **#463 stays
+   open**, parked, for its engine-stall question. Its only Windows x64 pass was on a
+   virtual display, so it gets no accepted-test-gap row; its runs go to the ledger.
 5. **#317: no** (owner, 2026-12-27). Stage 2 would be a network and gameplay change
    (snapshot culling, `AreasAreConnected` for the game), and no measurement asks for it.
    `docs/render-portals.md` records the answer. #482's ambient half doesn't need stage 2
@@ -167,7 +170,9 @@ Each is one PR on the author's host, with Phase F's runs logged in the ledger.
 16-bot battle runs at a median of at least 138 fps, with no more than 2 seconds below 119.
 It is measured fullscreen at the panel's size with 4x MSAA and no frame cap, on the Apple M1
 Max, by the issue's method (whole seconds from `com_logFrameTiming`). #475 closes when all
-twelve maps meet it. On the 2026-12-08 numbers, refinery (17 seconds below 119, before #515's fix), outskirts
+twelve maps meet it. The run's length is not yet fixed (§10, still owed): the 2026-12-08
+runs were about 67 seconds, sewer's 129, and 2 seconds below 119 is easier to meet in a
+shorter run. On the 2026-12-08 numbers, refinery (17 seconds below 119, before #515's fix), outskirts
 and ark (12 each), sewer (8), volcano (6), island (4) and area22 (3) don't yet. Then:
 
 1. Refinery and sewer, where the CPU is the limit (about 8.5 to 9.5 ms a frame). Profile
@@ -192,8 +197,8 @@ screenshot set.
   before and after, because a Mesa minor once cost 70% (#475). It merges only after that
   measurement.
 
-SDL3 3.5 on Windows and zlib 1.4 are bigger steps. Hold them unless an advisory asks for
-them (owner). The release build already validates every platform (`manual-release.yml`).
+SDL3 3.5 on Windows and zlib 1.4 are bigger steps. Hold them until the owner decides
+(§10, still owed). The release build already validates every platform (`manual-release.yml`).
 
 **Phase F, in order:**
 1. **Fix the flakes first**, so the final runs read cleanly:
@@ -234,7 +239,7 @@ PR, the platforms it ran on, what is owed.
 | #436 | `sound-mix` and `sound-params` on Windows arm64 and Linux arm64. A person listening against retail |
 | #456 | The owner's 3840x2160 panel at 200% on GNOME: the menus fit at 16:9, and a chosen resolution takes effect |
 | #392 | A real keyboard on an Xorg desktop. A non-US XKB layout |
-| #463 | `acquire-ahead`, `failed-frame-uploads` and `abandon-acquired-image` on a real display on Linux x64, or kept as an accepted gap |
+| #463 | `acquire-ahead`, `failed-frame-uploads` and `abandon-acquired-image` on a real, connected display (the owner, 2026-11-14: desktop runs go to the Windows session). Then the issue's engine-stall question |
 | #416 | Retail 1.5's in-game Escape menu, looked at: black over the scene, as its game code implies |
 | every runtime PR under 0006 | The full suite (Phase F step 3) |
 | every graphics PR under 0006 | The Phase F screenshot compare (step 4) |
@@ -255,28 +260,43 @@ targeted retail-data tests go to the ledger when no host runs them (decision 000
 | D | any (no retail data) | decision 0006, the tracking issue, the #469 pin PR (no Mesa), filing the issues from game #76's review |
 
 Dependencies across lanes: game #76 before the engine pin. #510 before #493. #416's fix
-before #418's re-test. #478 before #475's CPU work. #317's decision before anyone touches
-`AreasAreConnected`. All of Waves 1 to 4 before Phase F step 2.
+before #418's re-test. #478 before #475's CPU work. `AreasAreConnected` stays a stub
+(#317: no). All of Waves 1 to 4 before Phase F step 2.
 
 ## 10. Decisions
 
-**Made (owner, 2026-12-27):**
-- Decision 0006, with its scope widened to the author's own full suite: "waiver yes for
-  tests". Also widened to PRs written in a cloud session with no retail data or GPU: their
-  targeted retail-data tests go to the ledger.
-- #317 stage 2: no.
-- #475's exit criterion as proposed (§6): "sounds good".
-- #416: to be checked in a container. Answered from retail's game code (§3.3).
-- #495: the negative control may be redesigned (rule 4). Its bound stays.
-- Merges: the cloud session that wrote this plan merges PRs once their gates are met,
-  starting with this plan and game #76.
-- The plan itself, in order: "do all proposed work in the recommended order". That
-  includes closing #436, #456, #392 and #463 into the ledger (§3.4).
+**Made (owner, 2026-12-27).** All in one cloud session, the one that wrote this plan:
+https://claude.ai/code/session_013Hcu7HgKEhMSTh3oEhRVYa. Its questions were multiple choice; each answer below quotes the
+question, the option the owner chose and that option's text.
+- **Decision 0006:** "Waive all cross-platform local/screenshot tests that the docs say are
+  required [...]". Then, on the author's own full suite: "waiver yes for tests".
+- **Cloud-session PRs:** "What should happen to those?" (their targeted retail-data tests),
+  chose "Defer to Phase F": "Widen 0006: PRs written in a cloud session add their targeted
+  retail-data tests to the ledger, and merge on compile, unit tests, CI and review." Such a
+  PR still runs its failing-without-the-fix test (decision 0006).
+- **#317:** "317 no".
+- **#475:** "475 sounds good" (the exit criterion, §6).
+- **#416:** "416 please verify yourself in a container". Answered from retail's game code
+  (§3.3).
+- **#495:** "Rule 4 needs your OK for any change to a check. OK to change it?", chose "Yes,
+  redesign it": "It measures over several connections or phases. The bound itself (3.3 ms
+  + 1.0 ms) stays."
+- **Merges:** "Should I merge PRs myself once their gates are met (CI green, review findings
+  answered), starting with #521 and game #76?", chose "You merge them": "You delegate
+  merging to me once each PR's gates are met. The GitHub proxy may still refuse a merge
+  from here." The scope is that session's PRs for this plan, with #521 and game #76. It
+  passes to no other session.
+- **Branches:** chose "Per-fix branches": "You allow me to push branches named
+  claude/<issue>-<topic>, one PR each."
+- **The plan, in order:** "do all proposed work in the recommended order: use as many
+  subagents as useful/necessary". That covers closing #436, #456 and #392 into the ledger
+  (§3.4).
 
 **Still owed:**
 1. Delete `feat/render-portal-culling` and the three stale branches in §3.6. A cloud session
    can push only its own branch.
 2. #469: whether SDL3 3.5 on Windows and zlib 1.4 go in now.
+3. #475: the battle's length for the exit criterion (§6).
 
 ## 11. Risks
 

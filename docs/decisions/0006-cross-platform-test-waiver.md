@@ -12,7 +12,7 @@
 ## Context
 
 On 2026-12-27 there were 20 open issues and two open PRs across the two repositories
-(`docs/burndown-plan.md` §1). No PR had merged since 2026-12-14. Several were waiting only
+(`docs/burndown-plan.md` §1). No PR had merged since 2026-12-13. Several were waiting only
 on runs from a second platform. Game #76 is one example: its last open item is "on a second
 OS family". Others are waiting on the screenshot set from five platforms. Most of the
 project's hosts are offline at any given time, so these runs set the pace of the work.
@@ -26,9 +26,13 @@ the end."
 Asked next whether the author's own full suite should also drop to targeted tests until
 Phase F, the owner answered, the same day: "waiver yes for tests".
 
-Asked then what should happen to the targeted retail-data tests of a PR written in a cloud
-session with no retail data or GPU, the owner chose, the same day, to defer them to Phase F
-as well.
+Asked then, in the same cloud session ("Nothing reachable here has retail data or a GPU
+[...] Fixes from this session can be compiled and unit-tested, but decision 0006 still
+requires their targeted retail-data tests. What should happen to those?"), the owner chose
+"Defer to Phase F": "Widen 0006: PRs written in a cloud session add their targeted
+retail-data tests to the ledger, and merge on compile, unit tests, CI and review." The
+questions and answers are in that session (https://claude.ai/code/session_013Hcu7HgKEhMSTh3oEhRVYa), and
+`docs/burndown-plan.md` §10 quotes each one.
 
 **Waived until Phase F:**
 1. **The full retail-data suite**, on the author's host too. In its place the author runs the
@@ -38,7 +42,8 @@ as well.
    may still capture views on their own host to check a fix. Doing so is encouraged but no
    longer required.
 3. **Any run on a platform other than the author's own.** That covers a second OS family,
-   the arm64 legs, `cross-os` pairs and "the other platforms test their legs as it lands".
+   the local runs on the arm64 hosts, `cross-os` pairs and "the other platforms test their
+   legs as it lands". The required hosted CI legs are not waived (below).
 4. **Confirmation on one particular machine or display.** For example: the owner's panel, a
    real keyboard on an Xorg desktop, a person listening to the sound, or a real display
    instead of the headless compositor.
@@ -53,7 +58,10 @@ as well.
   The raw output of each goes in the PR. A retail-data test that skipped (exit 77) did not
   run. **A PR written where no retail data or GPU is available** (a cloud session) runs
   every test it can without them: gate 1, the unit suite, and its own failing-without-the-fix
-  test where that needs no retail data. Its targeted retail-data tests go to the ledger.
+  test. Its other targeted retail-data tests go to the ledger. Such a session takes only
+  fixes whose failing-without-the-fix test needs neither retail data nor a GPU, so that test
+  always runs before the merge, without the fix (it fails) and with it (it passes). A fix
+  whose own failing test needs retail data or a GPU waits for a host that has them.
 - The required hosted CI legs (Commit Validation's required jobs and Linux ARM64 Cross
   Build; experimental legs report without blocking, as before). They build every platform
   on each PR, so a change that breaks another platform's build still shows before the
