@@ -163,6 +163,12 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
   depth stage, an interaction program) would draw it. Otherwise they fall back to the first
   stage that filter draws, such as an interaction stage blended zero, one, which the base
   pass skips; with none, the surface isn't lit.
+- **The interaction's depth bias** (`VulkanInteractionDepthBias`, #505): the light,
+  ambient-cube and fog passes draw a surface with the polygon-offset depth bias the base pass
+  drew it with (the stage's own offset over the material's: `r_offsetUnits` × the offset,
+  slope `r_offsetFactor`), because they test less-or-equal against the base pass's depth
+  without writing it. Where the interaction falls back to another stage than the base pass's,
+  it takes that stage's own offset.
 - **Recreating the swapchain:** toggling `r_swapInterval` recreates it in `BeginFrame`
   without a resize. That's the cheapest way to exercise swapchain-recreation paths.
 - **A probe for OpenGL's amblit surfaces:** `r_skipInteractions 1`, `r_ambientScale 0` and a
