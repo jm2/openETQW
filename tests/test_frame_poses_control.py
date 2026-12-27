@@ -37,10 +37,10 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import private_dirs  # noqa: E402
 import test_frame_poses as T  # noqa: E402
 
 failures: list[str] = []
@@ -196,7 +196,7 @@ def observer_log(segments: list[tuple[str, int, list[dict]]]) -> str:
 def replay(segments: list[tuple[str, int, list[dict]]]) -> tuple[int, str]:
     # replay() needs the uncapped calibration segment: 1 s of draws at 400 fps
     calib = [{"us": T0_US - 5_000_000 + 2500 * i, "gt": GT0 - 99_000, "ud": 1, "cu": 1, "fr": 0.5} for i in range(400)]
-    with tempfile.TemporaryDirectory() as tmp:
+    with private_dirs.PrivateTempDir(prefix="openetqw-frame-poses-control-") as tmp:
         path = Path(tmp) / "join-vulkan.log"
         path.write_text(observer_log([("calibrate", 0, calib)] + segments))
         out = io.StringIO()
