@@ -148,12 +148,18 @@ def join(srv, sock, addr, client_id, label, bots_before, failures):
         failures.append(f"{label}: dropped {gone}, want exactly one of the bots {sorted(before)}")
 
 
-def join_back_to_back(srv, socks, addr, client_ids, label, bots_before, failures):
+def join_back_to_back(srv, socks, addr, client_ids, label, failures):
     """Two connects with the right password, back to back: both challenges first,
     then both connects without waiting for an answer. Both are accepted, and a
-    different bot makes room for each (jm2/openETQW-game#75)."""
+    different bot makes room for each (jm2/openETQW-game#75). It starts from the
+    slots the checks before it left, so a failure of theirs is not repeated here."""
     before = slots(srv)
-    want = (bots_before - 2, MAX_PLAYERS - bots_before + 2)
+    bots_before, humans_before = kinds(before)
+    if bots_before < 2 or bots_before + humans_before != MAX_PLAYERS:
+        failures.append(f"{label}: needs a full server with two bots to make room, found {kinds(before)} "
+                        f"(bots, humans); see the checks before it")
+        return
+    want = (bots_before - 2, humans_before + 2)
     start = srv.mark()
     challenges = [get_challenge(sock, addr, client_id) for sock, client_id in zip(socks, client_ids)]
     for sock, client_id, challenge in zip(socks, client_ids, challenges):
@@ -211,7 +217,7 @@ def run(binary, data, port, map_name, log_dir):
             time.sleep(0.5)   # past the tick that removes the kicked bot's player (openETQW-game#75)
             join(srv, second, addr, 4003, "J4", MAX_PLAYERS - 1, failures)
             time.sleep(0.5)   # as above, so only J6's own two connects can share a tick
-            join_back_to_back(srv, (third, fourth), addr, (4004, 4005), "J6", MAX_PLAYERS - 2, failures)
+            join_back_to_back(srv, (third, fourth), addr, (4004, 4005), "J6", failures)
     finally:
         code = srv.quit()
         run_failed = bool(failures) or code != 0
