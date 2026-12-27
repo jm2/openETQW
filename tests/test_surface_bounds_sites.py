@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""surface-bounds-sites (#478): no bounds grow by += a point, and the MD5 surfaces take
-R_DrawVertBounds.
+"""surface-bounds-sites (#478): no bounds grow by += a point, the MD5 surfaces take
+R_DrawVertBounds, and a GPU-skinned surface with no entity bounds keeps none.
 
 For a point, idBounds::operator+= moves the bounds (idlib/bv/Bounds.h in openETQW-game);
 AddPoint is what adds it. A cleared box moved by any amount is still cleared, so the
 CPU-skinned MD5 surfaces, the deferred MD5 meshes and the binary MD5 meshes in
 src/renderer/Model.cpp had no bounds, as ground cover had before #490.
 
-Two checks:
+Three checks:
   1. In the engine's src/ (.cpp and .h, comments left out), every `<name>bounds += <x>;`
      adds bounds: <x> ends in a name that ends in "bounds" (any case), or in a call of
      one, such as surface->bounds or model->Bounds(). Anything else is a point or a
@@ -17,6 +17,12 @@ Two checks:
      their bounds with R_DrawVertBounds (src/renderer/SurfaceBounds.h, unit-tested by
      surface-bounds): CreateDynamicSnapshot (CPU-skinned surfaces), AddDeferredMD5Surface
      (deferred meshes) and ReadMD5MeshBinary (binary meshes).
+  3. In CreateDynamicSnapshot, the GPU-skinned branch (the block that sets
+     hardwareSkinnedSurface = true) clears the surface's bounds when the entity's are
+     cleared: `if ( entity->bounds.IsCleared() ) geometry->bounds.Clear();`. The GPU draws
+     the surface posed, and the bounds its bind-pose vertices gave it at load need not
+     hold the posed mesh, so with no entity bounds its extent is unknown and it is never
+     culled, as before #478.
 
 Exit 0 pass, 1 fail.
 """
@@ -31,6 +37,9 @@ COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 STRINGS = re.compile(r'"(?:\\.|[^"\\\n])*"')
 ADD = re.compile(r"\b(\w*bounds)\s*\+=\s*([^;]+);", re.I)
 BOUNDS_OPERAND = re.compile(r"\w*bounds\s*(?:\([^()]*\))?$", re.I)
+GPU_SKINNED = re.compile(r"\bgeometry->hardwareSkinnedSurface\s*=\s*true\s*;")
+CLEARED_GUARD = re.compile(
+    r"\bif\s*\(\s*entity->bounds\.IsCleared\s*\(\s*\)\s*\)\s*\{?\s*geometry->bounds\.Clear\s*\(\s*\)\s*;")
 SITES = {
     "CreateDynamicSnapshot": "CPU-skinned MD5 surfaces",
     "AddDeferredMD5Surface": "deferred MD5 meshes",
@@ -64,6 +73,29 @@ def function_body(text, name):
     return None
 
 
+def enclosing_block(text, pos):
+    """The innermost brace block around pos (from its opening brace to the matching one), or None."""
+    depth = 0
+    for start in range(pos - 1, -1, -1):
+        if text[start] == "}":
+            depth += 1
+        elif text[start] == "{":
+            if depth == 0:
+                break
+            depth -= 1
+    else:
+        return None
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return None
+
+
 def main():
     failures = []
 
@@ -93,10 +125,26 @@ def main():
         else:
             print(f"  ok   src/renderer/Model.cpp {name}: the {what} take R_DrawVertBounds")
 
+    snapshot = function_body(model, "CreateDynamicSnapshot")
+    gpu_skinned = GPU_SKINNED.search(snapshot) if snapshot is not None else None
+    branch = enclosing_block(snapshot, gpu_skinned.start()) if gpu_skinned else None
+    if branch is None:
+        print("  FAIL src/renderer/Model.cpp CreateDynamicSnapshot: no GPU-skinned branch"
+              " (geometry->hardwareSkinnedSurface = true)")
+        failures.append("CreateDynamicSnapshot GPU-skinned branch")
+    elif not CLEARED_GUARD.search(branch):
+        print("  FAIL src/renderer/Model.cpp CreateDynamicSnapshot: the GPU-skinned branch keeps its"
+              " bind-pose bounds when the entity's are cleared")
+        failures.append("CreateDynamicSnapshot GPU-skinned guard")
+    else:
+        print("  ok   src/renderer/Model.cpp CreateDynamicSnapshot: a GPU-skinned surface with no"
+              " entity bounds keeps none")
+
     if failures:
-        print(f"FAIL: {len(failures)} place(s) leave a surface's bounds moved instead of grown: {', '.join(failures)}")
+        print(f"FAIL: {len(failures)} place(s) get a surface's bounds wrong: {', '.join(failures)}")
         return 1
-    print("PASS: every `bounds +=` in src/ adds bounds, and the MD5 surfaces take R_DrawVertBounds")
+    print("PASS: every `bounds +=` in src/ adds bounds, the MD5 surfaces take R_DrawVertBounds,"
+          " and a GPU-skinned surface with no entity bounds keeps none")
     return 0
 
 

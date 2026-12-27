@@ -658,6 +658,13 @@ public:
 				}
 				geometry->hardwareSkinnedSurface = true;
 				geometry->dsFlags |= 0x10;
+				// The GPU draws this surface posed; its vertices, and the bounds they gave it
+				// at load, are the bind pose's, which need not hold the posed mesh. Without the
+				// entity's bounds its extent is unknown: cleared, so it is never culled, as
+				// before the MD5 surfaces had bounds at all (#478).
+				if ( entity->bounds.IsCleared() ) {
+					geometry->bounds.Clear();
+				}
 			} else if ( !cpuSkinForVulkan ) {
 				Mem_FreeAligned( geometry->joints );
 				geometry->joints = NULL;
