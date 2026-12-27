@@ -41,6 +41,12 @@ public:
 		}
 	};
 
+	// the bits of portalFlags_t (Material.h) that floods are blocked by; RenderWorld_portals.cpp
+	// checks them against the enum
+	static constexpr int	FLAG_VIS = 1 << 0;
+	static constexpr int	FLAG_OUTSIDE = 1 << 1;
+	static constexpr int	FLAG_BLOCKAMBIENT = 1 << 2;
+
 	static const int	MAX_WINDOWS = 1024;		// more, and everything is in sight
 	static const int	MAX_DEPTH = 64;
 

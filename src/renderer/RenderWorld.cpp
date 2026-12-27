@@ -169,6 +169,7 @@ idRenderWorldLocal::idRenderWorldLocal() :
 	hasRenderView( false ),
 	areaPortalFlags( 0 ),
 	ambientCubeMap( NULL ),
+	ambientSectorsReported( false ),
 	atmosphere( NULL ),
 	sunArea( -1 ),
 	writeDemo( NULL ),
@@ -209,6 +210,8 @@ void idRenderWorldLocal::Clear() {
 	portalAreas.Clear();
 	areaNodes.Clear();
 	portalFlood.Clear();
+	ambientSectors.Clear();
+	ambientSectorsReported = false;
 	ClearBakedShadows();
 	BackendSeeAllAreas();
 	sunArea = -1;
@@ -774,6 +777,10 @@ int idRenderWorldLocal::GetAreaPortalFlags( int areaNum ) const {
 	return portalAreas[ areaNum ].portalFlags;
 }
 
+static idCVar r_ambientSectors( "r_ambientSectors", "1", CVAR_RENDERER | CVAR_BOOL,
+	"give each ambient cube map to the areas the game means it for, those it reaches without "
+	"crossing a blockAmbient portal, as retail does: the outdoor ambient stays out of indoor areas" );
+
 void idRenderWorldLocal::SetAreaAmbientCubeMap( int areaNum, const sdDeclAmbientCubeMap *cubeMapDecl ) {
 	if ( areaNum < 0 || areaNum >= portalAreas.Num() ) {
 		common->Warning( "idRenderWorld::SetAreaAmbientCubeMap: bad areanum %i", areaNum );
@@ -781,6 +788,8 @@ void idRenderWorldLocal::SetAreaAmbientCubeMap( int areaNum, const sdDeclAmbient
 	}
 	portalAreas[ areaNum ].ambientCubeMap = cubeMapDecl;
 	if ( areaNum == 0 ) ambientCubeMap = cubeMapDecl;
+	// and its sector, which the game can't find while AreasAreConnected is a stub (#482)
+	ambientSectors.Set( portalFlood, BIT( PORTAL_BLOCKAMBIENT ), areaNum, cubeMapDecl );
 }
 
 const sdDeclAmbientCubeMap *idRenderWorldLocal::GetAreaAmbientCubeMap( int areaNum ) {
@@ -788,24 +797,41 @@ const sdDeclAmbientCubeMap *idRenderWorldLocal::GetAreaAmbientCubeMap( int areaN
 	return portalAreas[ areaNum ].ambientCubeMap;
 }
 
+const sdDeclAmbientCubeMap* idRenderWorldLocal::BackendAmbientCubeMap() const {
+	return ambientSectors.World( r_ambientSectors.GetBool(), ambientCubeMap );
+}
+
 const sdDeclAmbientCubeMap* idRenderWorldLocal::BackendAmbientCubeMapForArea( int areaNum ) const {
-	if ( areaNum >= 0 && areaNum < portalAreas.Num() && portalAreas[ areaNum ].ambientCubeMap != NULL ) {
-		return portalAreas[ areaNum ].ambientCubeMap;
-	}
-	return ambientCubeMap;
+	const sdDeclAmbientCubeMap* own = areaNum >= 0 && areaNum < portalAreas.Num() ? portalAreas[ areaNum ].ambientCubeMap : NULL;
+	return ambientSectors.ForArea( r_ambientSectors.GetBool(), areaNum, own, BackendAmbientCubeMap() );
 }
 
 const sdDeclAmbientCubeMap* idRenderWorldLocal::BackendAmbientCubeMapForModel( idRenderModel* model ) const {
-	if ( model == NULL ) return ambientCubeMap;
-	idList< int >* fixedAreas = model->GetFixedAreas();
-	const sdDeclAmbientCubeMap* selected = NULL;
-	if ( fixedAreas != NULL ) {
-		for ( int index = 0; index < fixedAreas->Num(); ++index ) {
-			const sdDeclAmbientCubeMap* candidate = BackendAmbientCubeMapForArea( ( *fixedAreas )[ index ] );
-			if ( selected == NULL || ( candidate != NULL && !candidate->IsIndoors() ) ) selected = candidate;
-		}
+	const sdDeclAmbientCubeMap* world = BackendAmbientCubeMap();
+	if ( model == NULL ) return world;
+	const idList< int >* fixedAreas = model->GetFixedAreas();
+	// an _areaN model's list may be empty: with sectors, its name says its area, as for the sun
+	const int area = BackendWorldModelArea( model );
+	if ( fixedAreas == NULL && area < 0 ) return world;
+	return ambientSectors.ForModel( r_ambientSectors.GetBool(), area, fixedAreas != NULL ? fixedAreas->Begin() : NULL,
+		fixedAreas != NULL ? fixedAreas->Num() : 0,
+		[&]( int areaNum ) { return areaNum >= 0 && areaNum < portalAreas.Num() ? portalAreas[ areaNum ].ambientCubeMap : NULL; },
+		world );
+}
+
+void idRenderWorldLocal::BackendReportAmbientSectors() {
+	if ( ambientSectorsReported || !HasMap() || !ambientSectors.Active() ) {
+		return;
 	}
-	return selected != NULL ? selected : ambientCubeMap;
+	ambientSectorsReported = true;
+	std::vector< int > unreached;
+	const int count = ambientSectors.Unreached( unreached );
+	idStr list;
+	for ( size_t i = 0; i < unreached.size(); ++i ) {
+		list += va( " %d", unreached[ i ] );
+	}
+	common->DPrintf( "ambient sectors: no ambient cube map reaches %d of %d areas%s%s (r_ambientSectors %d)\n", count,
+		portalAreas.Num(), count > 0 ? ":" : "", list.c_str(), r_ambientSectors.GetBool() ? 1 : 0 );
 }
 
 void idRenderWorldLocal::SetCubemapSunProperties( const sdDeclAmbientCubeMap*, const idVec3&, const idVec3& ) {
