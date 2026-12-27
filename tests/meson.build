@@ -288,6 +288,21 @@ gui_stage_color_test = executable(
 )
 test('gui-stage-color', gui_stage_color_test, suite: 'unit', timeout: 30)
 
+# What the Vulkan raster passes take from a surface's material stages
+# (src/renderer/VulkanSurfaceStage.h): the light, ambient and fog passes draw the
+# stage the base pass drew, or else the first stage OpenGL's interaction pass
+# draws (#508)
+vulkan_surface_stage_test = executable(
+  'openetqw-vulkan-surface-stage-test',
+  files('VulkanSurfaceStageTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('vulkan-surface-stage', vulkan_surface_stage_test, suite: 'unit', timeout: 30)
+
 # A material naming a built-in (_white, _black, _flat ...) or a render target gets that
 # image, whatever its filter and clamp keywords; a second, defaulted _white stopped every
 # GUI fill drawing once the menu's Apply had reparsed the materials (#416)
