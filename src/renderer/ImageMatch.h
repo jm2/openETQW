@@ -18,7 +18,8 @@ and cube-map options the request carries:
 - a render target (_currentRender, _postProcessBuffer_0/1 ...).  Matching the options
   made a second, defaulted image of the same name, so the GUI post-process stages drew
   nothing (#233).
-- a built-in (_white, _black, _flat ...), which Doom 3's ImageFromFile matches whatever
+- a generated image (generatorFunction set: the built-ins _white, _black, _flat ...,
+  and the ambient cube decls' images), which Doom 3's ImageFromFile matches whatever
   the other options.  A map's material naming _white with a clamp made a defaulted
   copy, which MakeDefault then left with _white's own options, ahead of it in the hash
   chain: after the next reparse (r_shaderQuality, the menu's Apply) every material
