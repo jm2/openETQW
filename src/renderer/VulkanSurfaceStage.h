@@ -97,20 +97,15 @@ inline vulkanStageChoice_t VulkanBaseStage( const materialStage_t* stages, int n
 }
 
 // The stage the light, ambient and fog passes draw a surface with
-// (DrawVulkanLightInteraction): the first stage with an image in its first
-// texture, whatever its condition register says.
+// (DrawVulkanLightInteraction): the one the base pass drew, so they light the
+// texture that is on the screen (#508).  They took the first stage with a texture,
+// whatever its condition register said, and a material-wide diffusemap becomes
+// the material's last stage (idMaterial::ParseMaterial): a material with a glow
+// stage was lit with the glow's texture, without its bump and specular maps.  No
+// stage: the base pass drew nothing, and nothing is lit.
 inline vulkanStageChoice_t VulkanInteractionStage( const materialStage_t* stages, int numStages,
 	const float* registers, const vulkanStageChoiceContext_t& context ) {
-	vulkanStageChoice_t choice = { NULL, NULL, NULL };
-	for ( int stageIndex = 0; stages != NULL && stageIndex < numStages; ++stageIndex ) {
-		const materialStage_t* stage = &stages[ stageIndex ];
-		if ( stage->numTextures > 0 && stage->textures[ 0 ].image != NULL ) {
-			choice.stage = stage;
-			choice.image = stage->textures[ 0 ].image;
-			break;
-		}
-	}
-	return choice;
+	return VulkanBaseStage( stages, numStages, registers, context );
 }
 
 #endif // !__VULKAN_SURFACE_STAGE_H__

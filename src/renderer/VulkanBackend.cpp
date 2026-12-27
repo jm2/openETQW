@@ -11464,6 +11464,9 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		stage = choice.stage;
 		selectedImage = choice.image;
 	}
+	if ( stage == NULL ) {
+		return;	// the base pass drew no stage (AnalyzeVulkanSurfaces): nothing to light
+	}
 	if ( selectedImage == NULL && globalImages != NULL ) {
 		selectedImage = globalImages->whiteImage;
 	}
