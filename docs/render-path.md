@@ -332,3 +332,41 @@ instead.
   `r_dxnNormalMaps` and `r_usePerFragmentSpecular` are always 0.
 - **Confirm the knob took effect,** from a log line or a visible change, before reading a
   result. Several wrong conclusions came from tests whose switch never applied.
+
+## 8. Indoors: the sun and the ambient (#482)
+
+The front end decides both for every back end, from the map's portals (`PortalFlood.h`).
+The maps mark their openings to the outside with `textures/editor/outsideportal`, whose
+portal flags are `outside` and `blockAmbient`.
+
+- **The sun** lights only the areas connected to the atmosphere entity's without crossing
+  an `outside` portal (#486, `SpaceInSun` in `tr_light.cpp`). `r_sunOutsideOnly 0` lets it
+  in everywhere.
+- **The ambient cube map** a space takes comes from its areas
+  (`BackendAmbientCubeMapForArea` and `ForModel`, `RenderWorld.cpp`). The game sets the
+  atmosphere's cube map on the atmosphere entity's area, and each ambient light entity's
+  (`sdAmbientLight`) on its own, and means it for every area reached without crossing a
+  `blockAmbient` portal (`sdAtmosphere::FloodAmbientCubeMap`). Its `AreasAreConnected` is a
+  stub (#317), so the renderer floods each one into its sector itself (`AmbientSectors.h`).
+  - An indoor area takes its ambient light's cube map, or none, never the outdoor one.
+  - An `_areaN` world model takes area N's, from its name, as `SpaceInSun` does, whatever its
+    list of areas holds; other world models take one of their listed areas'.
+  - The world's cube map (for what is in no area, and the world space) is the one flooded
+    into area 0, as the game's loop would set it.
+  - `r_ambientSectors 0` goes back: each area takes what was set on it, else the one set on
+    area 0, and world models go by their lists.
+  - With `developer 1`, the first view of a map logs which areas no cube map reaches
+    ("ambient sectors: no ambient cube map reaches N of M areas: ...").
+- **No cube map** (`space->ambientCubeMap` NULL) is black almost everywhere:
+  - OpenGL binds black cubes, brightness 1 and a zero average colour
+    (`SetAmbientCubeMapBindings`, `draw_new.cpp`), so its ambient programs add nothing;
+  - Vulkan's front-end (ambient-program) surfaces bind black ambient and specular cubes
+    (`GetVulkanFrontEndDescriptor`, `VulkanBackend.cpp`), and its material descriptors a
+    black ambient cube;
+  - Vulkan's stuff grass takes a zero ambient term, only the sun's (`vec3_zero` in the
+    grass light, `VulkanBackend.cpp`);
+  - only Vulkan raster's ambient-cube pass differs: it skips the surface, which then takes
+    the flat `r_rayTracingAmbient` scale over the unmarked pixels.
+
+  Ray tracing's lighting ambient is that flat term everywhere (`lighting.comp`), indoors too;
+  it reads no cube map.

@@ -11,6 +11,7 @@
 #pragma hdrstop
 
 #include "Image.h"
+#include "ImageMatch.h"
 #include "ImageParse.h"
 #include "RenderSystem.h"
 #include "VulkanBackend.h"
@@ -613,18 +614,11 @@ idImage* idImageManager::ImageFromFile( const char* name, imageParams_t params )
 		return defaultImage;
 	}
 
+	// a render target or a built-in (_white, _black, _flat ...) is the image its name
+	// means, whatever the material's filter and clamp keywords (ImageMatch.h, #233, #416)
 	const int hash = normalized.FileNameHash( FILE_HASH_SIZE );
-	for ( idImage* image = imageHashTable[ hash ]; image != NULL; image = image->hashNext ) {
-		if ( idStr::Icmp( image->imgName, normalized ) != 0 ) {
-			continue;
-		}
-		// a render target (_currentRender, _postProcessBuffer_0/1 …) has no file to
-		// load: a material naming it means that image, whatever its own filter and
-		// clamp keywords.  Matching them made a second, defaulted image of the same
-		// name, so the GUI post-process stages drew nothing (#233).
-		if ( !image->fromParams && ( image->filter != params.tf || image->repeat != params.trp || image->cubeFiles != params.cubeMap ) ) {
-			continue;
-		}
+	idImage* image = FindImageForFileRequest( imageHashTable[ hash ], normalized.c_str(), params );
+	if ( image != NULL ) {
 		image->levelLoadReferenced = true;
 		if ( !insideLevelLoad ) {
 			image->referencedOutsideLevelLoad = true;
@@ -635,7 +629,7 @@ idImage* idImageManager::ImageFromFile( const char* name, imageParams_t params )
 		return image;
 	}
 
-	idImage* image = AllocImage( normalized );
+	image = AllocImage( normalized );
 	image->filter = params.tf;
 	image->repeat = params.trp;
 	image->depth = params.td;
