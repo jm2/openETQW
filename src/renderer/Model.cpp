@@ -562,7 +562,6 @@ public:
 					memcpy( geometry->indexes, sourceSurface.geometry->indexes,
 						geometry->numIndexes * sizeof( geometry->indexes[ 0 ] ) );
 				}
-				geometry->bounds = sourceSurface.geometry->bounds;
 				geometry->mode = sourceSurface.geometry->mode;
 				geometry->dsFlags = sourceSurface.geometry->dsFlags & ~0x10;
 				geometry->texCoordScale = sourceSurface.geometry->texCoordScale;
@@ -584,11 +583,8 @@ public:
 				geometry->joints = NULL;
 				geometry->numJoints = 0;
 			}
-			if ( !entity->bounds.IsCleared() ) {
-				geometry->bounds = entity->bounds;
-			}
-
 			const md5SkinSurface_t& skin = md5SkinSurfaces[ surfaceIndex ];
+			dynamicSurfacePose_t pose = DSP_UNPOSED;
 			if ( cpuSkinForVulkan && !skin.noAnimate &&
 				 skin.referencedJoints.Num() > 0 &&
 				 skin.weights.Num() == geometry->numVerts ) {
@@ -638,7 +634,7 @@ public:
 						destination.SetTangent( tangent );
 					}
 				}
-				geometry->bounds = R_DrawVertBounds( geometry->verts, geometry->numVerts );
+				pose = DSP_CPU_SKINNED;
 			} else if ( !cpuSkinForVulkan && !skin.noAnimate &&
 				skin.referencedJoints.Num() > 0 && geometry->weightCache != NULL ) {
 				const int requiredJoints = skin.referencedJoints.Num();
@@ -658,13 +654,7 @@ public:
 				}
 				geometry->hardwareSkinnedSurface = true;
 				geometry->dsFlags |= 0x10;
-				// The GPU draws this surface posed; its vertices, and the bounds they gave it
-				// at load, are the bind pose's, which need not hold the posed mesh. Without the
-				// entity's bounds its extent is unknown: cleared, so it is never culled, as
-				// before the MD5 surfaces had bounds at all (#478).
-				if ( entity->bounds.IsCleared() ) {
-					geometry->bounds.Clear();
-				}
+				pose = DSP_GPU_SKINNED;
 			} else if ( !cpuSkinForVulkan ) {
 				Mem_FreeAligned( geometry->joints );
 				geometry->joints = NULL;
@@ -672,6 +662,8 @@ public:
 				geometry->hardwareSkinnedSurface = false;
 				geometry->dsFlags &= ~0x10;
 			}
+			geometry->bounds = R_DynamicSurfaceBounds( pose, entity->bounds, geometry->verts,
+				geometry->numVerts, sourceSurface.geometry->bounds );
 
 			modelSurface_t surface = sourceSurface;
 			surface.geometry = geometry;

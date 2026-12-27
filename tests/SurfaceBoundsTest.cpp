@@ -2,11 +2,16 @@
 /*
 ===========================================================================
 openETQW Asset-Free Test Harness: SurfaceBoundsTest.cpp
-R_DrawVertBounds (src/renderer/SurfaceBounds.h, #478): the bounds of a surface's
-vertices, which the CPU-skinned MD5 surfaces, the deferred MD5 meshes and the binary
-MD5 meshes take (src/renderer/Model.cpp; surface-bounds-sites checks that they do).
-They grew their bounds with idBounds += idVec3, which moves the bounds instead of
-adding the point, so a surface built from any vertices was left with cleared bounds.
+src/renderer/SurfaceBounds.h (#478), which src/renderer/Model.cpp takes for the MD5
+surfaces' bounds (surface-bounds-sites checks that it does):
+- R_DrawVertBounds, the bounds of a surface's vertices: the binary and deferred MD5
+  meshes' at load, the CPU-skinned surfaces' each frame. They grew their bounds with
+  idBounds += idVec3, which moves the bounds instead of adding the point, so a surface
+  built from any vertices was left with cleared bounds.
+- R_DynamicSurfaceBounds, which bounds an animated model's snapshot takes for each
+  surface: CPU-skinned, its posed vertices'; GPU-skinned, the entity's, or cleared (never
+  culled) when there are none, as its bind-pose vertices need not hold the posed mesh;
+  unposed, the entity's, or its load bounds.
 ===========================================================================
 */
 
@@ -40,6 +45,10 @@ static void Report( const char* what, const idBounds& bounds ) {
 	std::printf( "  %s: (%g %g %g) to (%g %g %g)%s\n", what,
 		bounds[ 0 ].x, bounds[ 0 ].y, bounds[ 0 ].z, bounds[ 1 ].x, bounds[ 1 ].y, bounds[ 1 ].z,
 		bounds.IsCleared() ? ", cleared" : "" );
+}
+
+static bool SameBounds( const idBounds& a, const idBounds& b ) {
+	return Same( a[ 0 ], b[ 0 ] ) && Same( a[ 1 ], b[ 1 ] );
 }
 
 static void SetVerts( idDrawVert* verts, const idVec3* points, int count ) {
@@ -95,6 +104,41 @@ int main() {
 		// no vertices, no extent
 		Expect( R_DrawVertBounds( NULL, 0 ).IsCleared(), "no vertices: cleared bounds" );
 		Expect( R_DrawVertBounds( verts, -1 ).IsCleared(), "a negative count: cleared bounds" );
+	}
+
+	{
+		// R_DynamicSurfaceBounds, each pose with and without the entity's bounds. The
+		// snapshot's vertices, the load bounds and the entity's bounds all differ, so each
+		// answer says which one was taken.
+		const idVec3 posed[ 3 ] = { idVec3( 30.0f, 0.0f, 0.0f ), idVec3( 40.0f, 10.0f, 5.0f ), idVec3( 35.0f, -5.0f, 60.0f ) };
+		SetVerts( verts, posed, 3 );
+		const idBounds posedBounds( idVec3( 30.0f, -5.0f, 0.0f ), idVec3( 40.0f, 10.0f, 60.0f ) );
+		const idBounds loadBounds( idVec3( -8.0f, -8.0f, 0.0f ), idVec3( 8.0f, 8.0f, 72.0f ) );
+		const idBounds entityBounds( idVec3( -64.0f, -64.0f, -16.0f ), idVec3( 64.0f, 64.0f, 96.0f ) );
+		idBounds noEntityBounds;
+		noEntityBounds.Clear();
+
+		idBounds bounds = R_DynamicSurfaceBounds( DSP_CPU_SKINNED, entityBounds, verts, 3, loadBounds );
+		Report( "CPU-skinned, entity bounds", bounds );
+		Expect( SameBounds( bounds, posedBounds ), "CPU-skinned with the entity's bounds: its posed vertices' bounds" );
+		bounds = R_DynamicSurfaceBounds( DSP_CPU_SKINNED, noEntityBounds, verts, 3, loadBounds );
+		Report( "CPU-skinned, no entity bounds", bounds );
+		Expect( SameBounds( bounds, posedBounds ), "CPU-skinned without the entity's bounds: its posed vertices' bounds" );
+
+		bounds = R_DynamicSurfaceBounds( DSP_GPU_SKINNED, entityBounds, verts, 3, loadBounds );
+		Report( "GPU-skinned, entity bounds", bounds );
+		Expect( SameBounds( bounds, entityBounds ), "GPU-skinned with the entity's bounds: the entity's bounds" );
+		bounds = R_DynamicSurfaceBounds( DSP_GPU_SKINNED, noEntityBounds, verts, 3, loadBounds );
+		Report( "GPU-skinned, no entity bounds", bounds );
+		Expect( bounds.IsCleared(),
+			"GPU-skinned without the entity's bounds: cleared, not the bind pose's load bounds or vertices" );
+
+		bounds = R_DynamicSurfaceBounds( DSP_UNPOSED, entityBounds, verts, 3, loadBounds );
+		Report( "unposed, entity bounds", bounds );
+		Expect( SameBounds( bounds, entityBounds ), "unposed with the entity's bounds: the entity's bounds" );
+		bounds = R_DynamicSurfaceBounds( DSP_UNPOSED, noEntityBounds, verts, 3, loadBounds );
+		Report( "unposed, no entity bounds", bounds );
+		Expect( SameBounds( bounds, loadBounds ), "unposed without the entity's bounds: its load bounds" );
 	}
 
 	if ( failures == 0 ) {

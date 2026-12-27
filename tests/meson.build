@@ -136,8 +136,9 @@ test('md5-deferred-mesh', md5_deferred_mesh_test, suite: 'unit', timeout: 30)
 
 # 5a1b2. the MD5 surfaces' bounds hold their vertices (#478): idBounds += idVec3 moved a
 #        cleared box instead of growing it, so CPU-skinned surfaces, deferred meshes and
-#        binary meshes had none; surface-bounds-sites checks Model.cpp takes the helper,
-#        and that a GPU-skinned surface with no entity bounds keeps none
+#        binary meshes had none. surface-bounds tests src/renderer/SurfaceBounds.h (a
+#        GPU-skinned surface with no entity bounds keeps none); surface-bounds-sites
+#        checks that Model.cpp takes it
 surface_bounds_test = executable(
   'openetqw-surface-bounds-test',
   files('SurfaceBoundsTest.cpp'),
