@@ -295,6 +295,22 @@ void Com_SetNativeVideoMode( int width, int height ) {
 		sizeof( r_nativeVidModeDescription ), width, height );
 }
 
+/*
+====================
+Com_GetVideoModeSize
+====================
+*/
+void Com_GetVideoModeSize( int& width, int& height ) {
+	const int modeIndex = cvarSystem->GetCVarInteger( "r_mode" );
+	if ( modeIndex >= 0 && modeIndex < r_numVidModes ) {
+		width = r_vidModes[ modeIndex ].width;
+		height = r_vidModes[ modeIndex ].height;
+	} else {
+		width = Max( 320, cvarSystem->GetCVarInteger( "r_customWidth" ) );
+		height = Max( 240, cvarSystem->GetCVarInteger( "r_customHeight" ) );
+	}
+}
+
 class idCommonLocal : public idCommon {
 public:
 	idCommonLocal();
@@ -1655,15 +1671,7 @@ void idCommonLocal::InitGame( bool resetConfigs ) {
 		// the display's native size is a mode of its own (#455), so look at the display
 		// before r_mode is read: a saved r_mode may name that mode
 		sys3D->EnumerateMonitors();
-		const int modeIndex = cvarSystem->GetCVarInteger( "r_mode" );
-		if ( modeIndex >= 0 && modeIndex < GetNumVideoModes() ) {
-			const vidmode_t& mode = GetVideoMode( modeIndex );
-			parms.width = mode.width;
-			parms.height = mode.height;
-		} else {
-			parms.width = Max( 320, cvarSystem->GetCVarInteger( "r_customWidth" ) );
-			parms.height = Max( 240, cvarSystem->GetCVarInteger( "r_customHeight" ) );
-		}
+		Com_GetVideoModeSize( parms.width, parms.height );
 		parms.fullScreen = cvarSystem->GetCVarBool( "r_fullscreen" );
 		parms.stereo = false;
 		parms.displayHz = cvarSystem->GetCVarInteger( "r_displayRefresh" );

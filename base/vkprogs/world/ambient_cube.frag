@@ -68,6 +68,12 @@ void main() {
 	if ( pc.parameters.w > 0.5 && texture( diffuseTexture, fragmentTexCoord ).a < pc.parameters.z ) {
 		discard;
 	}
+	const bool flatLit = pc.flatAmbient.w > 0.5;
+	const bool scales = pc.ambientParameters.z < 0.5 || pc.ambientParameters.z > 1.5;	// 0: the ambient, 2: the shadow scale (#265)
+	if ( flatLit && scales ) {
+		outColor = vec4( pc.flatAmbient.rgb * 0.5, 1.0 );
+		return;
+	}
 	// the bumped normal as interaction.frag decodes it, in model space
 	vec2 tangentXY = texture( bumpTexture, fragmentTexCoord ).rg * 2.0 - 1.0;
 	float tangentZ = sqrt( max( 0.0, 1.0 - dot( tangentXY, tangentXY ) ) );
@@ -75,11 +81,10 @@ void main() {
 		fragmentBitangent * tangentXY.y + normalize( fragmentNormal ) * tangentZ );
 	vec4 modelRotation = normalize( vec4( unpackSnorm2x16( pc.packedRotationXY ),
 		unpackSnorm2x16( pc.packedRotationZW ) ) );
-	const bool flatLit = pc.flatAmbient.w > 0.5;
 	vec3 ambient = flatLit ? pc.flatAmbient.rgb :
 		texture( ambientCubeTexture, rotateToWorld( normal, modelRotation ) ).rgb *
 		pc.ambientParameters.x * pc.ambientParameters.y;
-	if ( pc.ambientParameters.z < 0.5 || pc.ambientParameters.z > 1.5 ) {	// 0: the ambient, 2: the shadow scale (#265)
+	if ( scales ) {
 		outColor = vec4( ambient * 0.5, 1.0 );
 	} else {
 		vec3 viewDirection = normalize( pc.color.rgb - fragmentPosition );

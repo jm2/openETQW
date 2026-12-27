@@ -17,15 +17,75 @@ namespace {
 
 bool vidRestartRegistered = false;
 
+// the size r_mode asked for when the window was last given it; 0 until it has been
+int appliedModeWidth = 0;
+int appliedModeHeight = 0;
+
+/*
+====================
+ApplyWindowedMode
+
+Gives the window the size r_mode now asks for, if that changed since it last did:
+the settings menu's Apply sets r_mode and runs vid_restart (#456). With r_mode as
+it was, the window keeps the size the player dragged it to.
+====================
+*/
+void ApplyWindowedMode( SDL_Window* window ) {
+	// the display's native size is a mode (#455), and the desktop may have changed
+	sys3D->EnumerateMonitors();
+	int modeWidth, modeHeight;
+	Com_GetVideoModeSize( modeWidth, modeHeight );
+	if ( modeWidth == appliedModeWidth && modeHeight == appliedModeHeight ) {
+		return;
+	}
+	int width = modeWidth;
+	int height = modeHeight;
+	sys3D->ConstrainToPrimaryMonitor( width, height );
+	if ( width != modeWidth || height != modeHeight ) {
+		common->Printf( "window: %dx%d does not fit the primary display; using %dx%d\n",
+			modeWidth, modeHeight, width, height );
+	}
+	// until the window has been given this one, any mode, the last one too, is a change
+	appliedModeWidth = appliedModeHeight = 0;
+	// a maximized window takes no size
+	if ( ( SDL_GetWindowFlags( window ) & SDL_WINDOW_MAXIMIZED ) != 0 ) {
+		SDL_RestoreWindow( window );
+		SDL_SyncWindow( window );
+	}
+	if ( !SDL_SetWindowSize( window, width, height ) ) {
+		common->Warning( "could not make the window %dx%d: %s", width, height, SDL_GetError() );
+		return;
+	}
+	SDL_SyncWindow( window );
+	SDL_GetWindowSize( window, &width, &height );
+	common->Printf( "window: %dx%d\n", width, height );
+	if ( ( SDL_GetWindowFlags( window ) & ( SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED ) ) == 0 ) {
+		// a desktop that gives some other size has decided; otherwise the next vid_restart asks again
+		appliedModeWidth = modeWidth;
+		appliedModeHeight = modeHeight;
+	}
+
+	// growing from its top left corner can take the window off the display. On
+	// Wayland only the desktop places windows, and this does nothing
+	const SDL_DisplayID display = SDL_GetDisplayForWindow( window );
+	SDL_Rect bounds;
+	int x, y;
+	if ( SDL_GetDisplayBounds( display, &bounds ) && SDL_GetWindowPosition( window, &x, &y ) &&
+		( x < bounds.x || y < bounds.y || x + width > bounds.x + bounds.w || y + height > bounds.y + bounds.h ) ) {
+		SDL_SetWindowPosition( window, SDL_WINDOWPOS_CENTERED_DISPLAY( display ), SDL_WINDOWPOS_CENTERED_DISPLAY( display ) );
+	}
+}
+
 /*
 ====================
 VidRestart_f
 
 Applies r_fullscreen to the game window ("vid_restart windowed" clears it first,
-as retail's does). Alt+Return (Command+Return on macOS, FullscreenChord.h) flips
-r_fullscreen and runs this. The window is
+as retail's does) and, in a window, a changed r_mode. Alt+Return (Command+Return on
+macOS, FullscreenChord.h) flips r_fullscreen and runs this. The window is
 switched in place: the Vulkan swapchain follows the resize, so nothing is torn
-down. Retail 1.5 also restarts the renderer here for r_mode changes; this does not.
+down. Fullscreen is always the desktop's own size, whatever r_mode is; retail 1.5
+switches the display to r_mode.
 ====================
 */
 void VidRestart_f( const idCmdArgs& args ) {
@@ -43,6 +103,9 @@ void VidRestart_f( const idCmdArgs& args ) {
 	}
 	SDL_SyncWindow( window );
 	const bool isFullscreen = ( SDL_GetWindowFlags( window ) & SDL_WINDOW_FULLSCREEN ) != 0;
+	if ( !fullscreen && !isFullscreen ) {
+		ApplyWindowedMode( window );
+	}
 	glimpParms_t parms = sys3D->GetGameWindowParms();
 	parms.fullScreen = isFullscreen;
 	sys3D->SetGameWindowParms( parms );
@@ -182,6 +245,12 @@ public:
 		}
 
 		gameWindowParms = parms;
+		if ( parms.fullScreen ) {
+			// r_mode's size, fitted to the display, is for when the window leaves fullscreen
+			appliedModeWidth = appliedModeHeight = 0;
+		} else {
+			Com_GetVideoModeSize( appliedModeWidth, appliedModeHeight );
+		}
 
 		idRenderContextParms rcParms;
 		rcParms.width = parms.width;
@@ -198,7 +267,7 @@ public:
 			sys->Mouse().GrabCursor( true );
 		}
 		if ( cmdSystem != NULL && !vidRestartRegistered ) {
-			cmdSystem->AddCommand( "vid_restart", VidRestart_f, CMD_FL_RENDERER, "applies r_fullscreen to the game window (\"windowed\" leaves fullscreen)" );
+			cmdSystem->AddCommand( "vid_restart", VidRestart_f, CMD_FL_RENDERER, "applies r_fullscreen, and r_mode in a window, to the game window (\"windowed\" leaves fullscreen)" );
 			vidRestartRegistered = true;
 		}
 		common->Printf( "SDL3 %s window created: %dx%d (fullscreen: %d)\n",
@@ -496,4 +565,12 @@ void Sys_SDL_SetVideoHints( void ) {
 
 SDL_Window* Sys_GetGameSDLWindow( void ) {
 	return sys3DLocal.GetSDLWindow();
+}
+
+// the window has left fullscreen, which vid_restart does not always wait out
+void Sys_SDLWindowLeftFullscreen( void ) {
+	SDL_Window* window = Sys_GetGameSDLWindow();
+	if ( window != NULL && !cvarSystem->GetCVarBool( "r_fullscreen" ) ) {
+		ApplyWindowedMode( window );
+	}
 }

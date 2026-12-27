@@ -29,13 +29,22 @@ GNU General Public License for more details.
 #include "../decllib/declTypeHolder.h"
 #include "BSESim.h"
 
+#include <algorithm>
+#include <vector>
+
 namespace {
 
 struct bseSurfaceBuilder_t {
-	idStr materialName;
+	const char *materialName;
 	bseBlendType_t blend;
-	idList<idDrawVert> verts;
-	idList<glIndex_t> indexes;
+	std::vector<idDrawVert> verts;
+	std::vector<glIndex_t> indexes;
+};
+
+// The surfaces of the effect being built; kept from one to the next for their memory.
+struct bseSurfaceBuilders_t {
+	std::vector<bseSurfaceBuilder_t> surfaces;
+	size_t num = 0;
 };
 
 static bseBlendType_t SurfaceBlendForParticle( const rvBSEParticle &particle ) {
@@ -45,14 +54,22 @@ static bseBlendType_t SurfaceBlendForParticle( const rvBSEParticle &particle ) {
 	return particle.particleTemplate->blend;
 }
 
-static bseSurfaceBuilder_t &SurfaceForMaterial( idList<bseSurfaceBuilder_t> &surfaces,
-		const idStr &materialName, bseBlendType_t blend ) {
-	for ( int i = 0; i < surfaces.Num(); i++ ) {
-		if ( surfaces[i].blend == blend && !surfaces[i].materialName.Icmp( materialName ) ) return surfaces[i];
+static bool SameName( const char *a, const char *b ) {
+	return a == b || !idStr::Icmp( a, b );
+}
+
+static bseSurfaceBuilder_t &SurfaceForMaterial( bseSurfaceBuilders_t &builders,
+		const char *materialName, bseBlendType_t blend ) {
+	for ( size_t i = 0; i < builders.num; i++ ) {
+		bseSurfaceBuilder_t &surface = builders.surfaces[i];
+		if ( surface.blend == blend && SameName( surface.materialName, materialName ) ) return surface;
 	}
-	bseSurfaceBuilder_t &surface = surfaces.Alloc();
+	if ( builders.num == builders.surfaces.size() ) builders.surfaces.emplace_back();
+	bseSurfaceBuilder_t &surface = builders.surfaces[builders.num++];
 	surface.materialName = materialName;
 	surface.blend = blend;
+	surface.verts.clear();
+	surface.indexes.clear();
 	return surface;
 }
 
@@ -76,8 +93,8 @@ static void SetVertex( idDrawVert &vert, const idVec3 &position, float s, float 
 
 static void AppendQuad( bseSurfaceBuilder_t &surface, const idVec3 positions[4], const idVec4 &color,
 		float s0, float s1, float t0 = 0.0f, float t1 = 1.0f ) {
-	const int firstVert = surface.verts.Num();
-	surface.verts.SetNum( firstVert + 4 );
+	const int firstVert = static_cast<int>( surface.verts.size() );
+	surface.verts.resize( firstVert + 4 );
 	idVec3 tangent0 = positions[0] - positions[1];
 	idVec3 tangent1 = positions[0] - positions[3];
 	if ( tangent0.Normalize() == 0.0f ) tangent0.Set( 0.0f, 1.0f, 0.0f );
@@ -89,8 +106,8 @@ static void AppendQuad( bseSurfaceBuilder_t &surface, const idVec3 positions[4],
 	SetVertex( surface.verts[firstVert + 1], positions[1], s1, t0, color, normal, tangent0, tangent1 );
 	SetVertex( surface.verts[firstVert + 2], positions[2], s1, t1, color, normal, tangent0, tangent1 );
 	SetVertex( surface.verts[firstVert + 3], positions[3], s0, t1, color, normal, tangent0, tangent1 );
-	const int firstIndex = surface.indexes.Num();
-	surface.indexes.SetNum( firstIndex + 6 );
+	const int firstIndex = static_cast<int>( surface.indexes.size() );
+	surface.indexes.resize( firstIndex + 6 );
 	surface.indexes[firstIndex + 0] = firstVert + 0;
 	surface.indexes[firstIndex + 1] = firstVert + 1;
 	surface.indexes[firstIndex + 2] = firstVert + 3;
@@ -181,8 +198,8 @@ static void AppendLinkedStrip( bseSurfaceBuilder_t &surface,
 		normal.Cross( direction, widthDirection );
 		if ( normal.Normalize() == 0.0f ) normal.Set( 0.0f, 0.0f, 1.0f );
 
-		const int firstVert = surface.verts.Num();
-		surface.verts.SetNum( firstVert + 2 );
+		const int firstVert = static_cast<int>( surface.verts.size() );
+		surface.verts.resize( firstVert + 2 );
 		const float fraction = chain.Num() > 1 ? static_cast<float>( i ) / ( chain.Num() - 1 ) : 0.0f;
 		const float s = fraction * particle.tiling;
 		SetVertex( surface.verts[firstVert + 0], particle.position - width, s, 0.0f,
@@ -191,8 +208,8 @@ static void AppendLinkedStrip( bseSurfaceBuilder_t &surface,
 			particle.color, normal, direction, widthDirection );
 
 		if ( previousFirstVert >= 0 ) {
-			const int firstIndex = surface.indexes.Num();
-			surface.indexes.SetNum( firstIndex + 6 );
+			const int firstIndex = static_cast<int>( surface.indexes.size() );
+			surface.indexes.resize( firstIndex + 6 );
 			surface.indexes[firstIndex + 0] = previousFirstVert + 0;
 			surface.indexes[firstIndex + 1] = previousFirstVert + 1;
 			surface.indexes[firstIndex + 2] = firstVert + 0;
@@ -204,7 +221,7 @@ static void AppendLinkedStrip( bseSurfaceBuilder_t &surface,
 	}
 }
 
-static void AppendModel( idList<bseSurfaceBuilder_t> &surfaces, const rvBSEParticle &particle ) {
+static void AppendModel( bseSurfaceBuilders_t &builders, const rvBSEParticle &particle ) {
 	idRenderModel *model = renderModelManager->FindModel( particle.modelName );
 	if ( model == NULL || model->IsDefaultModel() || model->IsDynamicModel() != DM_STATIC ) return;
 	const idAngles angles( particle.angles.x * 360.0f, particle.angles.y * 360.0f, particle.angles.z * 360.0f );
@@ -213,11 +230,11 @@ static void AppendModel( idList<bseSurfaceBuilder_t> &surfaces, const rvBSEParti
 		const modelSurface_t *sourceSurface = model->Surface( surfaceIndex );
 		if ( sourceSurface == NULL || sourceSurface->geometry == NULL || sourceSurface->geometry->numVerts == 0 ) continue;
 		const char *materialName = sourceSurface->material != NULL ? sourceSurface->material->GetName() : "_default";
-		bseSurfaceBuilder_t &surface = SurfaceForMaterial( surfaces, materialName,
+		bseSurfaceBuilder_t &surface = SurfaceForMaterial( builders, materialName,
 			SurfaceBlendForParticle( particle ) );
-		const int firstVert = surface.verts.Num();
+		const int firstVert = static_cast<int>( surface.verts.size() );
 		const srfTriangles_t *source = sourceSurface->geometry;
-		surface.verts.SetNum( firstVert + source->numVerts );
+		surface.verts.resize( firstVert + source->numVerts );
 		for ( int vertIndex = 0; vertIndex < source->numVerts; vertIndex++ ) {
 			idDrawVert &dest = surface.verts[firstVert + vertIndex];
 			dest = source->verts[vertIndex];
@@ -233,8 +250,8 @@ static void AppendModel( idList<bseSurfaceBuilder_t> &surfaces, const rvBSEParti
 			dest.color[2] = ColorByte( source->verts[vertIndex].color[2] * ( 1.0f / 255.0f ) * particle.color.z );
 			dest.color[3] = ColorByte( source->verts[vertIndex].color[3] * ( 1.0f / 255.0f ) * particle.color.w );
 		}
-		const int firstIndex = surface.indexes.Num();
-		surface.indexes.SetNum( firstIndex + source->numIndexes );
+		const int firstIndex = static_cast<int>( surface.indexes.size() );
+		surface.indexes.resize( firstIndex + source->numIndexes );
 		for ( int index = 0; index < source->numIndexes; index++ ) surface.indexes[firstIndex + index] = firstVert + source->indexes[index];
 	}
 }
@@ -255,7 +272,7 @@ void BSE_CreateTrail( const rvBSEParticle &particle, idList<rvBSEParticle> &outp
 		trail.length = trailDelta;
 		trail.size *= particle.trailScale * Max( 0.05f, 1.0f - fraction0 );
 		trail.color.w *= 1.0f - fraction1;
-		trail.materialName = particle.trailMaterialName.IsEmpty() ? particle.materialName : particle.trailMaterialName;
+		trail.materialName = particle.trailMaterialName[0] == '\0' ? particle.materialName : particle.trailMaterialName;
 		trail.textureS0 = fraction0 * particle.tiling;
 		trail.textureS1 = fraction1 * particle.tiling;
 		trail.useEndOrigin = false;
@@ -266,6 +283,12 @@ void BSE_CreateTrail( const rvBSEParticle &particle, idList<rvBSEParticle> &outp
 }
 
 void BSE_SortParticles( const rvBSEOwner &owner, idList<rvBSEParticle> &particles ) {
+	struct sortedParticle_t {
+		float distance;
+		int index;
+	};
+	static std::vector<sortedParticle_t> order;
+	static std::vector<rvBSEParticle> unsorted;
 	// ETQW's depth sort and inverse-order flags are segment-local.  Keep that
 	// locality so sorting one translucent stage cannot reorder unrelated stages.
 	for ( int first = 0; first < particles.Num(); ) {
@@ -277,37 +300,68 @@ void BSE_SortParticles( const rvBSEOwner &owner, idList<rvBSEParticle> &particle
 		const bool depthSort = particles[first].depthSort;
 		const bool inverse = particles[first].inverseDrawOrder;
 		if ( depthSort || inverse ) {
-			for ( int i = first + 1; i < last; i++ ) {
-				rvBSEParticle key = particles[i];
-				const float keyDistance = ( key.position - owner.viewOrigin ).LengthSqr();
-				int j = i - 1;
-				while ( j >= first ) {
-					const float previousDistance = ( particles[j].position - owner.viewOrigin ).LengthSqr();
-					bool move;
-					if ( depthSort ) {
-						move = previousDistance < keyDistance;
-						if ( inverse ) move = !move;
-					} else {
-						move = inverse;
-					}
-					if ( !move ) break;
-					particles[j + 1] = particles[j];
-					j--;
-				}
-				particles[j + 1] = key;
+			// an inverse order also reverses particles at the same distance
+			order.clear();
+			for ( int i = first; i < last; i++ ) {
+				order.push_back( { ( particles[i].position - owner.viewOrigin ).LengthSqr(), i } );
+			}
+			if ( inverse ) {
+				std::reverse( order.begin(), order.end() );
+			}
+			if ( depthSort ) {
+				std::stable_sort( order.begin(), order.end(), [inverse]( const sortedParticle_t &a, const sortedParticle_t &b ) {
+					return inverse ? a.distance < b.distance : a.distance > b.distance;
+				} );
+			}
+			unsorted.assign( particles.Begin() + first, particles.Begin() + last );
+			for ( int i = first; i < last; i++ ) {
+				particles[i] = unsorted[order[i - first].index - first];
 			}
 		}
 		first = last;
 	}
 }
 
+bool BSE_ParticleBounds( const idList<rvBSEParticle> &particles, const rvBSEOwner &owner, idBounds &bounds ) {
+	bounds.Clear();
+	for ( int i = 0; i < particles.Num(); i++ ) {
+		const rvBSEParticle &particle = particles[i];
+		if ( particle.color.w <= 0.0f || particle.size.x <= 0.0f ) continue;
+		float radius;
+		switch ( particle.type ) {
+			case PTYPE_SPRITE:
+			case PTYPE_ORIENTED:
+				// more than to a corner, as the view's axes are not at right angles in a
+				// space that is stretched
+				radius = 1.5f * ( particle.size.x + particle.size.y );
+				break;
+			case PTYPE_LINE:
+			case PTYPE_LINKED:
+			case PTYPE_ORIENTEDLINKED:
+				radius = Max( 0.01f, particle.size.x );
+				break;
+			case PTYPE_MODEL:
+				return false;
+			default:
+				continue;	// no geometry
+		}
+		idBounds box( particle.position );
+		if ( particle.type == PTYPE_LINE ) {
+			box.AddPoint( particle.useEndOrigin && owner.hasEndOrigin ? owner.endOrigin : particle.position + particle.length );
+		}
+		box.ExpandSelf( radius );
+		bounds.AddBounds( box );
+	}
+	return true;
+}
+
 void BSE_BuildRenderModel( idRenderModel *snapshot, const char *snapshotName,
 		const idList<rvBSEParticle> &particles, const rvBSEOwner &owner,
 		const idVec3 &localViewOrigin, const idVec3 &viewRight, const idVec3 &viewUp ) {
-	idList<bseSurfaceBuilder_t> builders;
-	idList<byte> consumed;
-	consumed.SetNum( particles.Num() );
-	if ( consumed.Num() > 0 ) memset( consumed.Begin(), 0, consumed.Num() * sizeof( consumed[0] ) );
+	static bseSurfaceBuilders_t builders;
+	static std::vector<byte> consumed;
+	builders.num = 0;
+	consumed.assign( particles.Num(), 0 );
 	for ( int i = 0; i < particles.Num(); i++ ) {
 		if ( consumed[i] ) continue;
 		const rvBSEParticle &particle = particles[i];
@@ -318,14 +372,14 @@ void BSE_BuildRenderModel( idRenderModel *snapshot, const char *snapshotName,
 		}
 		const bseBlendType_t blend = SurfaceBlendForParticle( particle );
 		bseSurfaceBuilder_t &surface = SurfaceForMaterial( builders,
-			particle.materialName.IsEmpty() ? idStr( "_default" ) : particle.materialName, blend );
+			particle.materialName[0] == '\0' ? "_default" : particle.materialName, blend );
 		if ( particle.type == PTYPE_LINKED || particle.type == PTYPE_ORIENTEDLINKED ) {
 			idList<const rvBSEParticle *> chain;
 			for ( int j = i; j < particles.Num(); j++ ) {
 				const rvBSEParticle &candidate = particles[j];
 				if ( candidate.type != particle.type || candidate.segmentIndex != particle.segmentIndex ||
 					candidate.particleTemplate != particle.particleTemplate ||
-					candidate.materialName.Icmp( particle.materialName ) ) continue;
+					!SameName( candidate.materialName, particle.materialName ) ) continue;
 				consumed[j] = 1;
 				if ( candidate.color.w > 0.0f && candidate.size.x > 0.0f ) chain.Append( &candidate );
 			}
@@ -346,27 +400,29 @@ void BSE_BuildRenderModel( idRenderModel *snapshot, const char *snapshotName,
 	}
 
 	snapshot->InitEmpty( snapshotName );
-	for ( int i = 0; i < builders.Num(); i++ ) {
-		const bseSurfaceBuilder_t &builder = builders[i];
-		if ( builder.verts.Num() == 0 || builder.indexes.Num() == 0 ) continue;
-		srfTriangles_t *tri = snapshot->AllocSurfaceTriangles( builder.verts.Num(), builder.indexes.Num() );
+	for ( size_t i = 0; i < builders.num; i++ ) {
+		const bseSurfaceBuilder_t &builder = builders.surfaces[i];
+		if ( builder.verts.empty() || builder.indexes.empty() ) continue;
+		const int numVerts = static_cast<int>( builder.verts.size() );
+		const int numIndexes = static_cast<int>( builder.indexes.size() );
+		srfTriangles_t *tri = snapshot->AllocSurfaceTriangles( numVerts, numIndexes );
 		if ( tri == NULL ) continue;
 		// BSE snapshots are rebuilt every frame.  Vulkan must stream these through
 		// the persistent frame vertex cache; treating them as static geometry
 		// creates two device allocations per material and retires them two frames
 		// later, which turns weapon effects into large vkFreeMemory hitches.
 		tri->streamVertexCache = true;
-		memcpy( tri->verts, builder.verts.Begin(), builder.verts.Num() * sizeof( idDrawVert ) );
-		memcpy( tri->indexes, builder.indexes.Begin(), builder.indexes.Num() * sizeof( glIndex_t ) );
-		tri->numVerts = builder.verts.Num();
-		tri->numIndexes = builder.indexes.Num();
+		memcpy( tri->verts, builder.verts.data(), numVerts * sizeof( idDrawVert ) );
+		memcpy( tri->indexes, builder.indexes.data(), numIndexes * sizeof( glIndex_t ) );
+		tri->numVerts = numVerts;
+		tri->numIndexes = numIndexes;
 		tri->tangentsCalculated = true;
 		tri->facePlanesCalculated = false;
 		tri->bounds.Clear();
 		for ( int vertIndex = 0; vertIndex < tri->numVerts; vertIndex++ ) tri->bounds.AddPoint( tri->verts[vertIndex].xyz );
 		modelSurface_t modelSurface;
-		modelSurface.id = i;
-		modelSurface.material = declHolder.FindMaterial( builder.materialName.IsEmpty() ? "_default" : builder.materialName.c_str(), true );
+		modelSurface.id = static_cast<int>( i );
+		modelSurface.material = declHolder.FindMaterial( builder.materialName[0] == '\0' ? "_default" : builder.materialName, true );
 		modelSurface.geometry = tri;
 		snapshot->AddSurface( modelSurface );
 	}

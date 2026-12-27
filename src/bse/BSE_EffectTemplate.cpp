@@ -35,6 +35,7 @@ bseEffectTemplate::bseEffectTemplate() {
 	maxDuration = 0.0f;
 	bounds.Zero();
 	bounds.ExpandSelf( size );
+	reach.epoch = -1;
 }
 
 bseEffectTemplate::~bseEffectTemplate() {
@@ -57,6 +58,7 @@ void bseEffectTemplate::FreeData() {
 	maxDuration = 0.0f;
 	bounds.Zero();
 	bounds.ExpandSelf( size );
+	reach.epoch = -1;
 }
 
 // The effect decl (src/decllib/declEffect.cpp) opens the text or binary source and

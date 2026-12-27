@@ -77,7 +77,9 @@ def main() -> int:
             failures.append(what)
 
     gfx = VulkanClient(client, data, args.port, map_name="valley", log_path=log,
-                       cvars={"si_rules": "sdGameRulesObjective", "r_vkValidation": "0", "net_allowCheats": "1"})
+                       cvars={"si_rules": "sdGameRulesObjective", "r_vkValidation": "0", "net_allowCheats": "1",
+                              # wherever the spawn looks (#503)
+                              "r_cullEffects": "0"})
     gfx.name = "VulkanClient"
     gfx.slot = 0
     try:

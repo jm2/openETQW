@@ -1659,9 +1659,19 @@ void idAsyncServer::ProcessConnectMessage( const netadr_t from, const idBitMsg& 
 		}
 	}
 
-	const int numClients = GetNumClients() - ( existingSlot >= 0 && clients[ existingSlot ].clientState >= SCS_CONNECTED ? 1 : 0 );
+	// numClients must follow the game API contract: humans only; bots are passed
+	// separately so ServerAllowClient can make room by kicking one (see
+	// idGameLocal::ServerAllowClient). Counting bots as humans makes the game
+	// reject joins with ALLOWFAIL_SERVERFULL before its bot-kick branch runs.
+	int numBots = 0;
+	for ( int i = 0; i < MAX_ASYNC_CLIENTS; ++i ) {
+		if ( clients[ i ].isBot && clients[ i ].clientState >= SCS_CONNECTED ) {
+			++numBots;
+		}
+	}
+	const int numClients = GetNumClients() - numBots - ( existingSlot >= 0 && clients[ existingSlot ].clientState >= SCS_CONNECTED ? 1 : 0 );
 	allowFailureReason_t reason = ALLOWFAIL_UNKNOWN;
-	allowReply_t reply = ( resendResponse || game == NULL ) ? ALLOW_YES : game->ServerAllowClient( numClients, 0, netAddr, netClientId, guid, password, reason );
+	allowReply_t reply = ( resendResponse || game == NULL ) ? ALLOW_YES : game->ServerAllowClient( numClients, numBots, netAddr, netClientId, guid, password, reason );
 	if ( reply != ALLOW_YES ) {
 		const char* reasonStr = "Connection rejected";
 		switch ( reason ) {

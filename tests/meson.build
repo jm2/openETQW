@@ -134,6 +134,23 @@ md5_deferred_mesh_test = executable(
 )
 test('md5-deferred-mesh', md5_deferred_mesh_test, suite: 'unit', timeout: 30)
 
+# 5a1e. what a view sees through the map's portals (#483)
+portal_flood_test = executable(
+  'openetqw-portal-flood-test',
+  files('PortalFloodTest.cpp'),
+  include_directories: include_directories('../src/renderer'),
+  install: false,
+)
+test('portal-flood', portal_flood_test, suite: 'unit', timeout: 30)
+# 5a1d. how far down the sun's shadow volumes have to reach (#475)
+shadow_cut_test = executable(
+  'openetqw-shadow-cut-test',
+  files('ShadowCutTest.cpp'),
+  include_directories: include_directories('../src/renderer'),
+  install: false,
+)
+test('shadow-cut', shadow_cut_test, suite: 'unit', timeout: 30)
+
 # 5a1c. sound fades refuse a non-finite target or length (#458), which the mixer would
 #       turn into a NaN volume (#453)
 sound_fade_arguments_test = executable(
@@ -658,6 +675,22 @@ if build_engine
     timeout: 600,
     is_parallel: false,
   )
+  # a map that failed to load, put right and loaded again, gets a whole level load (#509)
+  test(
+    'map-load-error',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_map_load_error.py',
+      '--client-binary', campaign_client,
+      '--port', '29850',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'map-load-error',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 600,
+    is_parallel: false,
+  )
   # game #51: a GUI owned by a HUD module is freed by MapShutdown while its
   # Load is still on the stack; the catch must not read through the freed this
   test(
@@ -784,6 +817,23 @@ if build_dedicated
     args: [
       meson.project_source_root() / 'tests' / 'test_protocol_clean_break.py',
       '--ded-binary', all_stock_maps_ded,
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['integration'],
+    protocol: 'exitcode',
+    timeout: 300,
+    is_parallel: false,
+  )
+  # a human joins a server that bots fill, and a bot leaves to make room; a
+  # wrong password costs no bot (#466)
+  test(
+    'bot-full-server-join',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_bot_full_server_join.py',
+      '--ded-binary', all_stock_maps_ded,
+      '--port', '29961',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'bot-full-server-join',
     ],
     workdir: meson.project_source_root(),
     suite: ['integration'],
@@ -1322,7 +1372,41 @@ if build_engine and build_dedicated
     )
   endforeach
 
-  # vid_restart switches the game window to and from fullscreen (#365; Alt+Enter)
+  # ground cover costs only what is in view, and only when it changes
+  test(
+    'stuff-vertex-cache',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_stuff_vertex_cache.py',
+      '--client-binary', campaign_client,
+      '--port', '29948',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'stuff-vertex-cache',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 360,
+    is_parallel: false,
+  )
+
+  # the sun's stencil shadows show, and fall away from the sun (#477)
+  test(
+    'sun-shadows',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_sun_shadows.py',
+      '--client-binary', campaign_client,
+      '--port', '29921',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'sun-shadows',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 600,
+    is_parallel: false,
+  )
+
+  # vid_restart switches the game window to and from fullscreen (#365; Alt+Enter) and applies r_mode (#456)
   test(
     'vid-restart',
     py,
@@ -1547,6 +1631,23 @@ if build_engine and build_dedicated
     is_parallel: false,
   )
 
+  # At r_aspectRatio 1 the GUI fits the screen (#456)
+  test(
+    'gui-aspect',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_gui_aspect.py',
+      '--client-binary', campaign_client,
+      '--port', '29918',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'gui-aspect',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
+    is_parallel: false,
+  )
+
   # Vulkan MSAA: r_multiSamples runs at the device's highest count up to the
   # request and smooths the world's edges (#423)
   test(
@@ -1557,6 +1658,41 @@ if build_engine and build_dedicated
       '--client-binary', campaign_client,
       '--port', '29903',
       '--log-dir', meson.project_build_root() / 'meson-logs' / 'vulkan-msaa',
+    ],
+    env: client_test_env,
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 600,
+    is_parallel: false,
+  )
+
+  # trees do not vanish when the player turns (#489)
+  test(
+    'tree-culling',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_tree_culling.py',
+      '--client-binary', campaign_client,
+      '--port', '29951',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'tree-culling',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 360,
+    is_parallel: false,
+  )
+
+  # The sun's shadow volumes end below everything lit in them, with the same picture (#475)
+  test(
+    'shadow-cut-picture',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_shadow_cut.py',
+      '--client-binary', campaign_client,
+      '--port', '29912',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'shadow-cut-picture',
     ],
     env: client_test_env,
     workdir: meson.project_source_root(),
@@ -1914,6 +2050,67 @@ if build_engine
     suite: ['client', 'integration'],
     protocol: 'exitcode',
     timeout: 420,
+    is_parallel: false,
+  )
+endif
+
+# 12g. Culling by the map's portals (#483) hides something, and nothing that can be seen
+if build_engine
+  test(
+    'portal-picture',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_portal_picture.py',
+      '--client-binary', campaign_client,
+      '--port', '29909',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'portal-picture',
+    ],
+    env: client_test_env,
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
+    is_parallel: false,
+  )
+endif
+
+# 12g2. The terrain drawn in one draw and lit by scaling (#475) looks as it did
+if build_engine
+  test(
+    'terrain-picture',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_terrain_picture.py',
+      '--client-binary', campaign_client,
+      '--port', '29922',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'terrain-picture',
+    ],
+    env: client_test_env,
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
+    is_parallel: false,
+  )
+endif
+
+# 12h. The sun's shadows of the world and static entities come from the map (#485), and are
+#      the ones built from their casters
+if build_engine
+  test(
+    'baked-shadows',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_baked_shadows.py',
+      '--client-binary', campaign_client,
+      '--port', '29907',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'baked-shadows',
+    ],
+    env: client_test_env,
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 400,
     is_parallel: false,
   )
 endif

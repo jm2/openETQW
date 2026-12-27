@@ -37,13 +37,6 @@ bseSimulation::bseSimulation() {
 void bseSimulation::Init( const bseEffectTemplate *newEffect ) {
 	effect = newEffect;
 	seedBase = effect != NULL ? idStr::IHash( effect->GetName() ) : 0;
-	segments.Clear();
-	if ( effect != NULL ) {
-		segments.SetNum( effect->GetNumSegmentTemplates() );
-		for ( int i = 0; i < segments.Num(); i++ ) {
-			segments[i].Init( effect->GetSegmentTemplate( i ), i, seedBase );
-		}
-	}
 }
 
 void bseSimulation::Service( const rvBSEOwner &owner, idList<rvBSEParticle> &particles ) {
@@ -64,7 +57,9 @@ void bseSimulation::ServiceInternal( const rvBSEOwner &owner, idList<rvBSEPartic
 			continue;
 		}
 		if ( segmentTemplate.type != SEG_EFFECT ) {
-			segments[i].Service( owner, particles, maxEffectParticles, stats );
+			bseSegment segment;
+			segment.Init( &segmentTemplate, i, seedBase );
+			segment.Service( owner, particles, maxEffectParticles, stats );
 			continue;
 		}
 		if ( stats != NULL ) stats->segmentsServiced++;
@@ -74,12 +69,7 @@ void bseSimulation::ServiceInternal( const rvBSEOwner &owner, idList<rvBSEPartic
 			( segmentTemplate.startTime.y - segmentTemplate.startTime.x );
 		if ( owner.time < segmentStart ) continue;
 
-		const idStr &spawnName = segmentTemplate.spawnEffects[random.RandomInt( segmentTemplate.spawnEffects.Num() )];
-		idStr declName = spawnName;
-		declName.StripFileExtension();
-		const qhandle_t effectType = declManager->GetDeclTypeHandle( declEffectsIdentifier );
-		const bseEffectTemplate *nestedDecl = BSE_EffectTemplateForDecl( BSE_EffectDeclOf(
-			declManager->FindType( effectType, declName, false ) ) );
+		const bseEffectTemplate *nestedDecl = segmentTemplate.SpawnEffect( random.RandomInt( segmentTemplate.spawnEffects.Num() ) );
 		if ( nestedDecl == NULL || nestedDecl == effect ) continue;
 
 		rvBSEOwner nestedOwner = owner;

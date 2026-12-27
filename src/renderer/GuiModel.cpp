@@ -11,6 +11,7 @@
 #include "GuiModel.h"
 #include "GuiFont.h"
 #include "GuiClip.h"
+#include "GuiScreen.h"
 #include "GuiStageColor.h"
 #include "DeviceContext.h"
 #include "Material.h"
@@ -577,7 +578,7 @@ void sdGuiModel::SubmitFrame( int windowWidth, int windowHeight ) {
 	glMatrixMode( GL_PROJECTION );
 	glPushMatrix();
 	glLoadIdentity();
-	glOrtho( 0.0, 640.0, 480.0, 0.0, -1.0, 1.0 );
+	glOrtho( 0.0, GuiScreenWidth(), SCREEN_HEIGHT, 0.0, -1.0, 1.0 );
 	glMatrixMode( GL_MODELVIEW );
 	glPushMatrix();
 	glLoadIdentity();
@@ -840,6 +841,7 @@ void sdGuiModel::SubmitFrame( int windowWidth, int windowHeight ) {
 void sdGuiModel::SubmitFrameVulkan() {
 	// laid out and uploaded before any draw of this frame uses an atlas
 	BuildTextQuads();
+	const float xToClip = 2.0f / GuiScreenWidth();
 	idList< float > evaluated;
 	idList< sdVulkanToolVertex > batchedVertices;
 	batchedVertices.SetGranularity( 1024 );
@@ -980,7 +982,7 @@ void sdGuiModel::SubmitFrameVulkan() {
 					for ( int corner = 0; corner < 3; ++corner ) {
 						const sdVulkanGuiVertex& source = vertices[ fanIndexes[ corner ] ];
 						sdVulkanToolVertex vertex;
-						vertex.x = source.x * ( 2.0f / 640.0f ) - 1.0f;
+						vertex.x = source.x * xToClip - 1.0f;
 						vertex.y = 1.0f - source.y * ( 2.0f / 480.0f );
 						vertex.z = 0.0f;
 						vertex.w = 1.0f;
@@ -1006,8 +1008,8 @@ void sdGuiModel::SubmitFrameVulkan() {
 			const guiTextQuad_t& quad = textQuads[ i ];
 			selectBatchImage( quad.image );
 			const byte* rgba = reinterpret_cast< const byte* >( &quad.color );
-			const float left = quad.x0 * ( 2.0f / 640.0f ) - 1.0f;
-			const float right = quad.x1 * ( 2.0f / 640.0f ) - 1.0f;
+			const float left = quad.x0 * xToClip - 1.0f;
+			const float right = quad.x1 * xToClip - 1.0f;
 			const float top = 1.0f - quad.y0 * ( 2.0f / 480.0f );
 			const float bottom = 1.0f - quad.y1 * ( 2.0f / 480.0f );
 			const float positions[ 4 ][ 4 ] = {

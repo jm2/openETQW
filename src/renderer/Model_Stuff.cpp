@@ -18,7 +18,7 @@
 
 idCVar r_useQuadTree(
 	"r_useQuadTree", "1", CVAR_RENDERER | CVAR_BOOL,
-	"Use the spatial hierarchy for stuff models\n"
+	"no effect: each batch of stuff is culled to the view as any surface is\n"
 );
 
 idCVar r_stuffFadeStart(
@@ -63,12 +63,13 @@ idCVar r_stuffUpdateDistance(
 
 idCVar r_stuffUpdateAngle(
 	"r_stuffUpdateAngle", "10", CVAR_RENDERER | CVAR_FLOAT,
-	"Camera needs to rotate more than X degrees for stuff models to update\n"
+	"no effect: the stuff around the camera is built in every direction\n"
 );
 
 namespace {
 
 const int STUFF_FILE_VERSION = 2;
+const float STUFF_WIND_MARGIN = 16.0f;	// OpenGL's grass programs sway the vertexes
 const int STUFF_INSTANCE_DISK_BYTES = sizeof( idVec3 ) * 3;
 const int STUFF_MAX_TYPES = 1024;
 const int STUFF_MAX_INSTANCES = 1 << 24;
@@ -112,13 +113,11 @@ struct stuffSurface_t {
 struct stuffSnapshot_t {
 	stuffSnapshot_t() : entity( NULL ), model( NULL ), valid( false ), fadeStart( -1.0f ), fadeEnd( -1.0f ) {
 		viewOrigin.Zero();
-		viewForward.Zero();
 	}
 
 	const renderEntity_t* entity;
 	idRenderModel* model;
 	idVec3 viewOrigin;
-	idVec3 viewForward;
 	bool valid;
 	float fadeStart;
 	float fadeEnd;
@@ -371,13 +370,7 @@ bool SnapshotNeedsUpdate( const stuffSnapshot_t* snapshot, const viewDef_s* view
 	}
 
 	const float updateDistance = Max( 0.0f, r_stuffUpdateDistance.GetFloat() );
-	if ( ( snapshot->viewOrigin - view->renderView.vieworg ).LengthSqr() > updateDistance * updateDistance ) {
-		return true;
-	}
-
-	const float updateAngle = idMath::ClampFloat( 0.0f, 180.0f, r_stuffUpdateAngle.GetFloat() );
-	const float minDot = idMath::Cos( updateAngle * idMath::M_DEG2RAD );
-	return idMath::Fabs( snapshot->viewForward * view->renderView.viewaxis[ 0 ] ) < minDot;
+	return ( snapshot->viewOrigin - view->renderView.vieworg ).LengthSqr() > updateDistance * updateDistance;
 }
 
 stuffBuildGroup_t* FindBuildGroup( idList< stuffBuildGroup_t* >& groups, const idMaterial* material,
@@ -417,7 +410,7 @@ void AppendInstanceSurface( stuffBuildGroup_t* group, const srfTriangles_t* sour
 		vertex.color[ 1 ] = instance.rgb[ 1 ];
 		vertex.color[ 2 ] = instance.rgb[ 2 ];
 		vertex.color[ 3 ] = source->verts[ i ].color[ 3 ];
-		group->bounds += vertex.xyz;
+		group->bounds.AddPoint( vertex.xyz );
 		group->verts.Append( vertex );
 	}
 
@@ -439,7 +432,6 @@ idRenderModel* BuildSnapshot( stuffModelData_t* data, stuffSnapshot_t* snapshot,
 	snapshot->model = renderModelManager->AllocModel();
 	snapshot->model->InitEmpty( va( "<stuff-snapshot:%s>", data->source->Name() ) );
 	snapshot->viewOrigin = view->renderView.vieworg;
-	snapshot->viewForward = view->renderView.viewaxis[ 0 ];
 	snapshot->fadeEnd = r_stuffFadeEnd.GetFloat();
 	snapshot->fadeStart = r_stuffFadeStart.GetFloat();
 	snapshot->valid = true;
@@ -508,16 +500,8 @@ idRenderModel* BuildSnapshot( stuffModelData_t* data, stuffSnapshot_t* snapshot,
 		if ( group->verts.Num() == 0 || group->indexes.Num() == 0 ) {
 			continue;
 		}
-		// Cull the 1024-unit material batches, not every rotated blade/model.
-		// The per-instance transformed-box test was rejecting every nearby Valley
-		// instance at several valid camera orientations.  Batching first also matches
-		// the purpose of the retail stuff quadtree and leaves a final surface-bounds
-		// cull in R_AddAmbientDrawsurfs.
-		if ( r_useQuadTree.GetBool() &&
-			R_CullLocalBoxToViewdef( group->bounds, entity->axis, entity->origin, view ) ) {
-			continue;
-		}
-
+		// Not culled here: the snapshot is drawn until the camera moves, whichever way it
+		// turns, and R_AddAmbientDrawsurfs culls each 1024-unit batch to the view.
 		srfTriangles_t* triangles = snapshot->model->AllocSurfaceTriangles( group->verts.Num(), group->indexes.Num() );
 		if ( triangles == NULL ) {
 			continue;
@@ -525,14 +509,15 @@ idRenderModel* BuildSnapshot( stuffModelData_t* data, stuffSnapshot_t* snapshot,
 		memcpy( triangles->verts, group->verts.Begin(), group->verts.Num() * sizeof( idDrawVert ) );
 		memcpy( triangles->indexes, group->indexes.Begin(), group->indexes.Num() * sizeof( glIndex_t ) );
 		triangles->bounds = group->bounds;
+		triangles->bounds.ExpandSelf( STUFF_WIND_MARGIN );
 		triangles->tangentsCalculated = true;
 		triangles->generateNormals = false;
 		triangles->params[ TRIPARM_DISTANCESCALE ] = group->distanceScale;
-		// A snapshot is rebuilt every r_stuffUpdateAngle degrees of turning and
-		// r_stuffUpdateDistance units of movement.  Under Vulkan, stream its few
-		// hundred KB through the frame arena like other regenerated geometry:
-		// static caches gave each rebuild ~70 buffers with their own device
-		// memory, and allocating them stalled the rebuild frame (valley, RADV).
+		// A snapshot is rebuilt every r_stuffUpdateDistance units of movement, often at
+		// the same addresses, so nothing may cache shadows, interactions or
+		// acceleration structures of it.
+		// The vertexes themselves are not streamed (R_CommitAmbientDrawsurf): that
+		// copied 2 MB a frame on valley, which the GPU then read across the bus.
 		triangles->streamVertexCache = true;
 
 		modelSurface_t modelSurface;
@@ -540,7 +525,7 @@ idRenderModel* BuildSnapshot( stuffModelData_t* data, stuffSnapshot_t* snapshot,
 		modelSurface.material = group->material;
 		modelSurface.geometry = triangles;
 		snapshot->model->AddSurface( modelSurface );
-		snapshotBounds += group->bounds;
+		snapshotBounds += triangles->bounds;
 	}
 
 	groups.DeleteContents( true );
@@ -551,7 +536,7 @@ idRenderModel* BuildSnapshot( stuffModelData_t* data, stuffSnapshot_t* snapshot,
 	snapshot->model->SetBounds( snapshotBounds );
 	snapshot->model->FinishSurfaces( false, false, false );
 	if ( r_showStuffCache.GetBool() ) {
-		common->Printf( "stuff: %s built %d visible surfaces\n", data->source->Name(), outputSurface );
+		common->Printf( "stuff: %s built %d surfaces\n", data->source->Name(), outputSurface );
 	}
 	return snapshot->model;
 }

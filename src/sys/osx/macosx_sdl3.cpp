@@ -67,6 +67,43 @@ void Sys_KeepFullscreenComposited( void ) {
 	objc_autoreleasePoolPop( pool );
 }
 
+/*
+====================
+Sys_KeepMouseOnGameWindow
+
+In native (Spaces) fullscreen the hidden title bar is a window of its own. A game
+that starts in fullscreen has its mouse motion sent to that window until the first
+click, and SDL (3.4) drops it, as it lies outside that window's view: the view
+didn't turn until the player clicked (#512). So the title bar ignores the mouse
+while the game has it captured, when the pointer can't reach the title bar anyway.
+macOS makes the window some time after fullscreen starts, so the event pump checks
+it every time.
+====================
+*/
+void Sys_KeepMouseOnGameWindow( void ) {
+	SDL_Window *window = Sys_GetGameSDLWindow();
+	if ( window == NULL || ( SDL_GetWindowFlags( window ) & SDL_WINDOW_FULLSCREEN ) == 0 ) {
+		return;
+	}
+	void *const titleBarClass = objc_getClass( "NSToolbarFullScreenWindow" );
+	if ( titleBarClass == NULL ) {
+		return;
+	}
+	const bool captured = SDL_GetWindowRelativeMouseMode( window );
+	void *const pool = objc_autoreleasePoolPush();	// as above
+	void *const app = ObjcSend< void * >( objc_getClass( "NSApplication" ), "sharedApplication" );
+	void *const windows = ObjcSend< void * >( app, "windows" );
+	const unsigned long count = ObjcSend< unsigned long >( windows, "count" );
+	for ( unsigned long i = 0; i < count; ++i ) {
+		void *const candidate = ObjcSend< void * >( windows, "objectAtIndex:", i );
+		if ( ObjcSend< bool >( candidate, "isKindOfClass:", titleBarClass )
+				&& ObjcSend< bool >( candidate, "ignoresMouseEvents" ) != captured ) {
+			ObjcSend< void >( candidate, "setIgnoresMouseEvents:", captured );
+		}
+	}
+	objc_autoreleasePoolPop( pool );
+}
+
 bool Sys_GetDesktopResolution( int *width, int *height ) {
 	SDL_DisplayID displayID = SDL_GetPrimaryDisplay();
 	if ( displayID == 0 ) {

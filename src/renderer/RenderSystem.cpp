@@ -122,7 +122,8 @@ void idRenderSystemLocal::DrawDemoPics() {}
 
 void idRenderSystemLocal::BeginFrame( int width, int height ) {
 	R_RenderMetricsBeginFrame();
-	if ( vulkanBackend.IsInitialized() && sys3D != NULL ) {
+	if ( sys3D != NULL ) {
+		// the window's size now: the session passes the last frame's
 		const glimpParms_t& parms = sys3D->GetGameWindowParms();
 		width = parms.width;
 		height = parms.height;
@@ -142,6 +143,8 @@ void idRenderSystemLocal::BeginFrame( int width, int height ) {
 		sys3D->MakeCurrent( sys3D->GetGameWindow() ) ) {
 		SetDefaultGLState();
 		glViewport( 0, 0, windowWidth, windowHeight );
+		// a GL scissor starts as the window's first size and does not follow it
+		glScissor( 0, 0, windowWidth, windowHeight );
 		glClearColor( 0.04f, 0.05f, 0.07f, 1.0f );
 		glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT );
 	}

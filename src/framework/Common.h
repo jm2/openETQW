@@ -60,6 +60,8 @@ extern idCVar		com_version;
 
 // the display's native size in pixels, added to the r_mode table when no mode has it (#455)
 void Com_SetNativeVideoMode( int width, int height );
+// the size r_mode asks for (r_customWidth and r_customHeight outside the mode table)
+void Com_GetVideoModeSize( int& width, int& height );
 extern idCVar		com_skipRenderer;
 extern idCVar		com_asyncInput;
 extern idCVar		com_asyncSound;

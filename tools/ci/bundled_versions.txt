@@ -4,11 +4,11 @@
 # last published release: tools/ci/bundled_versions.py --write --release <tag>
 # records them, and the daily Bundled libraries workflow (--check) opens an issue
 # when a pin or upstream moves. Source<TAB>package<TAB>version.
-# Recorded from v0.1.1.
+# Recorded from v0.1.2.
 all	glslang	16.6.0
 appimage	appimagetool	1.9.1
 linux	SDL3	3.4.16
-macos	Mesa	26.2.4
+macos	Mesa	26.3.1
 macos	SDL3	3.4.16
 macos	SPIRV-Tools	1.4.363.0
 macos	Vulkan-Loader	1.4.364

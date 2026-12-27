@@ -92,13 +92,13 @@ void rvBSEManagerClient::BeginFrame() {
 
 void rvBSEManagerClient::ServiceEffect( bseSimulation &effect, const rvBSEOwner &owner,
 		idList<rvBSEParticle> &particles ) {
-	particles.Clear();
+	particles.SetNum( 0, false );	// the caller keeps the memory
 	effect.ServiceInternal( owner, particles, 0, &stats );
 }
 
 void rvBSEManagerClient::PrepareRender( const rvBSEOwner &owner,
 		const idList<rvBSEParticle> &particles, idList<rvBSEParticle> &renderParticles ) {
-	renderParticles.Clear();
+	renderParticles.SetNum( 0, false );
 	for ( int i = 0; i < particles.Num(); i++ ) {
 		const rvBSEParticle &particle = particles[i];
 		if ( particle.type == PTYPE_ELECTRICITY ) {

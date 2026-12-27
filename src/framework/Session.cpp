@@ -478,7 +478,6 @@ void idSessionLocal::ExecuteMapChange( const char* mapName, int startTime, bool 
 		if ( loadingForServer && !idAsyncNetwork::client.IsActive() ) {
 			insideExecuteMapChange = false;
 			mapSpawned = gameLoaded;
-			currentMapName.Clear();	// the level load was not ended: the next load of this map begins one again
 			renderSystem->UnlockThreads();
 			common->Error( "the load of %s was stopped: the client left the server", fullMapName.c_str() );
 		}
@@ -498,6 +497,17 @@ void idSessionLocal::ExecuteMapChange( const char* mapName, int startTime, bool 
 	UnloadMap();
 	const bool newMap = idStr::Icmp( currentMapName.c_str(), fullMapName.c_str() ) != 0;
 	currentMapName = fullMapName;
+	// common->Error throws: a load that fails has not ended its level load, so the
+	// map is forgotten and the next load of it begins one again (#509)
+	struct sdForgetFailedMap {
+		idStr&	name;
+		bool	loaded;
+		~sdForgetFailedMap() {
+			if ( !loaded ) {
+				name.Clear();
+			}
+		}
+	} forgetFailedMap = { currentMapName, false };
 	if ( newMap ) {
 		declManager->BeginLevelLoad();
 		renderSystem->BeginLevelLoad();
@@ -587,6 +597,7 @@ void idSessionLocal::ExecuteMapChange( const char* mapName, int startTime, bool 
 		sw->UnPause();
 	}
 	abandonIfStopped( true );
+	forgetFailedMap.loaded = true;
 	mapSpawned = true;
 	sys->ClearEvents();
 	renderSystem->UnlockThreads();

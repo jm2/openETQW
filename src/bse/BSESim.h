@@ -41,12 +41,16 @@ typedef enum {
 	SEG_COUNT
 } eBSESegment;
 
+class bseEffectTemplate;
+
 class bseSegmentTemplate {
 public:
 					bseSegmentTemplate();
 	void			Init();
 	int				Allocated() const;
 	bool			HasVisualParticle() const;
+	// the effect that spawnEffects[index] names, or NULL
+	const bseEffectTemplate *SpawnEffect( int index ) const;
 
 	idStr			name;
 	int				type;
@@ -75,6 +79,11 @@ public:
 	bool			attenuateEmitter;
 	bool			inverseAttenuateEmitter;
 	bseParticleTemplate particle;
+
+private:
+	// SpawnEffect's, as of a BSE_EffectTemplateEpoch()
+	mutable idList<const bseEffectTemplate *> spawnTemplates;
+	mutable int		spawnEpoch;
 };
 
 class rvDeclEffect;
@@ -90,6 +99,8 @@ int BSE_EffectTemplateEpoch();
 // One parsed effect: the segments of an effect decl. The decl type itself is the
 // SDK's rvDeclEffect (shared with the game module); its Parse fills one of these,
 // which BSE_EffectTemplateForDecl returns (src/decllib/declEffect.cpp).
+struct rvBSEOwner;
+
 class bseEffectTemplate {
 public:
 					bseEffectTemplate();
@@ -111,7 +122,26 @@ public:
 	const bseSegmentTemplate *GetSegmentTemplate( int index ) const { return &segments[index]; }
 	const idList<bseSegmentTemplate> &GetSegments() const { return segments; }
 
+	// The furthest from the effect's origin that anything it draws for this owner can be,
+	// at any time; false if there is no telling.
+	bool			Reach( const rvBSEOwner &owner, float &distance ) const;
+
+	// Loads what it draws with, in case it is first seen later, in the middle of a fight.
+	void			LoadMaterials( int depth = 0 ) const;
+
 private:
+	struct reach_t {
+		bool		known;
+		float		fixed;
+		float		perGravity;		// for each unit of the owner's gravity
+		float		perWind;		// and of its wind
+		bool		fromEndOrigin;	// as far from the owner's end origin
+		int			epoch;			// BSE_EffectTemplateEpoch(), as it includes nested effects
+	};
+
+	const reach_t &	FindReach( int depth ) const;
+	static void		AddSegmentReach( const bseSegmentTemplate &segment, reach_t &reach );
+
 	bool			ParseSegment( idParser &src, int segmentType );
 	bool			ParseParticle( idParser &src, bseParticleTemplate &particle, int particleType );
 	bool			ParseDomainGroup( idParser &src, bseParticleTemplate &particle, int group );
@@ -126,6 +156,7 @@ private:
 	float			maxDuration;
 	idBounds		bounds;
 	idList<bseSegmentTemplate> segments;
+	mutable reach_t	reach;
 };
 
 struct rvBSEOwner {
@@ -171,7 +202,6 @@ private:
 						int depth, rvBSEStats *stats );
 	const bseEffectTemplate *effect;
 	int				seedBase;
-	idList<bseSegment> segments;
 };
 
 class rvBSEManagerClient : public rvBSEManager {
@@ -231,6 +261,10 @@ private:
 };
 
 rvBSEManagerClient &BSE_ClientManager();
+
+// A box around what BSE_BuildRenderModel makes of the particles, or a larger one; false if
+// that is not known.
+bool BSE_ParticleBounds( const idList<rvBSEParticle> &particles, const rvBSEOwner &owner, idBounds &bounds );
 
 class idRenderModel;
 void BSE_BuildRenderModel( idRenderModel *snapshot, const char *snapshotName,

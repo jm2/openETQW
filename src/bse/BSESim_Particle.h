@@ -145,13 +145,14 @@ public:
 
 // Evaluated visual particle consumed by the final Model_prt tessellation
 // bridge.  It contains no renderer-owned types.
+// It lives no longer than the frame, so its names are its template's (or a decl's).
 struct rvBSEParticle {
 	int				type;
 	int				segmentIndex;
 	const bseParticleTemplate *particleTemplate;
-	idStr			materialName;
-	idStr			modelName;
-	idStr			entityDefName;
+	const char *	materialName;
+	const char *	modelName;
+	const char *	entityDefName;
 	idVec3			position;
 	idVec3			velocity;
 	idVec3			length;
@@ -174,7 +175,7 @@ struct rvBSEParticle {
 	float			trailScale;
 	int				trailCount;
 	bseTrailType_t	trailType;
-	idStr			trailMaterialName;
+	const char *	trailMaterialName;
 	bool			useEndOrigin;
 	bool			depthSort;
 	bool			inverseDrawOrder;

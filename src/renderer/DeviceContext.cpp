@@ -707,7 +707,9 @@ float sdDeviceContextLocal::GetAspectRatioCorrection() const {
 		case -1: {
 			const float h = cvarSystem->GetCVarFloat( "r_customAspectRatioH" );
 			const float v = cvarSystem->GetCVarFloat( "r_customAspectRatioV" );
-			return h != 0.0f ? ( 4.0f / 3.0f ) / ( h / Max( v, 0.001f ) ) : 1.0f;
+			// a shape that is no shape (a zero or negative side) is 4:3, not a GUI
+			// thousands of units wide and too small to see
+			return h > 0.0f && v > 0.0f ? ( 4.0f / 3.0f ) / ( h / v ) : 1.0f;
 		}
 		case 1: return 0.75f;
 		case 2: return 0.83333337f;
