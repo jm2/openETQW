@@ -304,3 +304,25 @@ instead.
   `r_dxnNormalMaps` and `r_usePerFragmentSpecular` are always 0.
 - **Confirm the knob took effect,** from a log line or a visible change, before reading a
   result. Several wrong conclusions came from tests whose switch never applied.
+
+## 8. Indoors: the sun and the ambient (#482)
+
+The front end decides both for every back end, from the map's portals (`PortalFlood.h`).
+The maps mark their openings to the outside with `textures/editor/outsideportal`, whose
+portal flags are `outside` and `blockAmbient`.
+
+- **The sun** lights only the areas connected to the atmosphere entity's without crossing
+  an `outside` portal (#486, `SpaceInSun` in `tr_light.cpp`). `r_sunOutsideOnly 0` lets it
+  in everywhere.
+- **The ambient cube map** a space takes comes from its areas
+  (`BackendAmbientCubeMapForArea` and `ForModel`, `RenderWorld.cpp`). The game sets the
+  atmosphere's cube map on the atmosphere entity's area, and each ambient light entity's
+  (`sdAmbientLight`) on its own, and means it for every area reached without crossing a
+  `blockAmbient` portal (`sdAtmosphere::FloodAmbientCubeMap`). Its `AreasAreConnected` is a
+  stub (#317), so the renderer floods each one into its sector itself (`AmbientSectors.h`).
+  An indoor area takes its ambient light's cube map, or none, never the outdoor one.
+  `r_ambientSectors 0` goes back: each area takes what was set on it, else area 0's.
+- **No cube map** is drawn differently by the back ends: OpenGL binds black cubes (no
+  ambient, `SetAmbientCubeMapBindings`), Vulkan raster scales by the flat
+  `r_rayTracingAmbient`. Ray tracing's ambient is that flat term everywhere
+  (`lighting.comp`), indoors too; it reads no cube map.
