@@ -221,6 +221,10 @@ private:
 	int					gameFrame;					// local game frame
 	int					gameTime;					// local game time
 	int					gameTimeResidual;			// left over time from previous frame
+	// per slot, the gameFrame from which a bot may take it: once a game tick has run since its last
+	// client left (Server_SlotPlayerGoneFrame, BotSlot.h), so the game has removed that client's
+	// player; 0 for a slot nobody left on this map (#525)
+	int					slotPlayerGoneFrame[MAX_ASYNC_CLIENTS];
 
 	netadr_t			rconAddress;
 	
