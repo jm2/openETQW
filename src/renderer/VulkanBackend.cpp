@@ -197,16 +197,17 @@ idCVar r_vkDebugMaterials(
 	"print the first Vulkan world materials and their resolved textures"
 );
 
-// So a device with 224 bytes or more (desktop GPUs report 256) can stand in for one
-// with 160-223 bytes of push constants, or 128 (#535).  Read once, when the Vulkan
-// renderer starts (CreateGuiResources): vid_restart keeps the renderer, so set it on
-// the command line.
+// So a device with 224 bytes or more (many GPUs report 256 bytes or more) can stand in
+// for one with 160-223 bytes of push constants, or 128 (#535).  Read once, when the
+// Vulkan renderer starts (CreateGuiResources), and vid_restart keeps the renderer, so
+// it is CVAR_INIT: the command line's +set sets it (StartupVariable), and set or seta
+// later, in the console or a config file, is refused as write protected.
 idCVar r_vkMaxPushConstantBytes(
 	"r_vkMaxPushConstantBytes",
 	"0",
-	CVAR_RENDERER | CVAR_INTEGER,
-	"use at most this many bytes of the device's push constants; read when the Vulkan renderer starts, so set it "
-	"on the command line: 160 to 223 draw the lit interaction's 40-float variant, below 160 the albedo pass "
+	CVAR_RENDERER | CVAR_INTEGER | CVAR_INIT,
+	"use at most this many bytes of the device's push constants; read when the Vulkan renderer starts, so only "
+	"the command line sets it: 160 to 223 draw the lit interaction's 40-float variant, below 160 the albedo pass "
 	"(0 = the device's maximum; test diagnostic)"
 );
 

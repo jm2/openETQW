@@ -338,14 +338,20 @@ vulkan_interaction_variant_test = executable(
   link_args: test_link_args,
   install: false,
 )
-test('vulkan-interaction-variant', vulkan_interaction_variant_test, suite: 'unit', timeout: 30)
+test('vulkan-interaction-variant', vulkan_interaction_variant_test,
+  args: [meson.project_source_root() / 'base' / 'vkprogs' / 'world' / 'interaction.vert',
+         meson.project_source_root() / 'base' / 'vkprogs' / 'world' / 'skinned_interaction.vert'],
+  suite: 'unit', timeout: 30)
 
-# The lit interaction's shaders declare the push block each variant's range holds:
-# 160 bytes with OPENETQW_INTERACTION_PER_MAP_MATRICES 0, 224 with 1 (#535)
+# The lit interaction's shaders, with each variant's define put in by the engine's
+# VulkanShaderSourceWithDefines (through the test above), declare the push block its
+# range holds: 160 bytes with OPENETQW_INTERACTION_PER_MAP_MATRICES 0, 224 with 1; and
+# VulkanBackend.cpp compiles them, sizes the range and pushes by the variant (#535)
 test(
   'vulkan-interaction-push-layout',
   py,
-  args: [meson.project_source_root() / 'tests' / 'test_vulkan_interaction_push_layout.py'],
+  args: [meson.project_source_root() / 'tests' / 'test_vulkan_interaction_push_layout.py',
+         '--define-tool', vulkan_interaction_variant_test],
   suite: 'unit',
   timeout: 60,
 )
@@ -355,7 +361,8 @@ test(
 test(
   'vulkan-interaction-push-layout-compiled',
   py,
-  args: [meson.project_source_root() / 'tests' / 'test_vulkan_interaction_push_layout.py', '--compile'],
+  args: [meson.project_source_root() / 'tests' / 'test_vulkan_interaction_push_layout.py', '--compile',
+         '--define-tool', vulkan_interaction_variant_test],
   suite: 'unit',
   timeout: 120,
 )

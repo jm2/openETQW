@@ -12,11 +12,17 @@ Which lit interaction a device's push constants allow
   #510; one with 224 bytes keeps each map's own matrix, and one below 160 the
   albedo pass.
 - r_vkMaxPushConstantBytes lowers the range used, never raises it.
-- An interaction draw pushes no more floats than the pipeline layout's range.
+- VulkanInteractionPushFloats, what an interaction draw pushes, is never more
+  than the range the variant came from.
 - The variant's define goes after the shader's #version line, with a #line
-  directive that keeps the compiler's line numbers those of the file.
-tests/test_vulkan_interaction_push_layout.py checks that the shaders compiled
-with each define declare the push block these sizes assume.
+  directive that keeps the compiler's line numbers those of the file; a byte
+  order mark, white space and comments may come before it.  Given shader paths
+  (meson passes interaction.vert and skinned_interaction.vert), it checks each
+  file's defined text too.
+With --print-defined <0|1> <path> it prints a shader as CreateInteractionPipeline
+compiles it for that variant: tests/test_vulkan_interaction_push_layout.py uses it
+to check that the shaders, with each define, declare the push block these sizes
+assume.
 ===========================================================================
 */
 
@@ -24,7 +30,12 @@ with each define declare the push block these sizes assume.
 #include "VulkanInteractionVariant.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#if defined( _WIN32 )
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 // Globals idLib refers to; nothing here calls through them
 idCommon * common = NULL;
@@ -96,7 +107,7 @@ static void TestVariants() {
 	for ( unsigned int bytes = 128; bytes <= 512; ++bytes ) {
 		const int floats = VulkanPushConstantFloats( bytes, 0 );
 		if ( VulkanInteractionPushFloats( VulkanInteractionVariant( floats ) ) > floats ) {
-			std::printf( "FAIL: a device with %u bytes: an interaction draw pushes past the layout's %d floats\n",
+			std::printf( "FAIL: a device with %u bytes: VulkanInteractionPushFloats is more than the range's %d floats\n",
 				bytes, floats );
 			failures++;
 		}
@@ -123,23 +134,106 @@ static void TestDefines() {
 		"// a comment\n\n  #  version 450 core\r\n#define A 1\n#line 4\nvoid main() {}\n",
 		"after a #version line with comments before it, spaces in it and a CR LF" );
 	ExpectSource( "// #version 100\n#version 450\nvoid main() {}\n",
-		"// #version 100\n#version 450\n#define A 1\n#line 3\nvoid main() {}\n", "not after a comment that names #version" );
+		"// #version 100\n#version 450\n#define A 1\n#line 3\nvoid main() {}\n", "not after a line comment that names #version" );
+	ExpectSource( "/* the shader\n#version 100\n*/\n#version 450\nvoid main() {}\n",
+		"/* the shader\n#version 100\n*/\n#version 450\n#define A 1\n#line 5\nvoid main() {}\n",
+		"not after a #version inside a block comment" );
+	ExpectSource( "/* one */ #version 450 /* runs on\nto here */\nvoid main() {}\n",
+		"/* one */ #version 450 /* runs on\nto here */\n#define A 1\n#line 3\nvoid main() {}\n",
+		"after the block comment a #version line opens, not inside it" );
+	ExpectSource( "\xEF\xBB\xBF#version 450\nvoid main() {}\n",
+		"\xEF\xBB\xBF#version 450\n#define A 1\n#line 2\nvoid main() {}\n", "after a #version behind a UTF-8 byte order mark" );
+	ExpectSource( "\xEF\xBB\xBFvoid main() {}\n",
+		"\xEF\xBB\xBF#define A 1\n#line 1\nvoid main() {}\n", "after the byte order mark of a source without #version" );
 	ExpectSource( "#version 450",
 		"#version 450\n#define A 1\n#line 2\n", "after a #version line the source ends on" );
 	ExpectSource( "void main() {}\n",
 		"#define A 1\n#line 1\nvoid main() {}\n", "at the start of a source without #version" );
+	ExpectSource( "#versionx\n#version 450\n",
+		"#define A 1\n#line 1\n#versionx\n#version 450\n", "not after #versionx, and no later #version counts" );
 }
 
-int main() {
+static bool ReadFile( const char* path, idStr& text ) {
+	FILE* file = std::fopen( path, "rb" );
+	if ( file == NULL ) {
+		return false;
+	}
+	char buffer[ 4096 ];
+	size_t count;
+	while ( ( count = std::fread( buffer, 1, sizeof( buffer ), file ) ) > 0 ) {
+		text.Append( buffer, static_cast< int >( count ) );
+	}
+	std::fclose( file );
+	return true;
+}
+
+// A real shader, as CreateInteractionPipeline compiles it: its first line is the
+// #version line, so each variant's define and "#line 2" follow it, then the rest of
+// the file unchanged
+static void TestShaderFile( const char* path ) {
+	idStr source;
+	if ( !ReadFile( path, source ) ) {
+		std::printf( "FAIL: could not read %s\n", path );
+		failures++;
+		return;
+	}
+	const int firstLineEnd = source.Find( '\n' );
+	if ( firstLineEnd < 0 || idStr::Cmpn( source.c_str(), "#version ", 9 ) != 0 ) {
+		std::printf( "FAIL: %s does not start with a #version line\n", path );
+		failures++;
+		return;
+	}
+	const vulkanInteractionVariant_t variants[ 2 ] = { VULKAN_INTERACTION_LIT_PER_MAP, VULKAN_INTERACTION_LIT_40 };
+	for ( int i = 0; i < 2; ++i ) {
+		const char* define = VulkanInteractionShaderDefine( variants[ i ] );
+		const idStr text = VulkanShaderSourceWithDefines( source.c_str(), source.Length(), define );
+		idStr expected( source.c_str(), 0, firstLineEnd + 1 );
+		expected += define;
+		expected += "#line 2\n";
+		expected += source.c_str() + firstLineEnd + 1;
+		const char* name = variants[ i ] == VULKAN_INTERACTION_LIT_PER_MAP ? "per-map" : "40-float";
+		if ( text != expected ) {
+			std::printf( "FAIL: %s, the %s variant: not its #version line, the define, #line 2 and the rest "
+				"of the file\n", path, name );
+			failures++;
+		} else {
+			std::printf( "%s, the %s variant: the define after its #version line, then #line 2\n", path, name );
+		}
+	}
+}
+
+int main( int argc, char** argv ) {
 	idStr::InitMemory();	// as idLib::Init: an idStr past its base buffer allocates from it
+	if ( argc == 4 && idStr::Cmp( argv[ 1 ], "--print-defined" ) == 0 ) {
+		// tests/test_vulkan_interaction_push_layout.py: the shader as the engine
+		// compiles it for a variant, 1 per-map or 0 the 40-float one
+		idStr source;
+		if ( !ReadFile( argv[ 3 ], source ) ) {
+			std::fprintf( stderr, "could not read %s\n", argv[ 3 ] );
+			return 1;
+		}
+		const vulkanInteractionVariant_t variant = atoi( argv[ 2 ] ) != 0 ? VULKAN_INTERACTION_LIT_PER_MAP :
+			VULKAN_INTERACTION_LIT_40;
+		const idStr text = VulkanShaderSourceWithDefines( source.c_str(), source.Length(),
+			VulkanInteractionShaderDefine( variant ) );
+#if defined( _WIN32 )
+		_setmode( _fileno( stdout ), _O_BINARY );	// the text as it is, LF or CR LF
+#endif
+		std::fwrite( text.c_str(), 1, text.Length(), stdout );
+		return 0;
+	}
 	TestVariants();
 	TestDefines();
+	for ( int i = 1; i < argc; ++i ) {
+		TestShaderFile( argv[ i ] );
+	}
 
 	if ( failures ) {
 		std::printf( "FAIL: %d check(s) failed\n", failures );
 		return 1;
 	}
-	std::printf( "PASS: a device with 160-223 bytes of push constants draws the lit interaction's 40-float variant, "
-		"224 bytes or more each map's own matrix, less the albedo pass; no draw pushes past the layout\n" );
+	std::printf( "PASS: 160-223 bytes of push constants select the lit interaction's 40-float variant, "
+		"224 bytes or more the per-map one, less the albedo pass; VulkanInteractionPushFloats stays within "
+		"the range it was given; the variant's define goes after the #version line\n" );
 	return 0;
 }

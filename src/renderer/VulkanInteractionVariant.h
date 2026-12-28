@@ -97,40 +97,82 @@ inline const char* VulkanInteractionVariantName( vulkanInteractionVariant_t vari
 
 // source with defines (whole lines) put after its #version line, which GLSL wants
 // first, and a #line directive after them, so the compiler's line numbers still
-// match the file.  A source without a #version line gets them at the start.
+// match the file.  Before #version GLSL allows only white space and comments, so the
+// scan skips a leading UTF-8 byte order mark, white space and comments (a #version
+// inside a comment does not count) and stops at anything else; a comment the #version
+// line opens is read to its end, so the defines never land inside it.  A source
+// without a #version line first gets them at the start.
 inline idStr VulkanShaderSourceWithDefines( const char* source, int length, const char* defines ) {
-	int insertAt = 0;
-	int linesBefore = 0;
-	for ( int lineStart = 0, line = 0; lineStart < length; ++line ) {
-		int lineEnd = lineStart;
-		while ( lineEnd < length && source[ lineEnd ] != '\n' ) {
-			++lineEnd;
+	int pos = 0;
+	if ( length >= 3 && static_cast< unsigned char >( source[ 0 ] ) == 0xEF &&
+		static_cast< unsigned char >( source[ 1 ] ) == 0xBB && static_cast< unsigned char >( source[ 2 ] ) == 0xBF ) {
+		pos = 3;	// the mark stays first
+	}
+	int insertAt = pos;
+	int lineAfter = 1;	// the file's line number of the text after the defines
+	bool versionLine = false;
+	int line = 1;	// the line pos is on
+	// skips the comment that starts at pos, if any, counting its lines
+	auto SkipComment = [&]() -> bool {
+		if ( pos + 1 >= length || source[ pos ] != '/' ) {
+			return false;
 		}
-		int cursor = lineStart;
-		while ( cursor < lineEnd && ( source[ cursor ] == ' ' || source[ cursor ] == '\t' ) ) {
-			++cursor;
+		if ( source[ pos + 1 ] == '/' ) {
+			while ( pos < length && source[ pos ] != '\n' ) {
+				++pos;
+			}
+			return true;
 		}
-		if ( cursor < lineEnd && source[ cursor ] == '#' ) {
-			++cursor;
-			while ( cursor < lineEnd && ( source[ cursor ] == ' ' || source[ cursor ] == '\t' ) ) {
+		if ( source[ pos + 1 ] != '*' ) {
+			return false;
+		}
+		pos += 2;
+		while ( pos < length && !( source[ pos ] == '*' && pos + 1 < length && source[ pos + 1 ] == '/' ) ) {
+			line += source[ pos ] == '\n' ? 1 : 0;
+			++pos;
+		}
+		pos = pos + 2 < length ? pos + 2 : length;
+		return true;
+	};
+	while ( pos < length ) {
+		const char c = source[ pos ];
+		if ( c == '\n' ) {
+			++line;
+			++pos;
+		} else if ( c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v' ) {
+			++pos;
+		} else if ( SkipComment() ) {
+			continue;
+		} else {
+			int cursor = pos + 1;
+			while ( c == '#' && cursor < length && ( source[ cursor ] == ' ' || source[ cursor ] == '\t' ) ) {
 				++cursor;
 			}
-			if ( lineEnd - cursor >= 7 && idStr::Cmpn( source + cursor, "version", 7 ) == 0 ) {
-				insertAt = lineEnd < length ? lineEnd + 1 : length;
-				linesBefore = line + 1;
-				break;
+			if ( c == '#' && length - cursor >= 7 && idStr::Cmpn( source + cursor, "version", 7 ) == 0 &&
+				( length - cursor == 7 || !( idStr::CharIsAlpha( source[ cursor + 7 ] ) ||
+					idStr::CharIsNumeric( source[ cursor + 7 ] ) || source[ cursor + 7 ] == '_' ) ) ) {
+				// the directive's line, with any comment it opens
+				pos = cursor + 7;
+				while ( pos < length && source[ pos ] != '\n' ) {
+					if ( !SkipComment() ) {
+						++pos;
+					}
+				}
+				insertAt = pos < length ? pos + 1 : length;
+				lineAfter = line + 1;
+				versionLine = true;
 			}
+			break;	// #version, or the first token that is not
 		}
-		lineStart = lineEnd + 1;
 	}
 	idStr text;
 	text.Append( source, insertAt );
-	if ( insertAt > 0 && source[ insertAt - 1 ] != '\n' ) {
+	if ( versionLine && source[ insertAt - 1 ] != '\n' ) {
 		text.Append( '\n' );	// a #version line the file ends on
 	}
 	text.Append( defines );
 	text += "#line ";
-	text += linesBefore + 1;
+	text += lineAfter;
 	text += "\n";
 	text.Append( source + insertAt, length - insertAt );
 	return text;

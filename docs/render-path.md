@@ -222,9 +222,11 @@ A new stencil user must pick its baseline and say where it clears.
     Vulkan init logs the device's maximum, the floats in use and the lit interaction
     (`Vulkan push constants: device maximum … bytes, … floats (… bytes) in use; lit
     interaction: …`). `r_vkMaxPushConstantBytes` (0, the default, uses the device's maximum)
-    caps the bytes used, so a device with 224 bytes or more (desktop GPUs report 256) can
-    draw the 40-float variant (`160`) or the albedo pass (`128`). It is read once, when the Vulkan renderer starts, so
-    set it on the command line: `vid_restart` keeps the renderer.
+    caps the bytes used, so a device with 224 bytes or more (many GPUs report 256 bytes or
+    more) can draw the 40-float variant (`160`) or the albedo pass (`128`). It is read once,
+    when the Vulkan renderer starts (`vid_restart` keeps the renderer), so it is an init
+    cvar: only the command line sets it (`+set r_vkMaxPushConstantBytes 160`), and `set` or
+    `seta` in the console or a config file is refused as write protected.
 - **The world base pass** (`ambient.vert`/`.frag`): out = texture × `pc.color` ×
   mix(1, vertex colour, `parameters.x`).
   - `parameters` = {vertex colour, texcoord scale, alpha reference, alpha-test flag: 1
