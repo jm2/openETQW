@@ -139,8 +139,8 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
   5 and the specular cube, and terrain takes six MegaTexture levels, all 2D, the detail texture
   and its mask. The ambient-cube pipelines use
   `frontEndPipelineLayout`, so bind the joint set (set 1) with that same layout.
-- **Ambient-cube push constants** (40 floats, then the interaction's texture matrices, which
-  `interaction.vert` reads):
+- **Ambient-cube push constants** (40 floats, then, in the per-map variant, the interaction's
+  texture matrices, which `interaction.vert` reads):
   - 16–18: the view origin in model space;
   - 32–35: brightness, `$ambientScale.x`, mode (0 scale, 1 add specular and
     self-illumination, 2 shadow scale), the self-illumination flag;
@@ -191,10 +191,25 @@ A new stencil user must pick its baseline and say where it clears.
   - `lightColorDirectional.w` = 1 for the sun, + 2 for a two-sided material, + 4 for
     notlit terrain;
   - 40–55 are the bump and specular maps' texture matrices, as `textureMatrixS` and `T` are
-    the diffuse map's (#510; `VulkanInteractionTextureMatrices`). The lit interaction so
-    needs 224 bytes of push constants (160 before). On a device whose `maxPushConstantsSize`
-    is below 224 bytes, `CreateInteractionPipeline` creates none of its lit pipelines, so
-    the view loses all that 160 bytes used to give it:
+    the diffuse map's (#510; `VulkanInteractionTextureMatrices`). With them the lit
+    interaction needs 224 bytes of push constants, and Vulkan promises only 128, so
+    `VulkanInteractionVariant.h` picks the lit interaction from the device's
+    `maxPushConstantsSize` (#535):
+
+    | push constants | lit interaction | its vertex shaders' block |
+    |---|---|---|
+    | 224 bytes or more | per-map (`OPENETQW_INTERACTION_PER_MAP_MATRICES 1`): each map moves by its own matrix | 56 floats |
+    | 160–223 bytes | 40-float (`OPENETQW_INTERACTION_PER_MAP_MATRICES 0`): the bump and specular maps take the diffuse map's coordinates, as before #510 | 40 floats |
+    | below 160 bytes | none: the albedo pass | `material.vert`'s 32 floats |
+
+    One set of sources serves both lit variants. `CreateInteractionPipeline` compiles every
+    shader of the lit pipelines through `CompileVulkanInteractionShader`, which puts the
+    define after the `#version` line, with a `#line` after it so compiler errors keep the
+    file's line numbers. The define is part of the text the SPIR-V cache key hashes, so the
+    variants never share a cache entry. Floats 0–39 mean the same in both, and a draw pushes
+    56 or 40 floats, never past the layout's range. A shader compiled without the define
+    (`vkCompileShader`) takes 1. Below 160 bytes `CreateInteractionPipeline` creates none of
+    the lit pipelines, so the view loses:
     - the lit interaction: lights add the old albedo pass (`material.frag`) instead;
     - the whole ambient stage: the ambient-cube pass and its self-illumination and specular
       add, the sun's terrain scale (`VulkanSunTerrainFactors`) and the flat
@@ -204,7 +219,14 @@ A new stencil user must pick its baseline and say where it clears.
     - GPU-skinned lighting: a GPU-skinned surface is lit in its bind pose, which misses the
       base pass's depth.
 
-    Vulkan init logs the device's maximum and the floats in use (`Vulkan push constants:`).
+    Vulkan init logs the device's maximum, the floats in use and the lit interaction
+    (`Vulkan push constants: device maximum … bytes, … floats (… bytes) in use; lit
+    interaction: …`). `r_vkMaxPushConstantBytes` (0, the default, uses the device's maximum)
+    caps the bytes used, so a device with 224 bytes or more (many GPUs report 256 bytes or
+    more) can draw the 40-float variant (`160`) or the albedo pass (`128`). It is read once,
+    when the Vulkan renderer starts (`vid_restart` keeps the renderer), so it is an init
+    cvar: only the command line sets it (`+set r_vkMaxPushConstantBytes 160`), and `set` or
+    `seta` in the console or a config file is refused as write protected.
 - **The world base pass** (`ambient.vert`/`.frag`): out = texture × `pc.color` ×
   mix(1, vertex colour, `parameters.x`).
   - `parameters` = {vertex colour, texcoord scale, alpha reference, alpha-test flag: 1
