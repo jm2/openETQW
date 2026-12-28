@@ -35,11 +35,15 @@ from an entity's Think (a bot's spectator timer) comes before the tick's
 ServiceEvents, so its player goes with that tick, and the slot is a bot's again
 after it (an addbot right after such a kick, as test_inprocess_map_change.py's
 re-added bots, still gets it). Not covered, since the engine can't tell where
-in a tick a drop ran or whether the game is paused: a kick after the tick's
-ServiceEvents (the bot population's, a vote's) is serviced only at the next
-tick, so a bot added between the two (a console or rcon addbot) can still
-take that player; and a paused game holds its events (the game's
-ServiceEvents carries them over), so the player can outlive any tick count.
+in a tick a drop ran or whether the game is paused: a drop during or after
+the tick's ServiceEvents (an event handler's, the bot population's, a vote's)
+is serviced only at the next tick, so a bot added between the two can still
+take that player. That bot can come from a console or rcon addbot, or from an
+in-game admin's addbot, whose reliable message RunFrame reads right after the
+ticks of the same frame. With net_serverZombieTimeout 0, a human kicked there
+is freed at the next frame's timeout check and leaves the same window. And a
+paused game holds its events (the game's ServiceEvents carries them over), so
+the player can outlive any tick count.
 ====================
 */
 inline int Server_SlotPlayerGoneFrame( int gameFrame ) {

@@ -486,7 +486,8 @@ int idAsyncServer::AllocateClientSlotForBot( int maxPlayersOnServer ) {
 	const int slotLimit = idMath::ClampInt( 0, MAX_ASYNC_CLIENTS, maxPlayersOnServer );
 	// a free slot whose last client's player the game may still have is left out (#525): the bot
 	// would take that player over, and the game's next tick delete it. A console addbot right after
-	// a connect that kicked a bot is refused then; the bot population adds one at its next check
+	// a connect that kicked a bot takes another free slot below the limit, or is refused if every
+	// free one waits; the bot population adds one at its next check
 	bool slotFree[ MAX_ASYNC_CLIENTS ];
 	for ( int i = 0; i < MAX_ASYNC_CLIENTS; ++i ) {
 		slotFree[ i ] = clients[ i ].clientState == SCS_FREE;

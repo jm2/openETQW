@@ -475,6 +475,15 @@ bot_slot_test = executable(
   install: false,
 )
 test('bot-slot', bot_slot_test, suite: 'unit', timeout: 30)
+# bot-slot-sites: AsyncServer.cpp takes BotSlot.h's rule (the marker set on every drop,
+# cleared whenever gameFrame restarts, read where a bot gets its slot)
+test(
+  'bot-slot-sites',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_bot_slot_sites.py'],
+  suite: 'unit',
+  timeout: 30,
+)
 
 # Every package carries the licence texts (GPL, SDK EULA, third-party notices)
 test(
@@ -974,7 +983,8 @@ if build_dedicated
     workdir: meson.project_source_root(),
     suite: ['integration'],
     protocol: 'exitcode',
-    timeout: 1200,
+    # 5 runs of up to 180 s of load and 60 s of bots each, with room for a slow host
+    timeout: 1800,
     is_parallel: false,
   )
   # a connected client ignores a late, duplicate challengeResponse (#216)
