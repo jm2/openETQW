@@ -157,10 +157,16 @@ pass is Vulkan raster's only; `r_offViewShadows 0` turns it off.
   surfaces; a GPU-skinned surface is posed on the CPU for its volumes, as in view (#480).
   It's posed at most once a view, and never when no light needs it
   (`R_OffViewLightStep`). `r_offViewAnimatedShadows 0` leaves animated models out.
+  `R_BuildDrawView` runs the callback of an entity whose bounds touch the view frustum,
+  and may still cull it before or after instantiating its model; it notes what it did,
+  and the pose doesn't do it again (`R_OffViewPoseWork`: no second callback, the view's
+  snapshot reused, a failed instantiation not retried).
 - **Per light** (`AddOffViewShadows`): `suppressShadowInViewID` and `InLightID`, the
-  shadow distance (`EntityShadowInRange`), the light frustum and `ShadowMayReachView` for
-  the group, then per surface the material, the light's areas, the light frustum and
-  `ShadowMayReachView` again, as the volumes in view take them.
+  shadow distance (`EntityShadowInRange`) and the light's areas (`SurfaceSharesLightArea`,
+  from the entity's areas, or `SpaceInSun` for the sun) for the group, before it's posed,
+  so a light in other areas whose box reaches the model through a wall doesn't pose it;
+  then the light frustum and `ShadowMayReachView`; then per surface the material, the
+  light frustum and `ShadowMayReachView` again, as the volumes in view take them.
 - **Not here:** OpenGL has no off-view casters. Ray tracing skips the pass; it takes the
   animated models itself (§3, "Casters the view culled").
 
@@ -314,23 +320,36 @@ instead.
 - **Light colour:** the colour clamp of #250 also applies here.
 - **Casters the view culled (#536):** the scene holds what the view draws, so a model
   outside it threw no shadow in. `AddRayTracingOffViewCasters` (`tr_light.cpp`, from
-  `R_AddLightSurfaces`) takes the animated models the view culled whole, as
-  `R_OffViewCasterKind` decides (§2, "Shadow casters the view culled"), and
-  `suppressShadowInViewID`. One casts when it may stop a shadow ray traced from the view
-  (`R_RayTracedShadowMayReachView`, `OffViewCasters.h`): the sun's rays, 100000 units
-  towards `R_RayTracingSunDirection` (none when `r_rayTracingShadowStrength` is 0), carry
-  its shadow into the view, or it's inside a point light's sphere and that light's shadow
-  of it may reach the view. The lights are the ones `lighting.comp` traces shadow rays to
-  (`R_RayTracingShadowLightRadius`, which `WriteViewLighting` also takes), less the
-  entity's `suppressShadowInLightID`. It's posed once a view, its render callback first
-  (`PoseOffViewModel`, as with stencil shadows), and only when it has a surface ray
-  tracing would take of it in view: drawn, casting a shadow, not translucent
-  (`R_RayTracedShadowSurface`). Its surfaces reach the back end in
+  `R_AddLightSurfaces`) takes the animated models the view culled whole, and those it
+  made a space for that its scissor culled whole, which have nothing in the scene either
+  (`R_OffViewEntityInView`), as `R_OffViewCasterKind` decides (§2, "Shadow casters the
+  view culled"). The entity's shadow limits hold as with stencil shadows:
+  `suppressShadowInViewID`, `shadowSpec` and the shadow distance
+  (`EntityShadowInViewRange`), and no sun shadow with `dontCastFromAtmosLight`. The
+  stencil pass's area test isn't applied: a shadow ray runs straight to the sun or the
+  light through any window, with no portal clipping, and in view every drawn surface is
+  in the scene whatever its area. One casts when it may stop a shadow ray traced from
+  the view (`R_RayTracedShadowMayReachView`, `OffViewCasters.h`): the sun's rays,
+  `RAY_TRACING_SUN_SHADOW_DISTANCE` (100000) units towards `R_RayTracingSunDirection`
+  (none when `r_rayTracingShadowStrength` is 0), carry its shadow into the view, or it's
+  inside a point light's sphere and that light's shadow of it may reach the view. The
+  lights are the ones `lighting.comp` traces shadow rays to: `R_RayTracingShadowLightRadius`
+  gives each light `RayTracingLightRadius`, the radius `WriteViewLighting` lights it to,
+  and 0 for a `noShadows` light, whose shadow flag `WriteViewLighting` sets to 0. The
+  entity's `suppressShadowInLightID` light is left out. It's posed once a view, its render
+  callback first (`PoseOffViewModel`, as with stencil shadows, and not again for what the
+  view did), and only when it has a surface ray tracing would take of it in view: drawn,
+  casting a shadow, not translucent (`R_RayTracedShadowSurface`). Its surfaces reach the back end in
   `viewDef_s::rayTracingShadowCasters`. `DrawView` adds them to the scene as `shadowOnly`
   geometry, which gets its own instance mask (`RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK`,
   0x04). `lighting.comp`'s shadow rays (`traceVisibility`) take it; its camera, water and
   reflection rays don't, so nothing draws or reflects it. `r_offViewAnimatedShadows 0`
   turns it off.
+- **In view, not the entity's shadow limits:** the world pass puts every drawn surface
+  that casts a shadow in the scene and ignores `noShadow`, `suppressShadowInViewID` and
+  `InLightID`, `shadowSpec`, the shadow distance, `dontCastFromAtmosLight` and the depth
+  hacks. That's older than #536. The off-view casters keep retail's limits, so a
+  `noShadow` model casts in view but not just outside it.
 - **Not cast from outside the view:** static models and the world (ray tracing has no
   off-view casters of those), and the surfaces the view culls of a model it sees.
   Shadow-only meshes (`forceShadows` and no stages, #480) aren't in the scene in view
