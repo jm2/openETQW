@@ -161,7 +161,8 @@ pass is Vulkan raster's only; `r_offViewShadows 0` turns it off.
   shadow distance (`EntityShadowInRange`), the light frustum and `ShadowMayReachView` for
   the group, then per surface the material, the light's areas, the light frustum and
   `ShadowMayReachView` again, as the volumes in view take them.
-- **Not here:** OpenGL has no off-view casters. Ray tracing skips the pass.
+- **Not here:** OpenGL has no off-view casters. Ray tracing skips the pass; it takes the
+  animated models itself (§3, "Casters the view culled").
 
 ### More Vulkan details
 
@@ -311,6 +312,29 @@ instead.
 - **Instances:** instanced surfaces reach ray tracing once per surface, through
   `rayTracingSource`. `AppendRayTracingInstances` expands every instance unculled (#248).
 - **Light colour:** the colour clamp of #250 also applies here.
+- **Casters the view culled (#536):** the scene holds what the view draws, so a model
+  outside it threw no shadow in. `AddRayTracingOffViewCasters` (`tr_light.cpp`, from
+  `R_AddLightSurfaces`) takes the animated models the view culled whole, as
+  `R_OffViewCasterKind` decides (§2, "Shadow casters the view culled"), and
+  `suppressShadowInViewID`. One casts when it may stop a shadow ray traced from the view
+  (`R_RayTracedShadowMayReachView`, `OffViewCasters.h`): the sun's rays, 100000 units
+  towards `R_RayTracingSunDirection` (none when `r_rayTracingShadowStrength` is 0), carry
+  its shadow into the view, or it's inside a point light's sphere and that light's shadow
+  of it may reach the view. The lights are the ones `lighting.comp` traces shadow rays to
+  (`R_RayTracingShadowLightRadius`, which `WriteViewLighting` also takes), less the
+  entity's `suppressShadowInLightID`. It's posed once a view, its render callback first
+  (`PoseOffViewModel`, as with stencil shadows), and only when it has a surface ray
+  tracing would take of it in view: drawn, casting a shadow, not translucent
+  (`R_RayTracedShadowSurface`). Its surfaces reach the back end in
+  `viewDef_s::rayTracingShadowCasters`. `DrawView` adds them to the scene as `shadowOnly`
+  geometry, which gets its own instance mask (`RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK`,
+  0x04). `lighting.comp`'s shadow rays (`traceVisibility`) take it; its camera, water and
+  reflection rays don't, so nothing draws or reflects it. `r_offViewAnimatedShadows 0`
+  turns it off.
+- **Not cast from outside the view:** static models and the world (ray tracing has no
+  off-view casters of those), and the surfaces the view culls of a model it sees.
+  Shadow-only meshes (`forceShadows` and no stages, #480) aren't in the scene in view
+  either, so a model whose shadow comes only from one casts no ray-traced shadow.
 
 ## 4. MegaTexture
 

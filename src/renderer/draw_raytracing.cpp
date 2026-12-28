@@ -36,6 +36,11 @@ const unsigned int MAX_RAY_TRACING_VIEWS = 8;
 const unsigned int RAY_TRACING_WATER_INSTANCE_BIT = 0x00800000u;
 const unsigned int RAY_TRACING_SOLID_INSTANCE_MASK = 0x01u;
 const unsigned int RAY_TRACING_WATER_INSTANCE_MASK = 0x02u;
+// casters the view does not draw (#536): lighting.comp's shadow rays take them, its camera
+// and reflection rays do not
+const unsigned int RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK = 0x04u;
+// how far lighting.comp traces the sun's shadow rays (its traceVisibility)
+const float RAY_TRACING_SUN_SHADOW_DISTANCE = 100000.0f;
 const VkDeviceSize RAY_TRACING_VIEW_STRIDE = 64 * 1024;
 
 // Every acceleration-structure build configuration this file records, one row each
@@ -669,6 +674,20 @@ bool ResolveLightColor( const viewLight_s& light, idVec3& color ) {
 	return false;
 }
 
+// the radius of the sphere lighting.comp lights a point light in, 0 when it is not
+// ray traced
+float RayTracingLightRadius( const viewLight_s& light, const viewDef_s& view ) {
+	if ( light.culled || &light == view.atmosphereLight ||
+		light.lightDef == NULL || light.material == NULL ||
+		light.material->IsFogLight() || light.material->IsBlendLight() ) {
+		return 0.0f;
+	}
+	const float radius = Max( Max( idMath::Fabs( light.lightRadius.x ),
+		idMath::Fabs( light.lightRadius.y ) ),
+		idMath::Fabs( light.lightRadius.z ) );
+	return radius > 1.0f ? radius : 0.0f;
+}
+
 bool WriteViewLighting( sdRayTracingFrame& frame,
 	const viewDef_s& view, const sdRayTracingViewContext& context,
 	VkDeviceSize offset ) {
@@ -691,11 +710,7 @@ bool WriteViewLighting( sdRayTracingFrame& frame,
 	viewData->viewport[ 2 ] = static_cast< float >( context.viewport.extent.width );
 	viewData->viewport[ 3 ] = static_cast< float >( context.viewport.extent.height );
 
-	idVec3 sunDirection( 0.35f, 0.45f, 0.82f );
-	if ( view.atmosphere != NULL ) {
-		sunDirection = view.atmosphere->GetSunDirection();
-	}
-	sunDirection.Normalize();
+	const idVec3 sunDirection = R_RayTracingSunDirection( view );
 	viewData->sunDirectionAmbient[ 0 ] = sunDirection.x;
 	viewData->sunDirectionAmbient[ 1 ] = sunDirection.y;
 	viewData->sunDirectionAmbient[ 2 ] = sunDirection.z;
@@ -742,19 +757,12 @@ bool WriteViewLighting( sdRayTracingFrame& frame,
 	for ( const viewLight_s* light = view.viewLights;
 		light != NULL && lightCount < MAX_RAY_TRACING_LIGHTS;
 		light = light->next ) {
-		if ( light->culled || light == view.atmosphereLight ||
-			light->lightDef == NULL || light->material == NULL ||
-			light->material->IsFogLight() || light->material->IsBlendLight() ) {
+		const float radius = RayTracingLightRadius( *light, view );
+		if ( radius <= 0.0f ) {
 			continue;
 		}
 		idVec3 color;
 		if ( !ResolveLightColor( *light, color ) || color.LengthSqr() <= 0.000001f ) {
-			continue;
-		}
-		const float radius = Max( Max( idMath::Fabs( light->lightRadius.x ),
-			idMath::Fabs( light->lightRadius.y ) ),
-			idMath::Fabs( light->lightRadius.z ) );
-		if ( radius <= 1.0f ) {
 			continue;
 		}
 		sdRayTracingLightData& output = outputLights[ lightCount++ ];
@@ -782,6 +790,26 @@ sdRayTracingDeviceConfiguration::sdRayTracingDeviceConfiguration() {
 	rayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
 	bufferDeviceAddress.pNext = &accelerationStructure;
 	accelerationStructure.pNext = &rayQuery;
+}
+
+idVec3 R_RayTracingSunDirection( const viewDef_s& view ) {
+	idVec3 sunDirection( 0.35f, 0.45f, 0.82f );
+	if ( view.atmosphere != NULL ) {
+		sunDirection = view.atmosphere->GetSunDirection();
+	}
+	sunDirection.Normalize();
+	return sunDirection;
+}
+
+float R_RayTracingSunShadowDistance() {
+	return r_rayTracingShadowStrength.GetFloat() > 0.0f ? RAY_TRACING_SUN_SHADOW_DISTANCE : 0.0f;
+}
+
+float R_RayTracingShadowLightRadius( const viewLight_s& light, const viewDef_s& view ) {
+	if ( light.lightDef != NULL && light.lightDef->flags.noShadows ) {
+		return 0.0f;
+	}
+	return RayTracingLightRadius( light, view );
 }
 
 bool R_RayTracingRequested() {
@@ -1784,6 +1812,7 @@ bool BuildAccelerationStructures( sdRayTracingState& state,
 			( RAY_TRACING_WATER_INSTANCE_BIT | input.waterIndex ) :
 			solidInstanceIndex++;
 		instance.mask = input.water ? RAY_TRACING_WATER_INSTANCE_MASK :
+			input.geometry->shadowOnly ? RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK :
 			RAY_TRACING_SOLID_INSTANCE_MASK;
 		instance.flags =
 			VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;

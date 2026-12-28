@@ -1692,6 +1692,9 @@ namespace {
 	// stages (textures/common/shadow and its kin). Retail's models carry one or more as a
 	// simpler stand-in for the visible mesh, which casts nothing itself. Never drawn.
 	idList< drawSurf_s* > frontEndShadowSurfaces;
+	// With ray tracing, the surfaces of animated models the view culled that cast into it
+	// (#536): viewDef_s::rayTracingShadowCasters
+	idList< drawSurf_s* > frontEndRayTracingShadowCasters;
 	idList< glIndex_t > frontEndInteractionIndexes;
 	idList< interactionGeometryRecord_t > frontEndInteractionGeometry;
 	idList< imposterCardGeometryRecord_t > frontEndImposterGeometry;
@@ -2928,8 +2931,9 @@ namespace {
 	// static entity models the view culled, each entity on a shadow-only space that is not
 	// linked into the view's entities, so nothing else draws it; and since #536 animated
 	// models the view culled, posed for their shadow only when a light needs them
-	// (OffViewCasters.h).  Left out: stuff models, static models with a render callback,
-	// and entities whose surfaces this view suppresses or only another allows.
+	// (OffViewCasters.h; ray tracing takes those too, AddRayTracingOffViewCasters).  Left
+	// out: stuff models, static models with a render callback, and entities whose surfaces
+	// this view suppresses or only another allows.
 	// For the atmosphere light, which has no areas, world areas the view culls whole are
 	// left out too: there they are mostly indoor and underground areas, whose sun volumes
 	// reach the view's frustum below ground and cost valley's aerial view a third of its
@@ -2937,7 +2941,7 @@ namespace {
 	idCVar r_offViewShadows( "r_offViewShadows", "1", CVAR_RENDERER | CVAR_BOOL,
 		"raster stencil shadows: static casters outside the view cast when their shadow may reach it" );
 	idCVar r_offViewAnimatedShadows( "r_offViewAnimatedShadows", "1", CVAR_RENDERER | CVAR_BOOL,
-		"raster stencil shadows: animated models outside the view cast when their shadow may reach it (#536)" );
+		"animated models outside the view cast when their shadow may reach it: stencil shadows and ray tracing (#536)" );
 	struct offViewCasterGroup_t {
 		viewEntity_s*	space;
 		idBounds		bounds;			// local; cleared when unknown
@@ -3629,6 +3633,8 @@ drawSurf_s* R_AddDrawSurf( const srfTriangles_t* triangles, const viewEntity_s* 
 	return surface;
 }
 
+static void R_CommitSurfaceCaches( viewEntity_s* space, srfTriangles_t* geometry, bool streamDynamicVertices );
+
 void R_CommitAmbientDrawsurf( viewEntity_s* space,
 		const modelSurface_t* modelSurface, bool streamDynamicVertices,
 		const idMaterial*& previousMaterial, const float*& previousMaterialRegisters ) {
@@ -3658,6 +3664,19 @@ void R_CommitAmbientDrawsurf( viewEntity_s* space,
 	// Allocations, cache residency, shader evaluation, and list insertion stay
 	// on the render thread.  Workers only decide which immutable candidates are
 	// visible.
+	R_CommitSurfaceCaches( space, geometry, streamDynamicVertices );
+	const float* reusedRegisters = material == previousMaterial ?
+		previousMaterialRegisters : NULL;
+	drawSurf_s* drawSurface = R_AddDrawSurf( geometry, space, space->entityDef,
+		material, space->scissorRect, modelSurface->id, reusedRegisters );
+	previousMaterial = material;
+	previousMaterialRegisters = drawSurface != NULL ?
+		drawSurface->materialRegisters : NULL;
+}
+
+// The vertex and index caches a surface is drawn from, as R_CommitAmbientDrawsurf
+// commits them
+static void R_CommitSurfaceCaches( viewEntity_s* space, srfTriangles_t* geometry, bool streamDynamicVertices ) {
 	// A stuff snapshot is drawn unchanged until the view moves far enough, so it
 	// keeps vertex caches in device memory.  It stays streamVertexCache for everything
 	// that must not cache what it derives from the geometry (shadows, ray tracing).
@@ -3696,13 +3715,6 @@ void R_CommitAmbientDrawsurf( viewEntity_s* space,
 		vertexCache.Touch( geometry->indexCache );
 	}
 	if ( geometry->weightCache != NULL ) vertexCache.Touch( geometry->weightCache );
-	const float* reusedRegisters = material == previousMaterial ?
-		previousMaterialRegisters : NULL;
-	drawSurf_s* drawSurface = R_AddDrawSurf( geometry, space, space->entityDef,
-		material, space->scissorRect, modelSurface->id, reusedRegisters );
-	previousMaterial = material;
-	previousMaterialRegisters = drawSurface != NULL ?
-		drawSurface->materialRegisters : NULL;
 }
 
 void R_AddAmbientDrawsurfs( viewEntity_s* space ) {
@@ -4074,13 +4086,129 @@ void R_AddModelSurfaces() {
 unsigned int r_shadowLightViews = 0;
 unsigned int r_shadowLightViewsWithCasters = 0;
 
+namespace {
+	// a surface's material on an entity, its skin and the global override applied
+	const idMaterial* EntitySurfaceMaterial( const renderEntity_t* entity, const modelSurface_t* surface ) {
+		const idMaterial* material = R_RemapShaderBySkin( surface->material, entity->customSkin, entity->customShader );
+		R_GlobalShaderOverride( &material );
+		return material;
+	}
+
+	// Whether ray tracing takes a surface of an animated model the view culled into its
+	// shadow rays' scene (OffViewCasters.h). posed: a snapshot's surface; an unposed one
+	// is asked only whether its material would be taken.
+	bool RayTracedShadowSurface( const renderEntity_t* entity, const modelSurface_t* surface, bool posed ) {
+		if ( surface == NULL || surface->geometry == NULL ) return false;
+		const srfTriangles_t* geometry = surface->geometry;
+		if ( posed && ( geometry->verts == NULL || geometry->indexes == NULL || geometry->numVerts < 3 ||
+				geometry->numIndexes < 3 ) ) {
+			return false;
+		}
+		if ( surface->id >= 0 && surface->id < MAX_SURFACE_BITS - 1 && entity->hideSurfaceMask.Get( surface->id ) != 0 ) {
+			return false;
+		}
+		const idMaterial* material = EntitySurfaceMaterial( entity, surface );
+		if ( material == NULL ) return false;
+		offViewRaySurface_t traits;
+		traits.drawn = material->IsDrawn();
+		traits.castsShadow = material->SurfaceCastsShadow();
+		traits.translucent = material->Coverage() == MC_TRANSLUCENT;
+		traits.hardwareSkinned = posed && geometry->hardwareSkinnedSurface;
+		traits.frameAlloced = posed && geometry->frameAlloced;
+		return R_RayTracedShadowSurface( traits );
+	}
+
+	// whether a model has a surface ray tracing would take, so it is not posed for nothing
+	bool ModelHasRayTracedShadowSurface( const renderEntity_t* entity, const idRenderModel* model ) {
+		for ( int surfaceIndex = 0; surfaceIndex < model->NumSurfaces(); ++surfaceIndex ) {
+			if ( RayTracedShadowSurface( entity, model->Surface( surfaceIndex ), false ) ) return true;
+		}
+		return false;
+	}
+
+	/*
+	Ray tracing's casters the view culled (#536): animated models whose shadow may reach
+	the view, each posed once (PoseOffViewModel, its render callback first) and its
+	surfaces handed to the back end, which puts them in the scene for the shadow rays
+	only (viewDef_s::rayTracingShadowCasters, RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK).
+	The lights are lighting.comp's: the sun and the point lights it traces shadow rays
+	to.  Static models and the surfaces the view culls of what it sees are not here:
+	ray tracing has no off-view casters of those.
+	*/
+	void AddRayTracingOffViewCasters( viewDef_s* view, idRenderWorldLocal* world ) {
+		view->rayTracingShadowCasters = NULL;
+		view->numRayTracingShadowCasters = 0;
+		if ( !r_offViewAnimatedShadows.GetBool() || world == NULL ) return;
+		idList< offViewRayLight_t > lights;
+		for ( const viewLight_s* light = view->viewLights; light != NULL; light = light->next ) {
+			offViewRayLight_t rayLight;
+			rayLight.radius = R_RayTracingShadowLightRadius( *light, *view );
+			if ( rayLight.radius <= 0.0f ) continue;
+			rayLight.origin = light->globalLightOrigin;
+			rayLight.lightId = light->lightDef->lightId;
+			lights.Append( rayLight );
+		}
+		const idVec3 towardsSun = R_RayTracingSunDirection( *view );
+		const float sunDistance = R_RayTracingSunShadowDistance();
+		const int sunLightId = view->atmosphereLight != NULL && view->atmosphereLight->lightDef != NULL ?
+			view->atmosphereLight->lightDef->lightId : 0;
+		MarkViewedEntities( world );
+		for ( int entityIndex = 0; entityIndex < world->BackendNumEntityDefs(); ++entityIndex ) {
+			renderEntity_t* entity = world->BackendEntityDef( entityIndex );
+			if ( entity == NULL ) continue;
+			if ( OffViewEntityKind( entity, offViewEntityViewed[ entityIndex ] != 0, view ) != OVC_ANIMATED ) continue;
+			if ( entity->suppressShadowInViewID != 0 && entity->suppressShadowInViewID == view->renderView.viewID ) continue;
+			const idBounds bounds = EntityCullBounds( entity );
+			bool mayReach = false;
+			if ( !bounds.IsCleared() ) {
+				float modelMatrix[ 16 ];
+				SetEntityMatrix( entity, modelMatrix );
+				idVec3 corners[ 8 ];
+				idBounds worldBounds;
+				BoxWorldCorners( bounds, modelMatrix, corners, worldBounds );
+				const bool sunSuppressed = entity->suppressShadowInLightID != 0 && entity->suppressShadowInLightID == sunLightId;
+				mayReach = R_RayTracedShadowMayReachView( corners, worldBounds, towardsSun, sunSuppressed ? 0.0f : sunDistance,
+					lights.Begin(), lights.Num(), entity->suppressShadowInLightID, view->frustum, view->numPlanes );
+			}
+			// all the lights at once: posed once, or not at all
+			if ( R_OffViewLightStep( OVP_PENDING, !bounds.IsCleared(), mayReach ) != OVL_POSE_AND_CAST ) continue;
+			if ( !ModelHasRayTracedShadowSurface( entity, entity->hModel ) ) continue;
+			viewEntity_s* space = AllocShadowOnlySpace( entity, entity->hModel, entityIndex );
+			if ( !PoseOffViewModel( space, view ) ) continue;
+			for ( int surfaceIndex = 0; surfaceIndex < space->model->NumSurfaces(); ++surfaceIndex ) {
+				const modelSurface_t* surface = space->model->Surface( surfaceIndex );
+				if ( !RayTracedShadowSurface( entity, surface, true ) ) continue;
+				srfTriangles_t* geometry = surface->geometry;
+				R_CommitSurfaceCaches( space, geometry, true );	// posed for this view, as R_AddAmbientDrawsurfs streams a snapshot
+				if ( geometry->ambientCache == NULL || geometry->indexCache == NULL ) continue;
+				drawSurf_s caster;
+				memset( &caster, 0, sizeof( caster ) );
+				caster.geo = geometry;
+				caster.space = space;
+				caster.material = EntitySurfaceMaterial( entity, surface );
+				caster.sort = caster.material->GetSort();
+				caster.surfID = surface->id;
+				caster.dsFlags = geometry->dsFlags;
+				caster.scissorRect = space->scissorRect;
+				frontEndRayTracingShadowCasters.Append( AllocInteractionSurface( &caster ) );
+			}
+		}
+		view->rayTracingShadowCasters = frontEndRayTracingShadowCasters.Begin();
+		view->numRayTracingShadowCasters = frontEndRayTracingShadowCasters.Num();
+	}
+}
+
 void R_AddLightSurfaces() {
 	viewDef_s* view = RB_GetViewDef();
 	if ( view == NULL ) return;
 	// The Vulkan ray tracing path consumes view-light metadata directly rather
 	// than legacy per-light interaction chains. When Vulkan raster shadows and
 	// interactions are enabled (!R_RayTracingIsInitialized()), build the chains.
-	if ( R_UseVulkanBackend() && R_RayTracingIsInitialized() ) return;
+	if ( R_UseVulkanBackend() && R_RayTracingIsInitialized() ) {
+		RENDER_METRIC_SCOPE( "Gather off-view shadow casters" );
+		AddRayTracingOffViewCasters( view, RB_GetDrawWorld() );
+		return;
+	}
 	{
 		const idRenderWorldLocal* world = RB_GetDrawWorld();
 		if ( world != interactionCacheWorld ) {
@@ -4303,6 +4431,7 @@ void R_FreeBuiltDrawView() {
 	frontEndInteractionIndexes.SetNum( 0, false );	// keep the capacity; Clear() would free it every view
 	sortedDrawSurfaces.Clear();
 	frontEndShadowSurfaces.SetNum( 0, false );
+	frontEndRayTracingShadowCasters.SetNum( 0, false );
 	frontEndModelSpaces.SetNum( 0, false );
 	frontEndSurfaceCandidates.SetNum( 0, false );
 	memset( materialRegisterCache, 0, sizeof( materialRegisterCache ) );

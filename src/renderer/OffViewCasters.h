@@ -87,7 +87,8 @@ enum offViewLightStep_t {
 ====================
 R_OffViewLightStep
 
-What one light does with an off-view group. boundsKnown: the group's bounds are not
+What one light does with an off-view group (with ray tracing, all of the view's lights
+at once). boundsKnown: the group's bounds are not
 cleared; mayReach: they touch the light and their shadow may reach the view
 (R_PointShadowMayReachView, R_ParallelShadowMayReachView). A group whose bounds are not
 known casts, as the static pass always did; an animated one is not posed then, as
@@ -140,14 +141,19 @@ holds every point between them. Conservative, as R_CullLocalBox (#149 review).
 corners are the box's eight world corners, worldBox the world box around them.
 ====================
 */
+// how far a point is from a box (0 inside it)
+inline float R_BoxDistance( const idBounds& box, const idVec3& point ) {
+	idVec3 closest;
+	for ( int axis = 0; axis < 3; ++axis ) {
+		closest[ axis ] = idMath::ClampFloat( box[ 0 ][ axis ], box[ 1 ][ axis ], point[ axis ] );
+	}
+	return ( closest - point ).Length();
+}
+
 inline bool R_PointShadowMayReachView( const idVec3 corners[ 8 ], const idBounds& worldBox, const idVec3& origin,
 		float farthest, const idPlane* planes, int numPlanes ) {
 	// the world box holds the transformed box, so its nearest point is no farther
-	idVec3 closest;
-	for ( int axis = 0; axis < 3; ++axis ) {
-		closest[ axis ] = idMath::ClampFloat( worldBox[ 0 ][ axis ], worldBox[ 1 ][ axis ], origin[ axis ] );
-	}
-	const float nearest = ( closest - origin ).Length();
+	const float nearest = R_BoxDistance( worldBox, origin );
 	if ( nearest < 1.0f ) {
 		return true;	// the light is in the box: its shadow goes every way
 	}
@@ -176,6 +182,75 @@ inline bool R_ParallelShadowMayReachView( const idVec3 corners[ 8 ], const idVec
 		points[ 8 + corner ] = corners[ corner ] + direction * Max( extrusion, 0.0f );
 	}
 	return !R_PointsOutsidePlanes( points, 16, planes, numPlanes );
+}
+
+// A point light the ray-traced shadow rays go to (raytracing/lighting.comp): its sphere
+struct offViewRayLight_t {
+	idVec3	origin;
+	float	radius;
+	int		lightId;	// renderLight_t::lightId, for suppressShadowInLightID
+};
+
+/*
+====================
+R_RayTracedShadowMayReachView
+
+With ray tracing, whether a box outside the view can stop a shadow ray traced from what
+the view sees (#536). lighting.comp traces each lit point's ray towards the sun,
+sunDistance long (0: the sun casts no shadow), and towards each point light it is within
+the sphere of, up to the light. So the box shadows the view if the sun's rays carry its
+shadow there (R_ParallelShadowMayReachView, against the rays), or if it is inside a
+light's sphere and that light's shadow of it, which ends at the sphere, may reach the
+view (R_PointShadowMayReachView). suppressedLightId: the entity's
+suppressShadowInLightID; that light needs no shadow of it. Conservative, as the tests
+it takes.
+====================
+*/
+inline bool R_RayTracedShadowMayReachView( const idVec3 corners[ 8 ], const idBounds& worldBox,
+		const idVec3& towardsSun, float sunDistance, const offViewRayLight_t* lights, int numLights,
+		int suppressedLightId, const idPlane* planes, int numPlanes ) {
+	if ( sunDistance > 0.0f && R_ParallelShadowMayReachView( corners, -towardsSun, sunDistance, planes, numPlanes ) ) {
+		return true;
+	}
+	for ( int lightIndex = 0; lightIndex < numLights; ++lightIndex ) {
+		const offViewRayLight_t& light = lights[ lightIndex ];
+		if ( suppressedLightId != 0 && light.lightId == suppressedLightId ) {
+			continue;
+		}
+		// a ray from a lit point to the light stays within its sphere
+		if ( R_BoxDistance( worldBox, light.origin ) >= light.radius ) {
+			continue;
+		}
+		if ( R_PointShadowMayReachView( corners, worldBox, light.origin, light.radius, planes, numPlanes ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// A surface's material, as ray tracing takes surfaces into its scene
+struct offViewRaySurface_t {
+	bool	drawn;				// idMaterial::IsDrawn: it has stages
+	bool	castsShadow;		// idMaterial::SurfaceCastsShadow
+	bool	translucent;		// Coverage() == MC_TRANSLUCENT
+	bool	hardwareSkinned;	// srfTriangles_t::hardwareSkinnedSurface: its vertices are the bind pose
+	bool	frameAlloced;		// built for one frame (the imposter cards, #315)
+};
+
+/*
+====================
+R_RayTracedShadowSurface
+
+Whether ray tracing takes a surface of an animated model the view culled into the
+shadow rays' scene (#536): what it takes of one in view (VulkanBackend.cpp's world
+pass), a drawn surface that casts a shadow and is not translucent. A shadow-only mesh
+(forceShadows and no stages, #480) is left out there, so here too: a model then casts
+the same shadow in view and out of it.
+====================
+*/
+inline bool R_RayTracedShadowSurface( const offViewRaySurface_t& surface ) {
+	return surface.drawn && surface.castsShadow && !surface.translucent && !surface.hardwareSkinned &&
+		!surface.frameAlloced;
 }
 
 #endif /* !__RENDERER_OFFVIEWCASTERS_H__ */

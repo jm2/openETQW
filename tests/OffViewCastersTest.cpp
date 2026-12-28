@@ -12,6 +12,9 @@ src/renderer/tr_light.cpp takes (offview-caster-sites checks that it does):
   bounds may reach the view, and once a view, however many lights need it.
 - R_PointShadowMayReachView, R_ParallelShadowMayReachView: whether the shadow of a box
   just outside the view falls into it, for a lamp and for the sun.
+- R_RayTracedShadowMayReachView, R_RayTracedShadowSurface: with ray tracing, whether the
+  box can stop a shadow ray from the view (towards the sun, or a point light within its
+  sphere), and which posed surfaces go into the scene for those rays.
 ===========================================================================
 */
 
@@ -241,6 +244,70 @@ int main() {
 		std::printf( "animated player off screen, lamp beyond: %s, %s\n", KindName( kind ), StepName( step ) );
 		Expect( kind == OVC_ANIMATED && step == OVL_POSE_AND_CAST,
 			"an animated player just off screen is posed and casts into the view" );
+
+		// With ray tracing: lighting.comp's shadow rays, from what the view sees towards
+		// the sun (100000 units) and towards each point light within its sphere
+		idVec3 sunLeft( 0.0f, 1.0f, 1.0f );		// up and to the left: shadows fall right, into the view
+		sunLeft.Normalize();
+		idVec3 sunRight( 0.0f, -1.0f, 1.0f );
+		sunRight.Normalize();
+		const bool raySunLeft = R_RayTracedShadowMayReachView( corners, player, sunLeft, 100000.0f, NULL, 0, 0, planes, 5 );
+		const bool raySunRight = R_RayTracedShadowMayReachView( corners, player, sunRight, 100000.0f, NULL, 0, 0, planes, 5 );
+		std::printf( "ray tracing, sun on the left: %s; on the right: %s\n", raySunLeft ? "may reach" : "cannot reach",
+			raySunRight ? "may reach" : "cannot reach" );
+		Expect( raySunLeft, "ray tracing: a sun on the player's far side throws its shadow into the view" );
+		Expect( !raySunRight, "ray tracing: a sun on the view's side throws it away" );
+		Expect( !R_RayTracedShadowMayReachView( corners, player, sunLeft, 0.0f, NULL, 0, 0, planes, 5 ),
+			"ray tracing: no sun shadows (r_rayTracingShadowStrength 0), no lights: nothing reaches" );
+
+		offViewRayLight_t lamps[ 2 ];
+		lamps[ 0 ].origin.Set( 500.0f, 200.0f, 0.0f );	// in view: the shadow goes left
+		lamps[ 0 ].radius = 2000.0f;
+		lamps[ 0 ].lightId = 1;
+		lamps[ 1 ].origin.Set( 500.0f, 900.0f, 0.0f );	// beyond the player: the shadow goes right
+		lamps[ 1 ].radius = 2000.0f;
+		lamps[ 1 ].lightId = 2;
+		const bool rayLampInView = R_RayTracedShadowMayReachView( corners, player, sunRight, 0.0f, lamps, 1, 0, planes, 5 );
+		const bool rayLamps = R_RayTracedShadowMayReachView( corners, player, sunRight, 0.0f, lamps, 2, 0, planes, 5 );
+		std::printf( "ray tracing, a lamp in view: %s; and a lamp beyond the player: %s\n",
+			rayLampInView ? "may reach" : "cannot reach", rayLamps ? "may reach" : "cannot reach" );
+		Expect( !rayLampInView, "ray tracing: a lamp in view throws the shadow of a player off screen away" );
+		Expect( rayLamps, "ray tracing: a lamp beyond a player off screen throws its shadow into the view" );
+		Expect( !R_RayTracedShadowMayReachView( corners, player, sunRight, 0.0f, lamps, 2, 2, planes, 5 ),
+			"ray tracing: suppressShadowInLightID leaves out that light" );
+		Expect( R_RayTracedShadowMayReachView( corners, player, sunRight, 0.0f, lamps, 2, 1, planes, 5 ),
+			"ray tracing: suppressShadowInLightID of another light leaves this one" );
+		lamps[ 1 ].radius = 250.0f;	// the player is 270 units from it
+		const bool rayLampShort = R_RayTracedShadowMayReachView( corners, player, sunRight, 0.0f, lamps, 2, 0, planes, 5 );
+		std::printf( "ray tracing, the lamp beyond lighting 250 units, the player 270 away: %s\n",
+			rayLampShort ? "may reach" : "cannot reach" );
+		Expect( !rayLampShort, "ray tracing: a box outside a light's sphere stops none of its rays" );
+
+		const offViewLightStep_t rayStep = R_OffViewLightStep( OVP_PENDING, true, raySunLeft );
+		std::printf( "ray tracing, animated player off screen, sun on the left: %s\n", StepName( rayStep ) );
+		Expect( rayStep == OVL_POSE_AND_CAST, "ray tracing: an animated player just off screen is posed for the shadow rays" );
+	}
+
+	// Which surfaces of a posed model ray tracing takes for the shadow rays: what it takes in view
+	{
+		struct surfaceCase_t {
+			offViewRaySurface_t surface;
+			bool expected;
+			const char* name;
+		};
+		const surfaceCase_t cases[] = {
+			{ { true, true, false, false, false }, true, "drawn, casts a shadow" },
+			{ { false, true, false, false, false }, false, "shadow-only mesh (no stages), left out in view too" },
+			{ { true, false, false, false, false }, false, "drawn, casts no shadow" },
+			{ { true, true, true, false, false }, false, "translucent" },
+			{ { true, true, false, true, false }, false, "skinned on the GPU: its vertices are the bind pose" },
+			{ { true, true, false, false, true }, false, "built for one frame" },
+		};
+		for ( size_t i = 0; i < sizeof( cases ) / sizeof( cases[ 0 ] ); ++i ) {
+			const bool taken = R_RayTracedShadowSurface( cases[ i ].surface );
+			std::printf( "ray tracing, surface %-54s %s\n", cases[ i ].name, taken ? "taken" : "left out" );
+			Expect( taken == cases[ i ].expected, cases[ i ].name );
+		}
 	}
 
 	if ( failures == 0 ) {
