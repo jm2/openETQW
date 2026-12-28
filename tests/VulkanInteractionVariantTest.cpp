@@ -174,9 +174,10 @@ static bool ReadFile( const char* path, idStr& text ) {
 	if ( file == NULL ) {
 		return false;
 	}
-	char buffer[ 4096 ];
+	char buffer[ 4097 ];
 	size_t count;
-	while ( ( count = std::fread( buffer, 1, sizeof( buffer ), file ) ) > 0 ) {
+	while ( ( count = std::fread( buffer, 1, sizeof( buffer ) - 1, file ) ) > 0 ) {
+		buffer[ count ] = '\0';	// idStr::Append( text, l ) reads text[ l ] before it checks l
 		text.Append( buffer, static_cast< int >( count ) );
 	}
 	std::fclose( file );

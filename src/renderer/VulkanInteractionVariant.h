@@ -198,8 +198,15 @@ inline idStr VulkanShaderSourceWithDefines( const char* source, int length, cons
 			break;	// #version, or the first token that is not
 		}
 	}
+	// idStr::Append( text, l ) reads text[ l ] before it checks l, so it would read one
+	// past a source that has no NUL after it; these appends read only [ from, to )
 	idStr text;
-	text.Append( source, insertAt );
+	auto AppendSource = [&]( int from, int to ) {
+		for ( int at = from; at < to; ++at ) {
+			text.Append( source[ at ] );
+		}
+	};
+	AppendSource( 0, insertAt );
 	if ( versionLine && ( insertAt == 0 || ( source[ insertAt - 1 ] != '\n' && source[ insertAt - 1 ] != '\r' ) ) ) {
 		text.Append( '\n' );	// a #version line the file ends on
 	}
@@ -207,7 +214,7 @@ inline idStr VulkanShaderSourceWithDefines( const char* source, int length, cons
 	text += "#line ";
 	text += lineAfter;
 	text += "\n";
-	text.Append( source + insertAt, length - insertAt );
+	AppendSource( insertAt, length );
 	return text;
 }
 
