@@ -462,6 +462,17 @@ effect_game_clock_test = executable(
 )
 test('effect-game-clock', effect_game_clock_test, suite: 'unit', timeout: 30)
 
+# A new client is let through to the game's ServerAllowClient only while a map is spawned (it is
+# told the server is spawning, or has no map): a listen host let a connect read during its map
+# load in beside every bot (#526)
+connect_gate_test = executable(
+  'openetqw-connect-gate-test',
+  files('ConnectGateTest.cpp'),
+  include_directories: include_directories('../src/framework/async'),
+  install: false,
+)
+test('connect-gate', connect_gate_test, suite: 'unit', timeout: 30)
+
 # A fresh profile's graphics preset: retail's device.info table, read by PCI ID (#387)
 machine_spec_test = executable(
   'openetqw-machine-spec-test',
@@ -485,6 +496,28 @@ reload_engine_test = executable(
   install: false,
 )
 test('reload-engine-args', reload_engine_test, suite: 'unit', timeout: 30)
+
+# A bot is not given a slot whose last client's player the game has not removed yet: a
+# console addbot right after a connect that kicked a bot took over the departing player (#525)
+bot_slot_test = executable(
+  'openetqw-bot-slot-test',
+  files('BotSlotTest.cpp'),
+  include_directories: engine_include_dirs,
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('bot-slot', bot_slot_test, suite: 'unit', timeout: 30)
+# bot-slot-sites: AsyncServer.cpp takes BotSlot.h's rule (the marker set on every drop,
+# cleared whenever gameFrame restarts, read where a bot gets its slot)
+test(
+  'bot-slot-sites',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_bot_slot_sites.py'],
+  suite: 'unit',
+  timeout: 30,
+)
 
 # Every package carries the licence texts (GPL, SDK EULA, third-party notices)
 test(
@@ -918,6 +951,18 @@ if build_dedicated
     timeout: 120,
   )
 
+  # a server with no map (a denied map start) answers a connect "Server has no map" and lets no
+  # client in (#526), on synthetic data
+  test(
+    'connect-no-map',
+    py,
+    args: [meson.project_source_root() / 'tests' / 'test_connect_no_map.py', '--ded-binary', retail_install_check_ded,
+           '--game-module', game_module_built],
+    workdir: meson.project_source_root(),
+    suite: 'unit',
+    timeout: 120,
+  )
+
   all_stock_maps_ded = meson.project_build_root() / engine_ded_binary_name
   if host_system == 'windows'
     all_stock_maps_ded += '.exe'
@@ -966,6 +1011,26 @@ if build_dedicated
     suite: ['integration'],
     protocol: 'exitcode',
     timeout: 300,
+    is_parallel: false,
+  )
+  # an addbot right after a connect that kicked a bot gets a player of its own, not
+  # the kicked bot's departing one; 5 runs, each on a server of its own: the window
+  # is one game tick (#525)
+  test(
+    'bot-slot-reuse',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_bot_full_server_join.py',
+      '--ded-binary', all_stock_maps_ded,
+      '--slot-reuse', '5',
+      '--port', '29963',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'bot-slot-reuse',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['integration'],
+    protocol: 'exitcode',
+    # 5 runs of up to 180 s of load and 60 s of bots each, with room for a slow host
+    timeout: 1800,
     is_parallel: false,
   )
   # a connected client ignores a late, duplicate challengeResponse (#216)
@@ -1498,6 +1563,25 @@ if build_engine and build_dedicated
       is_parallel: false,
     )
   endforeach
+
+  # a connect while a listen host loads a map is refused until the load is done, so the host and
+  # its bots keep to si_maxPlayers (#526); the Vulkan client hosts, a raw UDP peer connects
+  test(
+    'bot-listen-host-load',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_bot_full_server_join.py',
+      '--listen-host',
+      '--client-binary', campaign_client,
+      '--port', '29965',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'bot-listen-host-load',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 600,
+    is_parallel: false,
+  )
 
   # ground cover costs only what is in view, and only when it changes
   test(

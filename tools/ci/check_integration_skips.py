@@ -75,6 +75,7 @@ NOT_INTEGRATION = {
     "tests/test_frame_cap_cvars.py",
     "tests/test_default_binds.py",
     "tests/test_log_version.py",
+    "tests/test_connect_no_map.py",
     # harness unit tests: import etqw_harness, start no engine, read no retail data
     "tests/test_harness_failure_markers.py",
     "tests/test_harness_private_dirs.py",
