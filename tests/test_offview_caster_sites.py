@@ -38,7 +38,14 @@ tr_light.cpp, ray tracing:
                                surfaces to the back end (viewDef_s::rayTracingShadowCasters)
   RayTracedShadowSurface       takes a surface as R_RayTracedShadowSurface says
 Nowhere in tr_light.cpp or OffViewCasters.h is one of those decisions called and its
-answer dropped (a call standing as a statement of its own).
+answer dropped (a call standing as a statement of its own). Where a swap of arguments
+would compile, each argument of a decision is the one its parameter, by the header's
+name and order, must be given (ARGUMENTS): R_OffViewEntityTraits' animated and
+stuffModel, for one. PoseOffViewModel is walked through its branches for each answer of
+R_OffViewPoseWork, and does only what that answer means (POSE_WORK): none returns
+false, reuse takes the view's snapshot and returns true, and neither poses the model
+again. MarkViewedEntities marks a space its scissor culled whole OVV_CULLED_WHOLE and a
+drawn one OVV_DRAWN, the greater, so a drawn space wins.
 src/renderer/VulkanBackend.cpp: puts view->rayTracingShadowCasters in the scene as
   shadowOnly geometry, before R_RayTracingDrawView.
 src/renderer/draw_raytracing.cpp: gives shadowOnly instances their own mask, and
@@ -153,6 +160,86 @@ ORDERS = (
     ("AddOffViewShadows", r"\bSurfaceSharesLightArea\s*\(", r"\bPoseOffViewGroup\s*\(",
      "the area test before posing: a light in other areas does not pose a model it cannot shadow"),
 )
+
+# The calls of OffViewCasters.h's decisions whose arguments a swap would still compile:
+# (function the calls are in, decision, ((parameter, what its argument must be), ...)).
+# Every call of the decision in that function is held to it, argument by argument, and
+# the parameters must be the header's, in its order.
+ARGUMENTS = (
+    ("OffViewEntityKind", "R_OffViewEntityTraits", (
+        ("entity", r"\*\s*entity"),
+        ("inView", r"false|inView"),
+        ("animated", r"hasModel\s*&&\s*entity\s*->\s*hModel\s*->\s*IsDynamicModel\s*\(\s*\)\s*!=\s*DM_STATIC"),
+        ("stuffModel", r"hasModel\s*&&\s*R_IsStuffModel\s*\(\s*entity\s*->\s*hModel\s*\)"),
+        ("beyondVisDist", r"beyondVisDist"),
+        ("viewID", r"view\s*->\s*renderView\s*\.\s*viewID"),
+        ("gpuSpec", r"com_gpuSpec\s*\.\s*GetInteger\s*\(\s*\)"))),
+    ("OffViewEntityKind", "R_OffViewCasterKind", (
+        ("entity", r"traits"),
+        ("animatedCasters", r"r_offViewAnimatedShadows\s*\.\s*GetBool\s*\(\s*\)"))),
+    ("OffViewEntityInView", "R_OffViewEntityInView", (
+        ("hasSpace", r"viewed\s*!=\s*OVV_NONE"),
+        ("spacesCulledWhole", r"viewed\s*==\s*OVV_CULLED_WHOLE"),
+        ("rayTracing", r"rayTracing"))),
+    ("PoseOffViewModel", "R_OffViewPoseWork", (
+        ("calledBack", r"done\s*->\s*calledBack"),
+        ("instantiateTried", r"done\s*->\s*instantiateTried"),
+        ("instantiated", r"done\s*->\s*model\s*!=\s*NULL"))),
+    ("AddOffViewShadows", "R_OffViewLightStep", (
+        ("pose", r"group\s*\.\s*pose"),
+        ("boundsKnown", r"boundsKnown"),
+        ("mayReach", r"mayReach"))),
+    ("AddRayTracingOffViewCasters", "R_OffViewLightStep", (
+        ("pose", r"OVP_PENDING"),
+        ("boundsKnown", r"!\s*bounds\s*\.\s*IsCleared\s*\(\s*\)"),
+        ("mayReach", r"mayReach"))),
+    ("ShadowMayReachView", "R_ParallelShadowMayReachView", (
+        ("corners", r"corners"),
+        ("direction", r"direction"),
+        ("extrusion", r"R_ParallelShadowExtrusion\s*\(\s*corners\s*,\s*direction\s*,\s*lightBounds\s*\)"),
+        ("planes", r"view\s*->\s*frustum"),
+        ("numPlanes", r"view\s*->\s*numPlanes"))),
+    ("ShadowMayReachView", "R_PointShadowMayReachView", (
+        ("corners", r"corners"),
+        ("worldBox", r"world"),
+        ("origin", r"origin"),
+        ("farthest", r"R_FarthestBoundsPoint\s*\(\s*lightBounds\s*,\s*origin\s*\)"),
+        ("planes", r"view\s*->\s*frustum"),
+        ("numPlanes", r"view\s*->\s*numPlanes"))),
+    ("AddRayTracingOffViewCasters", "R_RayTracedShadowMayReachView", (
+        ("corners", r"corners"),
+        ("worldBox", r"worldBounds"),
+        ("towardsSun", r"towardsSun"),
+        ("sunDistance", r"sunSuppressed\s*\?\s*0(?:\.0*)?f?\s*:\s*sunDistance"),
+        ("lights", r"lights\s*\.\s*Begin\s*\(\s*\)"),
+        ("numLights", r"lights\s*\.\s*Num\s*\(\s*\)"),
+        ("suppressedLightId", r"entity\s*->\s*suppressShadowInLightID"),
+        ("planes", r"view\s*->\s*frustum"),
+        ("numPlanes", r"view\s*->\s*numPlanes"))),
+)
+
+# What PoseOffViewModel must do for each answer of R_OffViewPoseWork, walked through its
+# branches: (answer, what it means, {action: "no" (on no path), "may" (on some path) or
+# "yes" (on every path)}, what it must return, or None).
+POSE_ACTIONS = (
+    ("callback", r"->\s*callback\s*\(", "runs the render callback", "run the render callback"),
+    ("instantiate", r"\bBackendInstantiateDynamicModel\s*\(", "instantiates the model", "instantiate the model"),
+    ("reuse", r"\bspace\s*->\s*model\s*=\s*done\s*->\s*model\b", "takes the view's snapshot",
+     "take the view's snapshot"),
+)
+POSE_WORK = (
+    ("OVW_NONE", "the view's instantiation failed",
+     {"callback": "no", "instantiate": "no", "reuse": "no"}, "false"),
+    ("OVW_REUSE", "the view instantiated it",
+     {"callback": "no", "instantiate": "no", "reuse": "yes"}, "true"),
+    ("OVW_INSTANTIATE", "the view ran its callback",
+     {"callback": "no", "instantiate": "yes", "reuse": "no"}, None),
+    ("OVW_CALLBACK_AND_INSTANTIATE", "the view did neither",
+     {"callback": "may", "instantiate": "yes", "reuse": "no"}, None),
+)
+
+# MarkViewedEntities keeps the greatest mark of an entity's spaces, so a drawn one wins
+VIEWED = ("OVV_NONE", "OVV_CULLED_WHOLE", "OVV_DRAWN")
 
 MASKS = {
     # lighting.comp name: draw_raytracing.cpp name
@@ -272,6 +359,161 @@ def call_arguments(text, start):
     return args
 
 
+def parameter_names(text, name):
+    """The parameter names of the definition of name in text, or None."""
+    for match in re.finditer(r"\b" + re.escape(name) + r"\s*\(", text):
+        if not is_definition(text, match):
+            continue
+        names = []
+        for parameter in call_arguments(text, match.end() - 1):
+            parameter = re.sub(r"\[[^\]]*\]|=.*$", "", parameter, flags=re.S)
+            words = re.findall(r"\w+", parameter)
+            if words:
+                names.append(words[-1])
+        return names
+    return None
+
+
+def skip_space(text, pos):
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    return pos
+
+
+def parse_statements(text, pos, end):
+    """The statements of text[pos:end]: ("if", condition, then, else or None), ("loop", body),
+    ("block", statements) or ("stmt", text)."""
+    statements = []
+    pos = skip_space(text, pos)
+    while pos < end:
+        statement, pos = parse_statement(text, pos, end)
+        statements.append(statement)
+        pos = skip_space(text, pos)
+    return statements
+
+
+def parse_statement(text, pos, end):
+    if text[pos] == "{":
+        close = pos + len(matching_block(text, pos) or text[pos:end]) - 1
+        return ("block", parse_statements(text, pos + 1, close)), close + 1
+    keyword = re.compile(r"(if|for|while|switch)\s*\(").match(text, pos)
+    if keyword is not None:
+        close = paren_end(text, keyword.end() - 1)
+        condition = text[keyword.end():close - 1]
+        then, after = parse_statement(text, skip_space(text, close), end)
+        if keyword.group(1) != "if":
+            return ("loop", [then]), after
+        other = re.compile(r"else\b").match(text, skip_space(text, after))
+        if other is None:
+            return ("if", condition, [then], None), after
+        otherwise, after = parse_statement(text, skip_space(text, other.end()), end)
+        return ("if", condition, [then], [otherwise]), after
+    if re.compile(r"do\b").match(text, pos):
+        body, after = parse_statement(text, skip_space(text, pos + 2), end)
+        semicolon = text.find(";", after)
+        return ("loop", [body]), (semicolon + 1 if semicolon >= 0 else end)
+    depth = 0
+    for i in range(pos, end):
+        if text[i] in "([{":
+            depth += 1
+        elif text[i] in ")]}":
+            depth -= 1
+        elif text[i] == ";" and depth == 0:
+            return ("stmt", " ".join(text[pos:i].split())), i + 1
+    return ("stmt", " ".join(text[pos:end].split())), end
+
+
+def split_top(text, operator):
+    """text split at operator outside parentheses."""
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        if text[i] in "([{":
+            depth += 1
+        elif text[i] in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith(operator, i):
+            parts.append(text[start:i])
+            start = i + len(operator)
+            i = start
+            continue
+        i += 1
+    parts.append(text[start:])
+    return [part.strip() for part in parts]
+
+
+def condition_value(condition, variable, value):
+    """True, False, or None when it depends on more than variable being value."""
+    condition = " ".join(condition.split())
+    while condition.startswith("(") and paren_end(condition, 0) == len(condition):
+        condition = condition[1:-1].strip()
+    for operator in ("||", "&&"):
+        parts = split_top(condition, operator)
+        if len(parts) > 1:
+            values = [condition_value(part, variable, value) for part in parts]
+            if operator == "||":
+                return True if True in values else (False if all(v is False for v in values) else None)
+            return False if False in values else (True if all(v is True for v in values) else None)
+    if condition.startswith("!") and not condition.startswith("!="):
+        inner = condition_value(condition[1:], variable, value)
+        return None if inner is None else not inner
+    if condition in ("true", "false"):
+        return condition == "true"
+    name = re.escape(variable)
+    compare = re.fullmatch(name + r"\s*(==|!=)\s*(\w+)|(\w+)\s*(==|!=)\s*" + name, condition)
+    if compare is not None:
+        operator = compare.group(1) or compare.group(4)
+        other = compare.group(2) or compare.group(3)
+        return (other == value) == (operator == "==")
+    return None
+
+
+def walk(statements, variable, value, actions, certain, trace):
+    """Follows statements with variable equal to value. trace gets (action, certain) for
+    each action reached in order. Returns what a return reached on every path gives, or
+    None when the statements can end without one."""
+    for statement in statements:
+        kind = statement[0]
+        if kind == "stmt":
+            for name, pattern, _, _ in actions:
+                if re.search(pattern, statement[1]):
+                    trace.append((name, certain))
+            returned = re.fullmatch(r"return\b\s*(.*)", statement[1])
+            if returned is not None and certain:
+                return returned.group(1)
+        elif kind == "block":
+            result = walk(statement[1], variable, value, actions, certain, trace)
+            if result is not None:
+                return result
+        elif kind == "loop":
+            walk(statement[1], variable, value, actions, False, trace)
+        else:
+            _, condition, then, otherwise = statement
+            for name, pattern, _, _ in actions:
+                if re.search(pattern, condition):
+                    trace.append((name, False))
+            taken = condition_value(condition, variable, value)
+            if taken is None:
+                walk(then, variable, value, actions, False, trace)
+                if otherwise is not None:
+                    walk(otherwise, variable, value, actions, False, trace)
+                continue
+            branch = then if taken else otherwise
+            if branch is not None:
+                result = walk(branch, variable, value, actions, certain, trace)
+                if result is not None:
+                    return result
+    return None
+
+
+def enum_values(text, name):
+    """The names of enum name's values, in order, or None (also when one is given a value)."""
+    match = re.search(r"\benum\s+" + re.escape(name) + r"\s*\{([^}]*)\}", text)
+    if match is None:
+        return None
+    values = [value.strip() for value in match.group(1).split(",") if value.strip()]
+    return None if any("=" in value for value in values) else values
+
+
 def mask_values(text, pattern):
     return {m.group(1): int(m.group(2), 16) for m in re.finditer(pattern, text)}
 
@@ -366,6 +608,129 @@ class Checker:
             self.fail("R_BuildDrawView", "tr_light.cpp R_BuildDrawView: does not note the models it instantiates")
         else:
             self.ok("tr_light.cpp R_BuildDrawView notes the callbacks it runs and the models it instantiates")
+
+    def arguments(self):
+        """Each argument of a decision comes from what its parameter means."""
+        text = self.read("src/renderer/tr_light.cpp")[1]
+        header = self.read("src/renderer/OffViewCasters.h")[1]
+        if text is None or header is None:
+            return
+        before = len(self.failures)
+        for function, decision, bound in ARGUMENTS:
+            expected = [name for name, _ in bound]
+            names = parameter_names(header, decision)
+            if names != expected:
+                self.fail(decision, f"OffViewCasters.h {decision} takes ({', '.join(names or [])}), not the"
+                          f" ({', '.join(expected)}) this test binds its arguments to")
+                continue
+            found = function_body(text, function)
+            if found is None:
+                self.fail(function, f"tr_light.cpp: no definition of {function} (to call {decision})")
+                continue
+            start, body = found
+            calls = [call for call in re.finditer(r"\b" + decision + r"\s*\(", body)]
+            if not calls:
+                self.fail(function, f"tr_light.cpp {function}: no call of {decision}")
+            for call in calls:
+                line = text.count("\n", 0, start + call.start()) + 1
+                given = call_arguments(body, call.end() - 1)
+                if len(given) != len(bound):
+                    self.fail(function, f"tr_light.cpp:{line} {function}: {decision} with {len(given)} arguments,"
+                              f" not {len(bound)}")
+                    continue
+                for (name, pattern), argument in zip(bound, given):
+                    argument = " ".join(argument.split())
+                    if not re.fullmatch(pattern, argument):
+                        self.fail(function, f"tr_light.cpp:{line} {function}: {decision}'s {name} is `{argument}`,"
+                                  f" not what it means (`{pattern}`)")
+        if len(self.failures) == before:
+            self.ok("tr_light.cpp gives the off-view decisions each argument from what its parameter means")
+
+    def pose_work(self):
+        """PoseOffViewModel does, for each answer of R_OffViewPoseWork, what it means."""
+        text = self.read("src/renderer/tr_light.cpp")[1]
+        header = self.read("src/renderer/OffViewCasters.h")[1]
+        if text is None or header is None:
+            return
+        answers = [answer for answer, _, _, _ in POSE_WORK]
+        values = enum_values(header, "offViewPoseWork_t")
+        if values is None or sorted(values) != sorted(answers):
+            self.fail("PoseOffViewModel", f"OffViewCasters.h offViewPoseWork_t is ({', '.join(values or [])}), not the"
+                      f" ({', '.join(answers)}) this test walks PoseOffViewModel for")
+            return
+        found = function_body(text, "PoseOffViewModel")
+        if found is None:
+            self.fail("PoseOffViewModel", "tr_light.cpp: no definition of PoseOffViewModel")
+            return
+        body = found[1]
+        statements = parse_statements(body, 1, len(body) - 1)
+        assigned = [s for s in statements if s[0] == "stmt" and
+                    re.fullmatch(r"const\s+offViewPoseWork_t\s+work\s*=\s*R_OffViewPoseWork\s*\(.*\)", s[1])]
+        if len(assigned) != 1 or len(re.findall(r"\bwork\s*=[^=]", body)) != 1:
+            self.fail("PoseOffViewModel", "tr_light.cpp PoseOffViewModel: does not take `work` once, from"
+                      " R_OffViewPoseWork, at the top of its body")
+            return
+        before = len(self.failures)
+        for answer, meaning, expected, returns in POSE_WORK:
+            trace = []
+            result = walk(statements, "work", answer, POSE_ACTIONS, True, trace)
+            for name, _, does, do in POSE_ACTIONS:
+                reached = [certain for action, certain in trace if action == name]
+                if expected[name] == "no" and reached:
+                    self.fail("PoseOffViewModel", f"tr_light.cpp PoseOffViewModel: for {answer} ({meaning}) it {does}")
+                elif expected[name] == "may" and not reached:
+                    self.fail("PoseOffViewModel", f"tr_light.cpp PoseOffViewModel: for {answer} ({meaning}) it never"
+                              f" {does}")
+                elif expected[name] == "yes" and True not in reached:
+                    self.fail("PoseOffViewModel", f"tr_light.cpp PoseOffViewModel: for {answer} ({meaning}) it does not"
+                              f" always {do}")
+            order = [action for action, _ in trace if action in ("callback", "instantiate")]
+            if "callback" in order and "instantiate" in order and order.index("callback") > order.index("instantiate"):
+                self.fail("PoseOffViewModel", f"tr_light.cpp PoseOffViewModel: for {answer} it instantiates the model"
+                          " before its render callback")
+            if returns is not None and result != returns:
+                outcome = f"returns {result}" if result is not None else "can end without a return"
+                self.fail("PoseOffViewModel", f"tr_light.cpp PoseOffViewModel: for {answer} ({meaning}) it {outcome},"
+                          f" not {returns}")
+        if len(self.failures) == before:
+            self.ok("tr_light.cpp PoseOffViewModel: for each answer of R_OffViewPoseWork, only what it means (none:"
+                    " false; reuse: the view's snapshot; else the callback when the view ran none, then the snapshot)")
+
+    def viewed(self):
+        """MarkViewedEntities: a space culled whole is OVV_CULLED_WHOLE, a drawn one OVV_DRAWN, and a drawn one wins."""
+        text = self.read("src/renderer/tr_light.cpp")[1]
+        if text is None:
+            return
+        values = enum_values(text, "offViewViewed_t")
+        if values is None or tuple(values) != VIEWED:
+            self.fail("MarkViewedEntities", f"tr_light.cpp offViewViewed_t is ({', '.join(values or [])}), not"
+                      f" ({', '.join(VIEWED)}) in that order, which MarkViewedEntities' Max needs (a drawn space wins)")
+            return
+        found = function_body(text, "MarkViewedEntities")
+        if found is None:
+            self.fail("MarkViewedEntities", "tr_light.cpp: no definition of MarkViewedEntities")
+            return
+        body = found[1]
+        marks = list(re.finditer(r"(!\s*)?\(?\s*space\s*->\s*culled\s*\)?\s*\?\s*(\w+)\s*:\s*(\w+)", body))
+        kept = re.search(r"\bint\s*&\s*viewed\s*=\s*offViewEntityViewed\s*\[\s*space\s*->\s*entityIndex\s*\]",
+                         body) and re.search(r"\bviewed\s*=\s*Max\s*\(\s*viewed\s*,", body)
+        if len(marks) != 1:
+            self.fail("MarkViewedEntities", f"tr_light.cpp MarkViewedEntities: {len(marks)} marks from space->culled,"
+                      " not one")
+            return
+        culled, drawn = marks[0].group(2), marks[0].group(3)
+        if marks[0].group(1):
+            culled, drawn = drawn, culled
+        if (culled, drawn) != ("OVV_CULLED_WHOLE", "OVV_DRAWN"):
+            self.fail("MarkViewedEntities", f"tr_light.cpp MarkViewedEntities: a space its scissor culled whole is marked"
+                      f" {culled} and a drawn one {drawn}, not OVV_CULLED_WHOLE and OVV_DRAWN (ray tracing would"
+                      " take the drawn ones again, or miss the ones culled whole)")
+        elif not kept:
+            self.fail("MarkViewedEntities", "tr_light.cpp MarkViewedEntities: does not keep the greatest mark of an"
+                      " entity's spaces (viewed = Max( viewed, ... ) on offViewEntityViewed[ space->entityIndex ])")
+        else:
+            self.ok("tr_light.cpp MarkViewedEntities: a space culled whole is OVV_CULLED_WHOLE, a drawn one OVV_DRAWN,"
+                    " and a drawn one wins")
 
     def results_used(self):
         """No decision is called as a statement of its own, its answer dropped."""
@@ -540,6 +905,9 @@ def main(argv):
     checker.sites()
     checker.orders()
     checker.build_view()
+    checker.arguments()
+    checker.pose_work()
+    checker.viewed()
     checker.results_used()
     checker.backend()
     checker.masks()

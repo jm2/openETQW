@@ -310,8 +310,9 @@ the sphere of, up to the light. So the box shadows the view if the sun's rays ca
 shadow there (R_ParallelShadowMayReachView, against the rays), or if it is inside a
 light's sphere and that light's shadow of it, which ends at the sphere, may reach the
 view (R_PointShadowMayReachView). suppressedLightId: the entity's
-suppressShadowInLightID; that light needs no shadow of it. Conservative, as the tests
-it takes.
+suppressShadowInLightID; that light needs no shadow of it, so it alone does not get the
+model posed. Once posed for another light, the model stops that light's shadow rays too:
+the scene has one instance of it for every light. Conservative, as the tests it takes.
 ====================
 */
 inline bool R_RayTracedShadowMayReachView( const idVec3 corners[ 8 ], const idBounds& worldBox,

@@ -21,11 +21,14 @@ Since the #536 review:
   whole is out of view (nothing of it is in the scene); stencil shadows cast it from
   that space.
 - R_OffViewPoseWork: what R_BuildDrawView already did with an entity this view (its
-  callback, its snapshot) is not done again for its shadow.
+  callback, its snapshot) is not done again for its shadow: its answers, and the calls
+  PoseOffViewModel makes for each, in the shape offview-caster-sites holds it to
+  (SimulatePose; PoseOffViewModel itself needs a render world).
 - R_ParallelShadowExtrusion, R_FarthestBoundsPoint: the lengths the reach tests take
   from a light's bounds.
 - A randomized check, fixed seed: for boxes the view culls, every shadow point that
   sampling finds in view is one the reach tests let through (they are conservative).
+  The sun's are sampled over each ray's whole run through its light bounds.
 ===========================================================================
 */
 
@@ -48,6 +51,13 @@ static int failures = 0;
 static void Expect( bool ok, const char* what ) {
 	if ( !ok ) {
 		std::printf( "FAIL: %s\n", what );
+		failures++;
+	}
+}
+
+static void Expect( bool ok, const char* what, const char* detail ) {
+	if ( !ok ) {
+		std::printf( "FAIL: %s: %s\n", what, detail );
 		failures++;
 	}
 }
@@ -146,6 +156,32 @@ static const char* PoseWorkName( offViewPoseWork_t work ) {
 	return "?";
 }
 
+// The calls PoseOffViewModel (tr_light.cpp) makes for each answer of R_OffViewPoseWork,
+// in its shape, which offview-caster-sites holds it to: nothing for OVW_NONE, the view's
+// snapshot for OVW_REUSE, else the render callback for OVW_CALLBACK_AND_INSTANTIATE and
+// then an instantiation. PoseOffViewModel needs a render world, so it is not run here.
+// True: the entity has a pose for its shadow.
+struct poseCalls_t {
+	int		callbacks;
+	int		instantiations;
+	bool	snapshot;		// the latest instantiation gave one
+};
+
+static bool SimulatePose( offViewPoseWork_t work, poseCalls_t& calls ) {
+	if ( work == OVW_NONE ) {
+		return false;
+	}
+	if ( work == OVW_REUSE ) {
+		return calls.snapshot;
+	}
+	if ( work == OVW_CALLBACK_AND_INSTANTIATE ) {
+		calls.callbacks++;
+	}
+	calls.instantiations++;
+	calls.snapshot = true;	// a model that instantiates
+	return calls.snapshot;
+}
+
 // a small fixed-seed generator, the same sequence on every platform (xorshift32)
 static unsigned int randomState = 2463534242u;
 static float Random( float low, float high ) {
@@ -153,6 +189,27 @@ static float Random( float low, float high ) {
 	randomState ^= randomState >> 17;
 	randomState ^= randomState << 5;
 	return low + ( high - low ) * ( static_cast< float >( randomState >> 8 ) / 16777216.0f );
+}
+
+// The part of the ray from start along direction inside bounds, [ spanStart, spanEnd ]
+// with spanStart >= 0; false if it misses them
+static bool RaySpanInBounds( const idVec3& start, const idVec3& direction, const idBounds& bounds, float& spanStart,
+		float& spanEnd ) {
+	spanStart = 0.0f;
+	spanEnd = idMath::INFINITY;
+	for ( int axis = 0; axis < 3; ++axis ) {
+		if ( idMath::Fabs( direction[ axis ] ) < 1e-6f ) {
+			if ( start[ axis ] < bounds[ 0 ][ axis ] || start[ axis ] > bounds[ 1 ][ axis ] ) {
+				return false;
+			}
+			continue;
+		}
+		const float t0 = ( bounds[ 0 ][ axis ] - start[ axis ] ) / direction[ axis ];
+		const float t1 = ( bounds[ 1 ][ axis ] - start[ axis ] ) / direction[ axis ];
+		spanStart = Max( spanStart, Min( t0, t1 ) );
+		spanEnd = Min( spanEnd, Max( t0, t1 ) );
+	}
+	return spanStart <= spanEnd;
 }
 
 static idVec3 RandomDirection() {
@@ -360,9 +417,9 @@ int main() {
 		Expect( !rayLampInView, "ray tracing: a lamp in view throws the shadow of a player off screen away" );
 		Expect( rayLamps, "ray tracing: a lamp beyond a player off screen throws its shadow into the view" );
 		Expect( !R_RayTracedShadowMayReachView( corners, player, sunRight, 0.0f, lamps, 2, 2, planes, 5 ),
-			"ray tracing: suppressShadowInLightID leaves out that light" );
+			"ray tracing: suppressShadowInLightID leaves that light out of the reach test" );
 		Expect( R_RayTracedShadowMayReachView( corners, player, sunRight, 0.0f, lamps, 2, 1, planes, 5 ),
-			"ray tracing: suppressShadowInLightID of another light leaves this one" );
+			"ray tracing: suppressShadowInLightID of another light leaves this one in it" );
 		lamps[ 1 ].radius = 250.0f;	// the player is 270 units from it
 		const bool rayLampShort = R_RayTracedShadowMayReachView( corners, player, sunRight, 0.0f, lamps, 2, 0, planes, 5 );
 		std::printf( "ray tracing, the lamp beyond lighting 250 units, the player 270 away: %s\n",
@@ -502,38 +559,44 @@ int main() {
 			"stencil shadows: it casts from its space, not again off view" );
 	}
 
-	// What posing an animated model for its shadow takes, after what R_BuildDrawView did
+	// What posing an animated model for its shadow takes, after what R_BuildDrawView did:
+	// R_OffViewPoseWork's answer, then the calls PoseOffViewModel makes for it
+	// (SimulatePose), counted with the view's own. An entity is called back at most once a
+	// view and instantiated once, and has a pose when that instantiation gave a snapshot.
 	{
 		struct poseCase_t {
 			bool calledBack;
 			bool instantiateTried;
 			bool instantiated;
 			offViewPoseWork_t expected;
+			int callbacks;			// the view's and the shadow's, together
+			int instantiations;
+			bool posed;
 			const char* name;
 		};
 		const poseCase_t cases[] = {
-			{ false, false, false, OVW_CALLBACK_AND_INSTANTIATE, "the view did nothing with it (its bounds are out of view)" },
-			{ true, false, false, OVW_INSTANTIATE, "the view ran its callback, then culled it" },
-			{ true, true, true, OVW_REUSE, "the view ran its callback and instantiated it, then culled it" },
-			{ false, true, true, OVW_REUSE, "the view instantiated it (no callback), then culled it" },
-			{ true, true, false, OVW_NONE, "the view's instantiation failed" },
-			{ false, true, false, OVW_NONE, "the view's instantiation failed (no callback)" },
+			{ false, false, false, OVW_CALLBACK_AND_INSTANTIATE, 1, 1, true,
+				"the view did nothing with it (its bounds are out of view)" },
+			{ true, false, false, OVW_INSTANTIATE, 1, 1, true, "the view ran its callback, then culled it" },
+			{ true, true, true, OVW_REUSE, 1, 1, true, "the view ran its callback and instantiated it, then culled it" },
+			{ false, true, true, OVW_REUSE, 0, 1, true, "the view instantiated it (no callback), then culled it" },
+			{ true, true, false, OVW_NONE, 1, 1, false, "the view's instantiation failed" },
+			{ false, true, false, OVW_NONE, 0, 1, false, "the view's instantiation failed (no callback)" },
 		};
 		for ( size_t i = 0; i < sizeof( cases ) / sizeof( cases[ 0 ] ); ++i ) {
 			const offViewPoseWork_t work = R_OffViewPoseWork( cases[ i ].calledBack, cases[ i ].instantiateTried,
 				cases[ i ].instantiated );
-			std::printf( "%-72s %s\n", cases[ i ].name, PoseWorkName( work ) );
+			poseCalls_t calls;
+			calls.callbacks = cases[ i ].calledBack ? 1 : 0;
+			calls.instantiations = cases[ i ].instantiateTried ? 1 : 0;
+			calls.snapshot = cases[ i ].instantiated;
+			const bool posed = SimulatePose( work, calls );
+			std::printf( "%-62s %-25s %d callback(s), %d instantiation(s), %s\n", cases[ i ].name, PoseWorkName( work ),
+				calls.callbacks, calls.instantiations, posed ? "posed" : "not posed" );
 			Expect( work == cases[ i ].expected, cases[ i ].name );
+			Expect( calls.callbacks == cases[ i ].callbacks && calls.instantiations == cases[ i ].instantiations &&
+				posed == cases[ i ].posed, cases[ i ].name, "called back at most once a view, instantiated once" );
 		}
-		// a view that ran the callback and posed the model, then culled it: no second of either
-		int callbacks = 1;
-		int instantiations = 1;
-		const offViewPoseWork_t work = R_OffViewPoseWork( true, true, true );
-		callbacks += work == OVW_CALLBACK_AND_INSTANTIATE ? 1 : 0;
-		instantiations += work == OVW_CALLBACK_AND_INSTANTIATE || work == OVW_INSTANTIATE ? 1 : 0;
-		std::printf( "culled after the view posed it, then posed for its shadow: %d callback(s), %d instantiation(s)\n",
-			callbacks, instantiations );
-		Expect( callbacks == 1 && instantiations == 1, "an entity is called back and posed once a view" );
 	}
 
 	// The lengths the reach tests take from a light's bounds
@@ -568,8 +631,10 @@ int main() {
 		const int samples = 64;
 		int culled = 0, hitsPoint = 0, hitsParallel = 0, hitsRayPoint = 0, hitsRaySun = 0;
 		int missedPoint = 0, missedParallel = 0, missedRayPoint = 0, missedRaySun = 0;
+		float longestSunSample = 0.0f, longestExtrusion = 0.0f;
 		for ( int trial = 0; trial < trials; ++trial ) {
-			// a view from the origin: 90 by 74 degrees, a near plane at 4, planes facing out
+			// a view from the origin: 90 by 74 degrees, planes facing out; the fifth, on
+			// -forward with SetDist( 4 ) (idPlane: normal * p = dist), is 4 units behind the eye
 			const idVec3 forward = RandomDirection();
 			idVec3 left, up;
 			forward.NormalVectors( left, up );
@@ -617,8 +682,9 @@ int main() {
 			sunBounds.AddPoint( idVec3( Random( 0.0f, 2000.0f ), Random( 0.0f, 2000.0f ), Random( 0.0f, 2000.0f ) ) );
 			const bool point = R_PointShadowMayReachView( corners, world, origin, R_FarthestBoundsPoint( lightBounds, origin ),
 				planes, 5 );
-			const bool parallel = R_ParallelShadowMayReachView( corners, sunRays,
-				R_ParallelShadowExtrusion( corners, sunRays, sunBounds ), planes, 5 );
+			const float extrusion = R_ParallelShadowExtrusion( corners, sunRays, sunBounds );
+			longestExtrusion = Max( longestExtrusion, extrusion );
+			const bool parallel = R_ParallelShadowMayReachView( corners, sunRays, extrusion, planes, 5 );
 			offViewRayLight_t rayLight;
 			rayLight.origin = origin;
 			rayLight.radius = radius;
@@ -640,9 +706,14 @@ int main() {
 						if ( ( p - origin ).Length() < radius ) foundRayPoint = true;
 					}
 				}
-				// the sun's: along its rays, within the light bounds (stencil) or 100000 units (ray tracing)
-				const idVec3 s = q + sunRays * Random( 0.0f, 5000.0f );
-				if ( InsidePlanes( s, planes, 5 ) && sunBounds.ContainsPoint( s ) ) foundParallel = true;
+				// the sun's: along its rays, within the light bounds (stencil: anywhere on the
+				// ray's run through them) or 100000 units (ray tracing)
+				float spanStart, spanEnd;
+				if ( RaySpanInBounds( q, sunRays, sunBounds, spanStart, spanEnd ) ) {
+					longestSunSample = Max( longestSunSample, spanEnd );
+					const idVec3 s = q + sunRays * Random( spanStart, spanEnd );
+					if ( InsidePlanes( s, planes, 5 ) && sunBounds.ContainsPoint( s ) ) foundParallel = true;
+				}
 				if ( InsidePlanes( q + sunRays * Random( 0.0f, 100000.0f ), planes, 5 ) ) foundRaySun = true;
 			}
 			hitsPoint += foundPoint;
@@ -657,6 +728,8 @@ int main() {
 		std::printf( "randomized: %d culled boxes; shadows found in view (point, sun, ray-traced point, ray-traced sun):"
 			" %d %d %d %d; of those the tests dropped: %d %d %d %d\n", culled, hitsPoint, hitsParallel, hitsRayPoint,
 			hitsRaySun, missedPoint, missedParallel, missedRayPoint, missedRaySun );
+		std::printf( "randomized: the sun's samples run to %.0f units along its rays (the longest extrusion %.0f)\n",
+			longestSunSample, longestExtrusion );
 		Expect( hitsPoint >= 100 && hitsParallel >= 100 && hitsRayPoint >= 100 && hitsRaySun >= 100,
 			"randomized: sampling finds enough shadows in view to test the reach tests on" );
 		Expect( missedPoint == 0, "randomized: no point light's shadow in view is dropped" );

@@ -3120,10 +3120,10 @@ namespace {
 	// poses it, as one in view does.
 	bool PoseOffViewModel( viewEntity_s* space, const viewDef_s* view ) {
 		renderEntity_t* entity = space->entityDef;
+		static const viewEntityPose_t notDone = { false, false, NULL };	// an entity R_BuildDrawView has no note of
 		const viewEntityPose_t* done = ViewEntityPose( space->entityIndex );
-		const offViewPoseWork_t work = done != NULL ?
-			R_OffViewPoseWork( done->calledBack, done->instantiateTried, done->model != NULL ) :
-			R_OffViewPoseWork( false, false, false );
+		if ( done == NULL ) done = &notDone;
+		const offViewPoseWork_t work = R_OffViewPoseWork( done->calledBack, done->instantiateTried, done->model != NULL );
 		if ( work == OVW_NONE ) return false;
 		if ( work == OVW_REUSE ) {
 			space->model = done->model;
@@ -4182,9 +4182,20 @@ namespace {
 	surfaces the view culls of what it sees are not here: ray tracing has no off-view
 	casters of those.
 
-	The entity's shadow limits hold as AddOffViewShadows applies them: shadowSpec and the
-	shadow distance (EntityShadowInViewRange), dontCastFromAtmosLight for the sun, and
-	suppressShadowInViewID/InLightID.  The stencil pass's area test
+	The entity's limits that do not depend on the light hold as AddOffViewShadows applies
+	them: suppressShadowInViewID, shadowSpec and the shadow distance
+	(EntityShadowInViewRange); one outside them is not posed.  The per-light ones only
+	take a light out of the reach test: suppressShadowInLightID's light, and the sun for
+	dontCastFromAtmosLight.  So a model whose shadow only that light could bring into the
+	view is not posed, but once another light's shadow of it may reach the view, its
+	instance (RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK) stops every light's shadow rays,
+	that light's included, as ray tracing does in view, where it applies no entity
+	limits.  The scene has no per-light masks to do better.  A vehicle whose own light
+	does not shadow it (the game's sdVehicleLightSystem sets its suppressShadowInLightID
+	to that light, for noSelfShadow) still stops that light's shadow rays, if it casts
+	any, once the sun or a lamp has it posed; in view it always does.  The shadow
+	distance limits nothing for an entity whose shadowVisDistMult is 0, the game's
+	default.  The stencil pass's area test
 	(SurfaceSharesLightArea: the light's areas, SpaceInSun for the sun) is left out: it
 	is not conservative for a shadow ray.  A ray from a point the view sees runs straight
 	to the sun or the light, through any window or doorway it meets, with no portal
@@ -4225,6 +4236,10 @@ namespace {
 				idVec3 corners[ 8 ];
 				idBounds worldBounds;
 				BoxWorldCorners( bounds, modelMatrix, corners, worldBounds );
+				// dontCastFromAtmosLight does nothing here yet: only the game's sdLODEntity sets
+				// it, from its map keys, on render entities with no callback, which reach this
+				// pass only if a map gives one a dynamic model.  Kept for the rule, as the
+				// stencil pass applies it (EntityShadowInRange).
 				const bool sunSuppressed = entity->flags.dontCastFromAtmosLight ||
 					( entity->suppressShadowInLightID != 0 && entity->suppressShadowInLightID == sunLightId );
 				mayReach = R_RayTracedShadowMayReachView( corners, worldBounds, towardsSun, sunSuppressed ? 0.0f : sunDistance,
