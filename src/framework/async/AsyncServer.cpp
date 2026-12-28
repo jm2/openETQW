@@ -9,6 +9,7 @@
 
 #include "../precompiled.h"
 #include "AsyncNetwork.h"
+#include "ConnectGate.h"
 #include "../Session_local.h"
 #include "sdnet/SDNet.h"
 #include "AllowFailureReason.h"
@@ -1687,7 +1688,30 @@ void idAsyncServer::ProcessConnectMessage( const netadr_t from, const idBitMsg& 
 	}
 	const int numClients = GetNumClients() - numBots - ( existingSlot >= 0 && clients[ existingSlot ].clientState >= SCS_CONNECTED ? 1 : 0 );
 	allowFailureReason_t reason = ALLOWFAIL_UNKNOWN;
-	allowReply_t reply = ( resendResponse || game == NULL ) ? ALLOW_YES : game->ServerAllowClient( numClients, numBots, netAddr, netClientId, guid, password, reason );
+	allowReply_t reply = ALLOW_YES;
+	// a new client only while a map is spawned (ConnectGate.h): from a map's unload until the new
+	// map has loaded (FinishMapChange begins the bots right after, before any packet is read), and
+	// after a load that failed, the bots have no players for ServerAllowClient to find and kick,
+	// so it would let a human in beside them all (#526). A listen host's pacifier reads connects
+	// during the load; a server whose load failed, or whose first map start was denied, reads them
+	// with no map. Either way the client sends its connect again
+	switch ( Server_ConnectAnswer( resendResponse, sessLocal.MapSpawned(), sessLocal.insideExecuteMapChange ) ) {
+		case SERVER_CONNECT_ANSWER_AGAIN:
+			break;
+		case SERVER_CONNECT_SPAWNING:
+			reply = ALLOW_NOTYET;
+			reason = ALLOWFAIL_SERVERSPAWNING;
+			break;
+		case SERVER_CONNECT_NO_MAP:
+			reply = ALLOW_NOTYET;
+			reason = ALLOWFAIL_SERVERNOMAP;
+			break;
+		case SERVER_CONNECT_ASK_GAME:
+			if ( game != NULL ) {
+				reply = game->ServerAllowClient( numClients, numBots, netAddr, netClientId, guid, password, reason );
+			}
+			break;
+	}
 	if ( reply != ALLOW_YES ) {
 		const char* reasonStr = "Connection rejected";
 		switch ( reason ) {

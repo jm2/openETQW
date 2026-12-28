@@ -439,6 +439,17 @@ effect_game_clock_test = executable(
 )
 test('effect-game-clock', effect_game_clock_test, suite: 'unit', timeout: 30)
 
+# A new client is let through to the game's ServerAllowClient only while a map is spawned (it is
+# told the server is spawning, or has no map): a listen host let a connect read during its map
+# load in beside every bot (#526)
+connect_gate_test = executable(
+  'openetqw-connect-gate-test',
+  files('ConnectGateTest.cpp'),
+  include_directories: include_directories('../src/framework/async'),
+  install: false,
+)
+test('connect-gate', connect_gate_test, suite: 'unit', timeout: 30)
+
 # A fresh profile's graphics preset: retail's device.info table, read by PCI ID (#387)
 machine_spec_test = executable(
   'openetqw-machine-spec-test',
@@ -911,6 +922,18 @@ if build_dedicated
     'log-version',
     py,
     args: [meson.project_source_root() / 'tests' / 'test_log_version.py', '--ded-binary', retail_install_check_ded,
+           '--game-module', game_module_built],
+    workdir: meson.project_source_root(),
+    suite: 'unit',
+    timeout: 120,
+  )
+
+  # a server with no map (a denied map start) answers a connect "Server has no map" and lets no
+  # client in (#526), on synthetic data
+  test(
+    'connect-no-map',
+    py,
+    args: [meson.project_source_root() / 'tests' / 'test_connect_no_map.py', '--ded-binary', retail_install_check_ded,
            '--game-module', game_module_built],
     workdir: meson.project_source_root(),
     suite: 'unit',
@@ -1517,6 +1540,25 @@ if build_engine and build_dedicated
       is_parallel: false,
     )
   endforeach
+
+  # a connect while a listen host loads a map is refused until the load is done, so the host and
+  # its bots keep to si_maxPlayers (#526); the Vulkan client hosts, a raw UDP peer connects
+  test(
+    'bot-listen-host-load',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_bot_full_server_join.py',
+      '--listen-host',
+      '--client-binary', campaign_client,
+      '--port', '29965',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'bot-listen-host-load',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 600,
+    is_parallel: false,
+  )
 
   # ground cover costs only what is in view, and only when it changes
   test(
