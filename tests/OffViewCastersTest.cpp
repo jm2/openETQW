@@ -158,10 +158,11 @@ static const char* PoseWorkName( offViewPoseWork_t work ) {
 
 // The calls PoseOffViewModel (tr_light.cpp) makes for each answer of R_OffViewPoseWork,
 // in its shape, which offview-caster-sites holds it to: nothing for OVW_NONE, the view's
-// snapshot for OVW_REUSE, else the render callback for OVW_CALLBACK_AND_INSTANTIATE and
-// then an instantiation. PoseOffViewModel needs a render world, so it is not run here.
-// True: the entity has a pose for its shadow.
+// snapshot for OVW_REUSE, else the render callback for OVW_CALLBACK_AND_INSTANTIATE
+// when the entity has one, and then an instantiation. PoseOffViewModel needs a render
+// world, so it is not run here. True: the entity has a pose for its shadow.
 struct poseCalls_t {
+	bool	hasCallback;	// renderEntity_t::callback
 	int		callbacks;
 	int		instantiations;
 	bool	snapshot;		// the latest instantiation gave one
@@ -174,7 +175,7 @@ static bool SimulatePose( offViewPoseWork_t work, poseCalls_t& calls ) {
 	if ( work == OVW_REUSE ) {
 		return calls.snapshot;
 	}
-	if ( work == OVW_CALLBACK_AND_INSTANTIATE ) {
+	if ( work == OVW_CALLBACK_AND_INSTANTIATE && calls.hasCallback ) {
 		calls.callbacks++;
 	}
 	calls.instantiations++;
@@ -587,6 +588,8 @@ int main() {
 			const offViewPoseWork_t work = R_OffViewPoseWork( cases[ i ].calledBack, cases[ i ].instantiateTried,
 				cases[ i ].instantiated );
 			poseCalls_t calls;
+			// the view runs the callback of one that has it, before it instantiates it
+			calls.hasCallback = cases[ i ].calledBack || !cases[ i ].instantiateTried;
 			calls.callbacks = cases[ i ].calledBack ? 1 : 0;
 			calls.instantiations = cases[ i ].instantiateTried ? 1 : 0;
 			calls.snapshot = cases[ i ].instantiated;
