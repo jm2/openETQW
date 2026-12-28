@@ -24,7 +24,8 @@ layout( location = 2 ) in vec3 fragmentPosition;
 layout( location = 3 ) in vec3 fragmentTangent;
 layout( location = 4 ) in vec3 fragmentBitangent;
 layout( location = 5 ) in vec3 fragmentNormal;
-layout( location = 6 ) in vec4 fragmentBumpSpecularTexCoord;	// xy: the bump map's, zw: the specular map's (#510)
+layout( location = 6 ) in vec4 fragmentBumpSpecularTexCoord;	// xy: the bump map's, zw: the specular map's (#510);
+								// both the diffuse map's in the 160-byte variant (#535)
 layout( location = 0 ) out vec4 outColor;
 
 void main() {

@@ -326,6 +326,40 @@ vulkan_surface_stage_test = executable(
 )
 test('vulkan-surface-stage', vulkan_surface_stage_test, suite: 'unit', timeout: 30)
 
+# Which lit interaction a device's push constants allow
+# (src/renderer/VulkanInteractionVariant.h): 160-223 bytes draw the 40-float lit
+# variant, 224 or more each map's own texture matrix, less the albedo pass (#535)
+vulkan_interaction_variant_test = executable(
+  'openetqw-vulkan-interaction-variant-test',
+  files('VulkanInteractionVariantTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('vulkan-interaction-variant', vulkan_interaction_variant_test, suite: 'unit', timeout: 30)
+
+# The lit interaction's shaders declare the push block each variant's range holds:
+# 160 bytes with OPENETQW_INTERACTION_PER_MAP_MATRICES 0, 224 with 1 (#535)
+test(
+  'vulkan-interaction-push-layout',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_vulkan_interaction_push_layout.py'],
+  suite: 'unit',
+  timeout: 60,
+)
+
+# The same, with each variant compiled by glslangValidator and its SPIR-V's push block
+# measured; skips (77) where glslangValidator is not on PATH
+test(
+  'vulkan-interaction-push-layout-compiled',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_vulkan_interaction_push_layout.py', '--compile'],
+  suite: 'unit',
+  timeout: 120,
+)
+
 # A material naming a built-in (_white, _black, _flat ...) or a render target gets that
 # image, whatever its filter and clamp keywords; a second, defaulted _white stopped every
 # GUI fill drawing once the menu's Apply had reparsed the materials (#416)
