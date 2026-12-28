@@ -1636,6 +1636,7 @@ void R_RemoveUnecessaryViewLights( void ) {
 #include <vector>
 #include "Model.h"
 #include "Model_Stuff.h"
+#include "OffViewCasters.h"
 #include "ShadowCut.h"
 #include "VertexCache.h"
 #include "../decllib/declTypeHolder.h"
@@ -1691,6 +1692,9 @@ namespace {
 	// stages (textures/common/shadow and its kin). Retail's models carry one or more as a
 	// simpler stand-in for the visible mesh, which casts nothing itself. Never drawn.
 	idList< drawSurf_s* > frontEndShadowSurfaces;
+	// With ray tracing, the surfaces of animated models the view culled that cast into it
+	// (#536): viewDef_s::rayTracingShadowCasters
+	idList< drawSurf_s* > frontEndRayTracingShadowCasters;
 	idList< glIndex_t > frontEndInteractionIndexes;
 	idList< interactionGeometryRecord_t > frontEndInteractionGeometry;
 	idList< imposterCardGeometryRecord_t > frontEndImposterGeometry;
@@ -2871,8 +2875,9 @@ namespace {
 			if ( R_CullLocalBoxToViewdef( visibilityBounds, modelMatrix, view ) ) {
 				return false;
 			}
-			// Not the moving ones: the shadows of those out of sight are not drawn
-			// (GatherOffViewCasters takes the static ones).
+			// Not the moving ones: they stay in view whatever the portals see.  The static
+			// ones this culls cast from outside the view (GatherOffViewCasters); since #536
+			// so do the animated ones the view frustum culls.
 			if ( entity->callback == NULL && model->IsDynamicModel() == DM_STATIC && !R_IsStuffModel( model ) &&
 					!entity->flags.weaponDepthHack && entity->modelDepthHack == 0.0f &&
 					!entity->flags.pushIntoConnectedOutsideAreas && !entity->flags.pushIntoOutsideAreas ) {
@@ -2897,11 +2902,9 @@ namespace {
 	idCVar r_useShadowVisDistMult( "r_useShadowVisDistMult", "1.0", CVAR_RENDERER | CVAR_FLOAT,
 		"below 1, replaces every entity's shadow distance multiplier (shadowVisDistMult); 0 lifts the shadow distance limits" );
 
-	bool EntityShadowInRange( const renderEntity_t* entity, const viewLight_s* light, const float modelMatrix[ 16 ],
-			const viewDef_s* view ) {
+	// the limits that do not depend on the light: its shadowSpec and shadow distance
+	bool EntityShadowInViewRange( const renderEntity_t* entity, const float modelMatrix[ 16 ], const viewDef_s* view ) {
 		if ( entity->shadowSpec > com_gpuSpec.GetInteger() ) return false;
-		// retail 1.5: an entity flagged dontCastFromAtmosLight casts nothing from the atmosphere light (#170)
-		if ( entity->flags.dontCastFromAtmosLight && light->lightDef->flags.atmosphereLight ) return false;
 		const float override = r_useShadowVisDistMult.GetFloat();
 		const float mult = override < 1.0f ? override : entity->shadowVisDistMult;
 		if ( mult <= 0.0f ) return true;
@@ -2913,6 +2916,13 @@ namespace {
 		return R_DistanceVisibility( center, maxDist, entity->minVisDist, view );
 	}
 
+	bool EntityShadowInRange( const renderEntity_t* entity, const viewLight_s* light, const float modelMatrix[ 16 ],
+			const viewDef_s* view ) {
+		// retail 1.5: an entity flagged dontCastFromAtmosLight casts nothing from the atmosphere light (#170)
+		if ( entity->flags.dontCastFromAtmosLight && light->lightDef->flags.atmosphereLight ) return false;
+		return EntityShadowInViewRange( entity, modelMatrix, view );
+	}
+
 	// outside portals cast, and only from the atmosphere light: they keep the sun out of
 	// the rooms behind them
 	bool MaterialCastsFromLight( const idMaterial* material, const viewLight_s* light ) {
@@ -2922,23 +2932,28 @@ namespace {
 
 	// Off-view shadow casters (#128).  The view's draw surfaces are only the casters it
 	// sees.  Doom 3 takes a light's casters from the light's side, so a surface the view
-	// culled still casts when its shadow may fall in view.  Static geometry gets that here:
-	// the world's surfaces and static entity models the view culled, each entity on a
-	// shadow-only space that is not linked into the view's entities, so nothing else
-	// draws it.  Left out: dynamic models (built only for a view that sees them), stuff
-	// models, entities with a render callback, and entities whose surfaces this view suppresses or only another allows.
+	// culled still casts when its shadow may fall in view.  Here: the world's surfaces and
+	// static entity models the view culled, each entity on a shadow-only space that is not
+	// linked into the view's entities, so nothing else draws it; and since #536 animated
+	// models the view culled, posed for their shadow only when a light needs them
+	// (OffViewCasters.h; ray tracing takes those too, AddRayTracingOffViewCasters).  Left
+	// out: stuff models, static models with a render callback, and entities whose surfaces
+	// this view suppresses or only another allows.
 	// For the atmosphere light, which has no areas, world areas the view culls whole are
 	// left out too: there they are mostly indoor and underground areas, whose sun volumes
 	// reach the view's frustum below ground and cost valley's aerial view a third of its
 	// frame rate on Adreno for no visible shadow.
 	idCVar r_offViewShadows( "r_offViewShadows", "1", CVAR_RENDERER | CVAR_BOOL,
-		"raster stencil shadows: static casters outside the view cast when their shadow may reach it" );
+		"raster stencil shadows: casters outside the view (the world, static models, and animated ones under r_offViewAnimatedShadows) cast when their shadow may reach it" );
+	idCVar r_offViewAnimatedShadows( "r_offViewAnimatedShadows", "1", CVAR_RENDERER | CVAR_BOOL,
+		"animated models outside the view cast when their shadow may reach it: stencil shadows and ray tracing (#536)" );
 	struct offViewCasterGroup_t {
 		viewEntity_s*	space;
 		idBounds		bounds;			// local; cleared when unknown
 		int				firstCaster;
 		int				numCasters;
 		bool			wholeArea;		// a world area outside the view frustum
+		offViewPose_t	pose;			// an animated model's: posed when a light first needs it
 	};
 	struct offViewCaster_t {
 		const modelSurface_t*	surface;
@@ -2946,7 +2961,47 @@ namespace {
 	};
 	idList< offViewCasterGroup_t > offViewGroups;
 	idList< offViewCaster_t > offViewCasters;
-	idList< int > offViewEntityViewed;	// per entity index, 1 when it has a view space
+	// per entity index, what spaces the view made for it (MarkViewedEntities)
+	enum offViewViewed_t {
+		OVV_NONE,			// none
+		OVV_CULLED_WHOLE,	// only spaces culled whole by their scissor
+		OVV_DRAWN			// a space the view draws
+	};
+	idList< int > offViewEntityViewed;
+
+	// What R_BuildDrawView did this view with each entity, by index (#536 review): ran its
+	// render callback, instantiated its model, and the model that gave (NULL if it failed).
+	// An animated model it then culled is posed for its shadow from that (R_OffViewPoseWork).
+	struct viewEntityPose_t {
+		bool			calledBack;
+		bool			instantiateTried;
+		idRenderModel*	model;
+	};
+	idList< viewEntityPose_t > viewEntityPoses;
+
+	void ResetViewEntityPoses( int numEntities ) {
+		viewEntityPoses.SetNum( numEntities, false );
+		if ( numEntities > 0 ) {
+			memset( viewEntityPoses.Begin(), 0, numEntities * sizeof( viewEntityPose_t ) );
+		}
+	}
+
+	viewEntityPose_t* ViewEntityPose( int entityIndex ) {
+		return entityIndex >= 0 && entityIndex < viewEntityPoses.Num() ? &viewEntityPoses[ entityIndex ] : NULL;
+	}
+
+	void NoteViewCallback( int entityIndex ) {
+		viewEntityPose_t* pose = ViewEntityPose( entityIndex );
+		if ( pose != NULL ) pose->calledBack = true;
+	}
+
+	void NoteViewInstantiation( int entityIndex, idRenderModel* model ) {
+		viewEntityPose_t* pose = ViewEntityPose( entityIndex );
+		if ( pose != NULL ) {
+			pose->instantiateTried = true;
+			pose->model = model;
+		}
+	}
 
 	viewEntity_s* AllocShadowOnlySpace( renderEntity_t* entity, idRenderModel* model, int entityIndex ) {
 		const viewDef_s* view = RB_GetViewDef();
@@ -2963,18 +3018,19 @@ namespace {
 		return space;
 	}
 
-	void BeginOffViewGroup( viewEntity_s* space, const idBounds& bounds, bool wholeArea = false ) {
+	void BeginOffViewGroup( viewEntity_s* space, const idBounds& bounds, bool wholeArea = false,
+			offViewPose_t pose = OVP_STATIC ) {
 		offViewCasterGroup_t group;
 		group.space = space;
 		group.bounds = bounds;
 		group.firstCaster = offViewCasters.Num();
 		group.numCasters = 0;
 		group.wholeArea = wholeArea;
+		group.pose = pose;
 		offViewGroups.Append( group );
 	}
 
-	void AddOffViewCaster( const renderEntity_t* entity, const modelSurface_t* modelSurface ) {
-		offViewCasterGroup_t& group = offViewGroups[ offViewGroups.Num() - 1 ];
+	void AddOffViewCaster( offViewCasterGroup_t& group, const renderEntity_t* entity, const modelSurface_t* modelSurface ) {
 		if ( modelSurface == NULL || modelSurface->geometry == NULL ) return;
 		if ( entity != NULL && modelSurface->id >= 0 && modelSurface->id < MAX_SURFACE_BITS - 1 &&
 				entity->hideSurfaceMask.Get( modelSurface->id ) != 0 ) {
@@ -2993,6 +3049,10 @@ namespace {
 		group.numCasters++;
 	}
 
+	void AddOffViewCaster( const renderEntity_t* entity, const modelSurface_t* modelSurface ) {
+		AddOffViewCaster( offViewGroups[ offViewGroups.Num() - 1 ], entity, modelSurface );
+	}
+
 	void EndOffViewGroup() {
 		if ( offViewGroups[ offViewGroups.Num() - 1 ].numCasters == 0 ) {
 			offViewGroups.SetNum( offViewGroups.Num() - 1, false );
@@ -3005,8 +3065,101 @@ namespace {
 			entity->modelDepthHack == 0.0f && entity->numInsts <= 0 );
 	}
 
+	// the bounds an entity is culled by (EntityVisibleBeforeSnapshot's)
+	idBounds EntityCullBounds( const renderEntity_t* entity ) {
+		return !entity->bounds.IsCleared() ? entity->bounds : entity->hModel->Bounds( entity );
+	}
+
+	// What an entity casts into the view from outside it (OffViewCasters.h); inView: it
+	// casts from the space the view made for it (R_OffViewEntityInView)
+	offViewCasterKind_t OffViewEntityKind( const renderEntity_t* entity, bool inView, const viewDef_s* view ) {
+		if ( inView ) {
+			return OVC_NONE;	// it casts from its space
+		}
+		const bool hasModel = entity->hModel != NULL;
+		bool beyondVisDist = false;
+		if ( hasModel && entity->maxVisDist > 0 && r_useMaxVisDist.GetInteger() > 0 ) {
+			// not drawn at this distance, as EntityVisibleBeforeSnapshot
+			const idBounds bounds = EntityCullBounds( entity );
+			const int maxVisDist = r_useMaxVisDist.GetInteger() > 1 ? r_useMaxVisDist.GetInteger() : entity->maxVisDist;
+			const idVec3 center = bounds.IsCleared() ? vec3_origin : bounds.GetCenter();
+			beyondVisDist = !R_DistanceVisibility( entity->origin + center, maxVisDist, entity->minVisDist, view );
+		}
+		const offViewEntity_t traits = R_OffViewEntityTraits( *entity, false,
+			hasModel && entity->hModel->IsDynamicModel() != DM_STATIC, hasModel && R_IsStuffModel( entity->hModel ),
+			beyondVisDist, view->renderView.viewID, com_gpuSpec.GetInteger() );
+		return R_OffViewCasterKind( traits, r_offViewAnimatedShadows.GetBool() );
+	}
+
+	// fills offViewEntityViewed from the spaces the view made
+	void MarkViewedEntities( const idRenderWorldLocal* world ) {
+		offViewEntityViewed.SetNum( world->BackendNumEntityDefs(), false );
+		memset( offViewEntityViewed.Begin(), 0, offViewEntityViewed.Num() * sizeof( int ) );
+		for ( int index = 0; index < frontEndViewEntities.Num(); ++index ) {
+			const viewEntity_s* space = frontEndViewEntities[ index ];
+			if ( space->entityDef != NULL && space->entityIndex >= 0 && space->entityIndex < offViewEntityViewed.Num() ) {
+				int& viewed = offViewEntityViewed[ space->entityIndex ];
+				viewed = Max( viewed, static_cast< int >( space->culled ? OVV_CULLED_WHOLE : OVV_DRAWN ) );
+			}
+		}
+	}
+
+	// whether an entity casts from its view space, by MarkViewedEntities
+	bool OffViewEntityInView( int entityIndex, bool rayTracing ) {
+		const int viewed = offViewEntityViewed[ entityIndex ];
+		return R_OffViewEntityInView( viewed != OVV_NONE, viewed == OVV_CULLED_WHOLE, rayTracing );
+	}
+
+	// Poses an animated model the view culled, for its shadow (#536), as Doom 3's
+	// R_EntityDefDynamicModel does for an interaction out of view: its render callback
+	// first (the game builds its animation frame there, idEntity::ModelCallback), then
+	// its snapshot, as R_BuildDrawView instantiates one in view.  What R_BuildDrawView
+	// already did with it this view is not done again (R_OffViewPoseWork).  The
+	// snapshot's surfaces become the space's casters.  False if it has none.  One whose
+	// joints are invalid warns (CreateDynamicSnapshot's DWarning) for each view that
+	// poses it, as one in view does.
+	bool PoseOffViewModel( viewEntity_s* space, const viewDef_s* view ) {
+		renderEntity_t* entity = space->entityDef;
+		static const viewEntityPose_t notDone = { false, false, NULL };	// an entity R_BuildDrawView has no note of
+		const viewEntityPose_t* done = ViewEntityPose( space->entityIndex );
+		if ( done == NULL ) done = &notDone;
+		const offViewPoseWork_t work = R_OffViewPoseWork( done->calledBack, done->instantiateTried, done->model != NULL );
+		if ( work == OVW_NONE ) return false;
+		if ( work == OVW_REUSE ) {
+			space->model = done->model;
+			return true;
+		}
+		if ( work == OVW_CALLBACK_AND_INSTANTIATE && entity->callback != NULL ) {
+			int lastModifiedGameTime = 0;
+			entity->callback( entity, &view->renderView, lastModifiedGameTime );
+			if ( entity->hModel == NULL || entity->hModel->IsDynamicModel() == DM_STATIC || R_IsStuffModel( entity->hModel ) ) {
+				return false;
+			}
+			// it may have moved the entity
+			SetEntityMatrix( entity, space->modelMatrix );
+			MultiplyModelView( view->worldSpace.modelViewMatrix, space->modelMatrix, space->modelViewMatrix );
+		}
+		idRenderModel* model = view->renderWorld->BackendInstantiateDynamicModel( space->entityIndex, entity->hModel, entity );
+		if ( model == NULL ) return false;
+		space->model = model;
+		return true;
+	}
+
+	bool PoseOffViewGroup( offViewCasterGroup_t& group, const viewDef_s* view ) {
+		group.pose = OVP_FAILED;
+		if ( !PoseOffViewModel( group.space, view ) ) return false;
+		group.firstCaster = offViewCasters.Num();
+		group.numCasters = 0;
+		for ( int surfaceIndex = 0; surfaceIndex < group.space->model->NumSurfaces(); ++surfaceIndex ) {
+			AddOffViewCaster( group, group.space->entityDef, group.space->model->Surface( surfaceIndex ) );
+		}
+		if ( group.numCasters == 0 ) return false;
+		group.pose = OVP_POSED;
+		return true;
+	}
+
 	// The casters the view culled, from R_AddModelSurfaces' spaces and candidates, the
-	// world models it culled whole, and the static entities it culled.
+	// world models it culled whole, and the entities it culled.
 	void GatherOffViewCasters( const viewDef_s* view, idRenderWorldLocal* world ) {
 		offViewGroups.SetNum( 0, false );
 		offViewCasters.SetNum( 0, false );
@@ -3053,30 +3206,20 @@ namespace {
 			EndOffViewGroup();
 		}
 
-		// static entities the view culled (R_BuildDrawView made no space for them)
-		offViewEntityViewed.SetNum( world->BackendNumEntityDefs(), false );
-		memset( offViewEntityViewed.Begin(), 0, offViewEntityViewed.Num() * sizeof( int ) );
-		for ( int index = 0; index < frontEndViewEntities.Num(); ++index ) {
-			const viewEntity_s* space = frontEndViewEntities[ index ];
-			if ( space->entityDef != NULL && space->entityIndex >= 0 && space->entityIndex < offViewEntityViewed.Num() ) {
-				offViewEntityViewed[ space->entityIndex ] = 1;
-			}
-		}
+		// entities the view culled (R_BuildDrawView made no space for them): a static model
+		// now, an animated one when a light needs it (AddOffViewShadows)
+		MarkViewedEntities( world );
 		for ( int entityIndex = 0; entityIndex < world->BackendNumEntityDefs(); ++entityIndex ) {
-			if ( offViewEntityViewed[ entityIndex ] != 0 ) continue;
 			renderEntity_t* entity = world->BackendEntityDef( entityIndex );
-			if ( entity == NULL || entity->hModel == NULL || entity->callback != NULL ) continue;
-			if ( entity->suppressSurfaceInViewID != 0 && entity->suppressSurfaceInViewID == view->renderView.viewID ) continue;
-			if ( entity->allowSurfaceInViewID != 0 && entity->allowSurfaceInViewID != view->renderView.viewID ) continue;
-			if ( entity->drawSpec > com_gpuSpec.GetInteger() || !OffViewEntityCasts( entity ) ) continue;
+			if ( entity == NULL ) continue;
+			// a space culled whole by its scissor casts from that space (above)
+			const offViewCasterKind_t kind = OffViewEntityKind( entity, OffViewEntityInView( entityIndex, false ), view );
+			if ( kind == OVC_NONE ) continue;
 			idRenderModel* model = entity->hModel;
-			if ( model->IsDynamicModel() != DM_STATIC || R_IsStuffModel( model ) ) continue;
-			const idBounds bounds = !entity->bounds.IsCleared() ? entity->bounds : model->Bounds( entity );
-			if ( entity->maxVisDist > 0 && r_useMaxVisDist.GetInteger() > 0 ) {
-				// not drawn at this distance, as EntityVisibleBeforeSnapshot
-				const int maxVisDist = r_useMaxVisDist.GetInteger() > 1 ? r_useMaxVisDist.GetInteger() : entity->maxVisDist;
-				const idVec3 center = bounds.IsCleared() ? vec3_origin : bounds.GetCenter();
-				if ( !R_DistanceVisibility( entity->origin + center, maxVisDist, entity->minVisDist, view ) ) continue;
+			const idBounds bounds = EntityCullBounds( entity );
+			if ( kind == OVC_ANIMATED ) {
+				BeginOffViewGroup( AllocShadowOnlySpace( entity, model, entityIndex ), bounds, false, OVP_PENDING );
+				continue;
 			}
 			BeginOffViewGroup( NULL, bounds );
 			for ( int surfaceIndex = 0; surfaceIndex < model->NumSurfaces(); ++surfaceIndex ) {
@@ -3089,74 +3232,38 @@ namespace {
 		}
 	}
 
-	// all outside one plane of the view frustum
-	bool PointsOutsideView( const idVec3 points[ 16 ], const viewDef_s* view ) {
-		for ( int planeIndex = 0; planeIndex < view->numPlanes; ++planeIndex ) {
-			int outside = 0;
-			for ( ; outside < 16; ++outside ) {
-				if ( view->frustum[ planeIndex ].Distance( points[ outside ] ) <= 0.0f ) break;
-			}
-			if ( outside == 16 ) return true;
-		}
-		return false;
-	}
-
-	// Whether the shadow of local bounds can reach the view: the box and its copy scaled
-	// about the light's origin until it holds every shadow point within the light's
-	// bounds are not all outside one view frustum plane.  A shadow point within those
-	// bounds is at most `farthest` (the bounds' farthest corner) from the light, and the box
-	// is at least `nearest` from it, so scaling by farthest / nearest covers it; the hull of
-	// the box and its scaled copy holds every point between them.  Conservative, as
-	// R_CullLocalBox (per-corner exits were not: rays leaving through different faces
-	// miss the light box's edges, #149 review).
-	bool ShadowMayReachView( const idBounds& localBounds, const float modelMatrix[ 16 ],
-			const viewLight_s* light, const viewDef_s* view ) {
-		if ( localBounds.IsCleared() || light->frustumTris == NULL || light->frustumTris->bounds.IsCleared() ) return true;
-		const idBounds& lightBounds = light->frustumTris->bounds;
-		const idVec3& origin = light->globalLightOrigin;
-		idVec3 points[ 16 ];
-		idBounds world;
+	// a local box's world corners, and the world box round them
+	void BoxWorldCorners( const idBounds& localBounds, const float modelMatrix[ 16 ], idVec3 corners[ 8 ], idBounds& world ) {
 		world.Clear();
 		for ( int corner = 0; corner < 8; ++corner ) {
 			const idVec3 local( localBounds[ ( corner >> 0 ) & 1 ].x, localBounds[ ( corner >> 1 ) & 1 ].y,
 				localBounds[ ( corner >> 2 ) & 1 ].z );
-			points[ corner ] = MatrixTransformPoint( modelMatrix, local );
-			world.AddPoint( points[ corner ] );
+			corners[ corner ] = MatrixTransformPoint( modelMatrix, local );
+			world.AddPoint( corners[ corner ] );
 		}
+	}
+
+	// Whether the shadow of local bounds can reach the view, within the light's bounds
+	// (OffViewCasters.h: R_PointShadowMayReachView, R_ParallelShadowMayReachView; per-corner
+	// exits were not conservative: rays leaving through different faces miss the light
+	// box's edges, #149 review).
+	bool ShadowMayReachView( const idBounds& localBounds, const float modelMatrix[ 16 ],
+			const viewLight_s* light, const viewDef_s* view ) {
+		if ( localBounds.IsCleared() || light->frustumTris == NULL || light->frustumTris->bounds.IsCleared() ) return true;
+		const idBounds& lightBounds = light->frustumTris->bounds;
+		idVec3 corners[ 8 ];
+		idBounds world;
+		BoxWorldCorners( localBounds, modelMatrix, corners, world );
 		if ( IsParallelLight( light ) ) {
 			// the copy is the box moved along the rays to the light bounds' far end
 			const idVec3& direction = light->globalLightDirection;
-			float start = idMath::INFINITY;
-			float end = -idMath::INFINITY;
-			for ( int corner = 0; corner < 8; ++corner ) {
-				const idVec3 lightCorner( lightBounds[ ( corner >> 0 ) & 1 ].x, lightBounds[ ( corner >> 1 ) & 1 ].y,
-					lightBounds[ ( corner >> 2 ) & 1 ].z );
-				start = Min( start, points[ corner ] * direction );
-				end = Max( end, lightCorner * direction );
-			}
-			for ( int corner = 0; corner < 8; ++corner ) {
-				points[ 8 + corner ] = points[ corner ] + direction * Max( end - start, 0.0f );
-			}
-			return !PointsOutsideView( points, view );
+			return R_ParallelShadowMayReachView( corners, direction, R_ParallelShadowExtrusion( corners, direction, lightBounds ),
+				view->frustum, view->numPlanes );
 		}
-		// the world box holds the transformed box, so its nearest point is no farther
-		idVec3 closest;
-		for ( int axis = 0; axis < 3; ++axis ) {
-			closest[ axis ] = idMath::ClampFloat( world[ 0 ][ axis ], world[ 1 ][ axis ], origin[ axis ] );
-		}
-		const float nearest = ( closest - origin ).Length();
-		if ( nearest < 1.0f ) return true;	// the light is in the box: its shadow goes every way
-		float farthest = 0.0f;
-		for ( int corner = 0; corner < 8; ++corner ) {
-			const idVec3 lightCorner( lightBounds[ ( corner >> 0 ) & 1 ].x, lightBounds[ ( corner >> 1 ) & 1 ].y,
-				lightBounds[ ( corner >> 2 ) & 1 ].z );
-			farthest = Max( farthest, ( lightCorner - origin ).Length() );
-		}
-		const float scale = Max( farthest / nearest, 1.0f );
-		for ( int corner = 0; corner < 8; ++corner ) {
-			points[ 8 + corner ] = origin + ( points[ corner ] - origin ) * scale;
-		}
-		return !PointsOutsideView( points, view );
+		// a shadow point within the light's bounds is at most its farthest corner from the light
+		const idVec3& origin = light->globalLightOrigin;
+		return R_PointShadowMayReachView( corners, world, origin, R_FarthestBoundsPoint( lightBounds, origin ), view->frustum,
+			view->numPlanes );
 	}
 
 	idCVar r_vkBakedShadows( "r_vkBakedShadows", "1", CVAR_RENDERER | CVAR_BOOL,
@@ -3300,7 +3407,7 @@ namespace {
 	bool AddOffViewShadows( viewLight_s* light, const viewDef_s* view ) {
 		bool added = false;
 		for ( int groupIndex = 0; groupIndex < offViewGroups.Num(); ++groupIndex ) {
-			const offViewCasterGroup_t& group = offViewGroups[ groupIndex ];
+			offViewCasterGroup_t& group = offViewGroups[ groupIndex ];
 			if ( group.wholeArea && light->lightDef->flags.atmosphereLight ) continue;
 			if ( SpaceShadowBaked( group.space, light ) ) continue;
 			const viewEntity_s* space = group.space;
@@ -3312,14 +3419,21 @@ namespace {
 					!EntityShadowInRange( entity, light, space->modelMatrix, view ) ) ) {
 				continue;
 			}
-			if ( !group.bounds.IsCleared() && ( R_CullLocalBox( group.bounds, space->modelMatrix, 6, light->frustum ) ||
-					!ShadowMayReachView( group.bounds, space->modelMatrix, light, view ) ) ) {
-				continue;
-			}
 			drawSurf_s caster;
 			memset( &caster, 0, sizeof( caster ) );
 			caster.space = space;
 			caster.scissorRect = light->scissorRect;
+			// per space, from its entity's areas (or the sun's reach of them), so before an
+			// animated model is posed: a light in other areas whose box reaches it through
+			// a wall does not pose it (#536 review)
+			if ( !SurfaceSharesLightArea( &caster, light ) ) continue;
+			const bool boundsKnown = !group.bounds.IsCleared();
+			const bool mayReach = boundsKnown && !R_CullLocalBox( group.bounds, space->modelMatrix, 6, light->frustum ) &&
+				ShadowMayReachView( group.bounds, space->modelMatrix, light, view );
+			const offViewLightStep_t step = R_OffViewLightStep( group.pose, boundsKnown, mayReach );
+			if ( step == OVL_SKIP ) continue;
+			// an animated model the view culled is posed for the first light that needs it (#536)
+			if ( step == OVL_POSE_AND_CAST && !PoseOffViewGroup( group, view ) ) continue;
 			for ( int casterIndex = group.firstCaster; casterIndex < group.firstCaster + group.numCasters; ++casterIndex ) {
 				const offViewCaster_t& source = offViewCasters[ casterIndex ];
 				caster.geo = source.surface->geometry;
@@ -3327,7 +3441,6 @@ namespace {
 				caster.sort = source.material->GetSort();
 				caster.surfID = source.surface->id;
 				caster.dsFlags = caster.geo->dsFlags;
-				if ( casterIndex == group.firstCaster && !SurfaceSharesLightArea( &caster, light ) ) break;	// per space
 				if ( !MaterialCastsFromLight( source.material, light ) || !SurfaceIntersectsLight( &caster, light ) ) continue;
 				if ( !ShadowMayReachView( caster.geo->bounds, space->modelMatrix, light, view ) ) continue;
 				const srfTriangles_t* volume = CreateShadowVolumeGeometry( &caster, light );
@@ -3565,6 +3678,8 @@ drawSurf_s* R_AddDrawSurf( const srfTriangles_t* triangles, const viewEntity_s* 
 	return surface;
 }
 
+static void R_CommitSurfaceCaches( viewEntity_s* space, srfTriangles_t* geometry, bool streamDynamicVertices );
+
 void R_CommitAmbientDrawsurf( viewEntity_s* space,
 		const modelSurface_t* modelSurface, bool streamDynamicVertices,
 		const idMaterial*& previousMaterial, const float*& previousMaterialRegisters ) {
@@ -3594,6 +3709,19 @@ void R_CommitAmbientDrawsurf( viewEntity_s* space,
 	// Allocations, cache residency, shader evaluation, and list insertion stay
 	// on the render thread.  Workers only decide which immutable candidates are
 	// visible.
+	R_CommitSurfaceCaches( space, geometry, streamDynamicVertices );
+	const float* reusedRegisters = material == previousMaterial ?
+		previousMaterialRegisters : NULL;
+	drawSurf_s* drawSurface = R_AddDrawSurf( geometry, space, space->entityDef,
+		material, space->scissorRect, modelSurface->id, reusedRegisters );
+	previousMaterial = material;
+	previousMaterialRegisters = drawSurface != NULL ?
+		drawSurface->materialRegisters : NULL;
+}
+
+// The vertex and index caches a surface is drawn from, as R_CommitAmbientDrawsurf
+// commits them
+static void R_CommitSurfaceCaches( viewEntity_s* space, srfTriangles_t* geometry, bool streamDynamicVertices ) {
 	// A stuff snapshot is drawn unchanged until the view moves far enough, so it
 	// keeps vertex caches in device memory.  It stays streamVertexCache for everything
 	// that must not cache what it derives from the geometry (shadows, ray tracing).
@@ -3632,13 +3760,6 @@ void R_CommitAmbientDrawsurf( viewEntity_s* space,
 		vertexCache.Touch( geometry->indexCache );
 	}
 	if ( geometry->weightCache != NULL ) vertexCache.Touch( geometry->weightCache );
-	const float* reusedRegisters = material == previousMaterial ?
-		previousMaterialRegisters : NULL;
-	drawSurf_s* drawSurface = R_AddDrawSurf( geometry, space, space->entityDef,
-		material, space->scissorRect, modelSurface->id, reusedRegisters );
-	previousMaterial = material;
-	previousMaterialRegisters = drawSurface != NULL ?
-		drawSurface->materialRegisters : NULL;
 }
 
 void R_AddAmbientDrawsurfs( viewEntity_s* space ) {
@@ -4010,13 +4131,159 @@ void R_AddModelSurfaces() {
 unsigned int r_shadowLightViews = 0;
 unsigned int r_shadowLightViewsWithCasters = 0;
 
+namespace {
+	// a surface's material on an entity, its skin and the global override applied
+	const idMaterial* EntitySurfaceMaterial( const renderEntity_t* entity, const modelSurface_t* surface ) {
+		const idMaterial* material = R_RemapShaderBySkin( surface->material, entity->customSkin, entity->customShader );
+		R_GlobalShaderOverride( &material );
+		return material;
+	}
+
+	// Whether ray tracing takes a surface of an animated model the view culled into its
+	// shadow rays' scene (OffViewCasters.h). posed: a snapshot's surface; an unposed one
+	// is asked only whether its material would be taken.
+	bool RayTracedShadowSurface( const renderEntity_t* entity, const modelSurface_t* surface, bool posed ) {
+		if ( surface == NULL || surface->geometry == NULL ) return false;
+		const srfTriangles_t* geometry = surface->geometry;
+		if ( posed && ( geometry->verts == NULL || geometry->indexes == NULL || geometry->numVerts < 3 ||
+				geometry->numIndexes < 3 ) ) {
+			return false;
+		}
+		if ( surface->id >= 0 && surface->id < MAX_SURFACE_BITS - 1 && entity->hideSurfaceMask.Get( surface->id ) != 0 ) {
+			return false;
+		}
+		const idMaterial* material = EntitySurfaceMaterial( entity, surface );
+		if ( material == NULL ) return false;
+		offViewRaySurface_t traits;
+		traits.drawn = material->IsDrawn();
+		traits.castsShadow = material->SurfaceCastsShadow();
+		traits.translucent = material->Coverage() == MC_TRANSLUCENT;
+		traits.hardwareSkinned = posed && geometry->hardwareSkinnedSurface;
+		traits.frameAlloced = posed && geometry->frameAlloced;
+		return R_RayTracedShadowSurface( traits );
+	}
+
+	// whether a model has a surface ray tracing would take, so it is not posed for nothing
+	bool ModelHasRayTracedShadowSurface( const renderEntity_t* entity, const idRenderModel* model ) {
+		for ( int surfaceIndex = 0; surfaceIndex < model->NumSurfaces(); ++surfaceIndex ) {
+			if ( RayTracedShadowSurface( entity, model->Surface( surfaceIndex ), false ) ) return true;
+		}
+		return false;
+	}
+
+	/*
+	Ray tracing's casters the view culled (#536): animated models whose shadow may reach
+	the view, each posed once (PoseOffViewModel, its render callback first) and its
+	surfaces handed to the back end, which puts them in the scene for the shadow rays
+	only (viewDef_s::rayTracingShadowCasters, RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK).
+	The view culled them whole, or made them a space its scissor culled whole, which has
+	nothing in the scene either (R_OffViewEntityInView).  The lights are lighting.comp's:
+	the sun and the point lights it traces shadow rays to.  Static models and the
+	surfaces the view culls of what it sees are not here: ray tracing has no off-view
+	casters of those.
+
+	The entity's limits that do not depend on the light hold as AddOffViewShadows applies
+	them: suppressShadowInViewID, shadowSpec and the shadow distance
+	(EntityShadowInViewRange); one outside them is not posed.  The per-light ones only
+	take a light out of the reach test: suppressShadowInLightID's light, and the sun for
+	dontCastFromAtmosLight.  So a model whose shadow only that light could bring into the
+	view is not posed, but once another light's shadow of it may reach the view, its
+	instance (RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK) stops every light's shadow rays,
+	that light's included, as ray tracing does in view, where it applies no entity
+	limits.  The scene has no per-light masks to do better.  A vehicle whose own light
+	does not shadow it (the game's sdVehicleLightSystem sets its suppressShadowInLightID
+	to that light, for noSelfShadow) still stops that light's shadow rays, if it casts
+	any, once the sun or a lamp has it posed; in view it always does.  The shadow
+	distance limits nothing for an entity whose shadowVisDistMult is 0, the game's
+	default.  The stencil pass's area test
+	(SurfaceSharesLightArea: the light's areas, SpaceInSun for the sun) is left out: it
+	is not conservative for a shadow ray.  A ray from a point the view sees runs straight
+	to the sun or the light, through any window or doorway it meets, with no portal
+	clipping, so an entity in an area the sun does not reach can stop a sun ray that
+	comes in through a window; and in view, ray tracing puts every drawn surface in the
+	scene, whatever its area, so testing areas here would make a model cast differently
+	just outside the view than just inside it.
+	*/
+	void AddRayTracingOffViewCasters( viewDef_s* view, idRenderWorldLocal* world ) {
+		view->rayTracingShadowCasters = NULL;
+		view->numRayTracingShadowCasters = 0;
+		if ( !r_offViewAnimatedShadows.GetBool() || world == NULL ) return;
+		idList< offViewRayLight_t > lights;
+		for ( const viewLight_s* light = view->viewLights; light != NULL; light = light->next ) {
+			offViewRayLight_t rayLight;
+			rayLight.radius = R_RayTracingShadowLightRadius( *light, *view );
+			if ( rayLight.radius <= 0.0f ) continue;
+			rayLight.origin = light->globalLightOrigin;
+			rayLight.lightId = light->lightDef->lightId;
+			lights.Append( rayLight );
+		}
+		const idVec3 towardsSun = R_RayTracingSunDirection( *view );
+		const float sunDistance = R_RayTracingSunShadowDistance();
+		const int sunLightId = view->atmosphereLight != NULL && view->atmosphereLight->lightDef != NULL ?
+			view->atmosphereLight->lightDef->lightId : 0;
+		MarkViewedEntities( world );
+		for ( int entityIndex = 0; entityIndex < world->BackendNumEntityDefs(); ++entityIndex ) {
+			renderEntity_t* entity = world->BackendEntityDef( entityIndex );
+			if ( entity == NULL ) continue;
+			if ( OffViewEntityKind( entity, OffViewEntityInView( entityIndex, true ), view ) != OVC_ANIMATED ) continue;
+			if ( entity->suppressShadowInViewID != 0 && entity->suppressShadowInViewID == view->renderView.viewID ) continue;
+			float modelMatrix[ 16 ];
+			SetEntityMatrix( entity, modelMatrix );
+			if ( !EntityShadowInViewRange( entity, modelMatrix, view ) ) continue;
+			const idBounds bounds = EntityCullBounds( entity );
+			bool mayReach = false;
+			if ( !bounds.IsCleared() ) {
+				idVec3 corners[ 8 ];
+				idBounds worldBounds;
+				BoxWorldCorners( bounds, modelMatrix, corners, worldBounds );
+				// dontCastFromAtmosLight does nothing here yet: only the game's sdLODEntity sets
+				// it, from its map keys, on render entities with no callback, which reach this
+				// pass only if a map gives one a dynamic model.  Kept for the rule, as the
+				// stencil pass applies it (EntityShadowInRange).
+				const bool sunSuppressed = entity->flags.dontCastFromAtmosLight ||
+					( entity->suppressShadowInLightID != 0 && entity->suppressShadowInLightID == sunLightId );
+				mayReach = R_RayTracedShadowMayReachView( corners, worldBounds, towardsSun, sunSuppressed ? 0.0f : sunDistance,
+					lights.Begin(), lights.Num(), entity->suppressShadowInLightID, view->frustum, view->numPlanes );
+			}
+			// all the lights at once: posed once, or not at all
+			if ( R_OffViewLightStep( OVP_PENDING, !bounds.IsCleared(), mayReach ) != OVL_POSE_AND_CAST ) continue;
+			if ( !ModelHasRayTracedShadowSurface( entity, entity->hModel ) ) continue;
+			viewEntity_s* space = AllocShadowOnlySpace( entity, entity->hModel, entityIndex );
+			if ( !PoseOffViewModel( space, view ) ) continue;
+			for ( int surfaceIndex = 0; surfaceIndex < space->model->NumSurfaces(); ++surfaceIndex ) {
+				const modelSurface_t* surface = space->model->Surface( surfaceIndex );
+				if ( !RayTracedShadowSurface( entity, surface, true ) ) continue;
+				srfTriangles_t* geometry = surface->geometry;
+				R_CommitSurfaceCaches( space, geometry, true );	// posed for this view, as R_AddAmbientDrawsurfs streams a snapshot
+				if ( geometry->ambientCache == NULL || geometry->indexCache == NULL ) continue;
+				drawSurf_s caster;
+				memset( &caster, 0, sizeof( caster ) );
+				caster.geo = geometry;
+				caster.space = space;
+				caster.material = EntitySurfaceMaterial( entity, surface );
+				caster.sort = caster.material->GetSort();
+				caster.surfID = surface->id;
+				caster.dsFlags = geometry->dsFlags;
+				caster.scissorRect = space->scissorRect;
+				frontEndRayTracingShadowCasters.Append( AllocInteractionSurface( &caster ) );
+			}
+		}
+		view->rayTracingShadowCasters = frontEndRayTracingShadowCasters.Begin();
+		view->numRayTracingShadowCasters = frontEndRayTracingShadowCasters.Num();
+	}
+}
+
 void R_AddLightSurfaces() {
 	viewDef_s* view = RB_GetViewDef();
 	if ( view == NULL ) return;
 	// The Vulkan ray tracing path consumes view-light metadata directly rather
 	// than legacy per-light interaction chains. When Vulkan raster shadows and
 	// interactions are enabled (!R_RayTracingIsInitialized()), build the chains.
-	if ( R_UseVulkanBackend() && R_RayTracingIsInitialized() ) return;
+	if ( R_UseVulkanBackend() && R_RayTracingIsInitialized() ) {
+		RENDER_METRIC_SCOPE( "Gather off-view shadow casters" );
+		AddRayTracingOffViewCasters( view, RB_GetDrawWorld() );
+		return;
+	}
 	{
 		const idRenderWorldLocal* world = RB_GetDrawWorld();
 		if ( world != interactionCacheWorld ) {
@@ -4239,6 +4506,8 @@ void R_FreeBuiltDrawView() {
 	frontEndInteractionIndexes.SetNum( 0, false );	// keep the capacity; Clear() would free it every view
 	sortedDrawSurfaces.Clear();
 	frontEndShadowSurfaces.SetNum( 0, false );
+	frontEndRayTracingShadowCasters.SetNum( 0, false );
+	viewEntityPoses.SetNum( 0, false );	// FreeEntityDef may delete the models it names before the next view
 	frontEndModelSpaces.SetNum( 0, false );
 	frontEndSurfaceCandidates.SetNum( 0, false );
 	memset( materialRegisterCache, 0, sizeof( materialRegisterCache ) );
@@ -4277,6 +4546,7 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 
 	{
 		RENDER_METRIC_SCOPE( "Prepare entities and dynamic models" );
+	ResetViewEntityPoses( renderWorld->BackendNumEntityDefs() );
 	for ( int entityIndex = 0; entityIndex < renderWorld->BackendNumEntityDefs(); ++entityIndex ) {
 		renderEntity_t* entity = renderWorld->BackendEntityDef( entityIndex );
 		if ( entity == NULL ) continue;
@@ -4297,6 +4567,7 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 			}
 			int lastModifiedGameTime = 0;
 			entity->callback( entity, renderView, lastModifiedGameTime );
+			NoteViewCallback( entityIndex );
 		}
 		if ( entity->hModel == NULL ) continue;
 		idBounds visibilityBounds;
@@ -4308,6 +4579,7 @@ void R_BuildDrawView( idRenderWorldLocal* renderWorld, const renderView_t* rende
 		if ( R_GetStuffModelSnapshot( entity->hModel, entity, view, drawModel ) && drawModel == NULL ) continue;
 		idRenderModel* dynamicModel = renderWorld->BackendInstantiateDynamicModel(
 			entityIndex, drawModel, entity );
+		NoteViewInstantiation( entityIndex, dynamicModel );
 		if ( dynamicModel == NULL ) continue;
 		if ( dynamicModel != drawModel ) {
 			drawModel = dynamicModel;

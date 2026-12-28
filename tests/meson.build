@@ -157,6 +157,29 @@ test(
   timeout: 30,
 )
 
+# 5a1b3. animated models outside the view cast their shadows into it (#536): which entities
+#        the view culled cast (src/renderer/OffViewCasters.h), when an animated one is posed
+#        for them (once a view, for a light whose shadow of it may reach the view) and the
+#        shadow-reach test; offview-caster-sites checks that tr_light.cpp and the ray
+#        tracing path take them
+offview_casters_test = executable(
+  'openetqw-offview-casters-test',
+  files('OffViewCastersTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('offview-casters', offview_casters_test, suite: 'unit', timeout: 30)
+test(
+  'offview-caster-sites',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_offview_caster_sites.py'],
+  suite: 'unit',
+  timeout: 30,
+)
+
 # 5a1e. what a view sees through the map's portals (#483), and which ambient cube map each
 #       area takes (#482)
 portal_flood_test = executable(

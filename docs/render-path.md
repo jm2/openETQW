@@ -131,6 +131,45 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
 5. **The GUI and post-process.** `sdGuiModel::SubmitFrameVulkan` hands the post-process
    to `sdVulkanBackend::DrawPostProcessGlow` (#272).
 
+### Shadow casters the view culled (#128, #536)
+
+The view's draw surfaces are only what it sees, but a light's shadow can come from
+outside it. Doom 3 takes a light's casters from its interactions, whatever the view sees.
+So `R_AddLightSurfaces` (`tr_light.cpp`) adds, for each shadow light, the casters the view
+culled whose shadow may reach it: their bounds, extruded away from the light to the light's
+bounds, aren't all outside one view plane (`ShadowMayReachView`, `OffViewCasters.h`). The
+pass is Vulkan raster's only; `r_offViewShadows 0` turns it off.
+
+- **What casts** (`GatherOffViewCasters`, once a view):
+  - the surfaces the view culled of the spaces it has, and the spaces it culled whole;
+  - the world models it culled whole (for the sun, not the areas it culled whole: #128);
+  - the entities it made no space for, as `R_OffViewCasterKind` decides. A static model
+    casts its surfaces. An animated model (an MD5 player or vehicle, `DM_CACHED`) is posed
+    for its shadow (#536). Left out: entities with `noShadow`, a weapon or model depth
+    hack, instances, this view's `suppressSurfaceInViewID` or another view's
+    `allowSurfaceInViewID`, `drawSpec` above `com_gpuSpec`, or beyond `maxVisDist`; stuff
+    models; and static models with a render callback, which may change the model.
+- **Posing an animated model** (`PoseOffViewGroup`): it gets a shadow-only space, not
+  linked into the view's entities, so nothing draws or lights it. The first light whose
+  shadow of its bounds may reach the view runs its render callback, where the game builds
+  its animation frame (`idEntity::ModelCallback`), and instantiates its snapshot, as
+  `R_BuildDrawView` does in view. That light and the later ones cast the snapshot's
+  surfaces; a GPU-skinned surface is posed on the CPU for its volumes, as in view (#480).
+  It's posed at most once a view, and never when no light needs it
+  (`R_OffViewLightStep`). `r_offViewAnimatedShadows 0` leaves animated models out.
+  `R_BuildDrawView` runs the callback of an entity whose bounds touch the view frustum,
+  and may still cull it before or after instantiating its model; it notes what it did,
+  and the pose doesn't do it again (`R_OffViewPoseWork`: no second callback, the view's
+  snapshot reused, a failed instantiation not retried).
+- **Per light** (`AddOffViewShadows`): `suppressShadowInViewID` and `InLightID`, the
+  shadow distance (`EntityShadowInRange`) and the light's areas (`SurfaceSharesLightArea`,
+  from the entity's areas, or `SpaceInSun` for the sun) for the group, before it's posed,
+  so a light in other areas whose box reaches the model through a wall doesn't pose it;
+  then the light frustum and `ShadowMayReachView`; then per surface the material, the
+  light frustum and `ShadowMayReachView` again, as the volumes in view take them.
+- **Not here:** OpenGL has no off-view casters. Ray tracing skips the pass; it takes the
+  animated models itself (§3, "Casters the view culled").
+
 ### More Vulkan details
 
 - **Layouts:** `guiDescriptorSetLayout` has 5 bindings (`VULKAN_MATERIAL_TEXTURES`: diffuse,
@@ -279,6 +318,52 @@ instead.
 - **Instances:** instanced surfaces reach ray tracing once per surface, through
   `rayTracingSource`. `AppendRayTracingInstances` expands every instance unculled (#248).
 - **Light colour:** the colour clamp of #250 also applies here.
+- **Casters the view culled (#536):** the scene holds what the view draws, so a model
+  outside it threw no shadow in. `AddRayTracingOffViewCasters` (`tr_light.cpp`, from
+  `R_AddLightSurfaces`) takes the animated models the view culled whole, and those it
+  made a space for that its scissor culled whole, which have nothing in the scene either
+  (`R_OffViewEntityInView`), as `R_OffViewCasterKind` decides (§2, "Shadow casters the
+  view culled"). The entity's limits that don't depend on the light hold as with stencil
+  shadows: `suppressShadowInViewID`, `shadowSpec` and the shadow distance
+  (`EntityShadowInViewRange`; a `shadowVisDistMult` of 0, the game's default, sets no
+  distance). The per-light ones only leave a light out of the reach test below: the
+  entity's `suppressShadowInLightID` light, and the sun with `dontCastFromAtmosLight`.
+  Once another light gets the model posed, its instance stops every light's shadow rays,
+  that light's included, as in view: the scene has one instance of it for all the
+  lights. So a vehicle whose own light doesn't shadow it (the game's vehicle lights set
+  `suppressShadowInLightID` for `noSelfShadow`) stops that light's shadow rays, if it
+  casts any, whenever the sun or a lamp has the vehicle posed. Only the game's
+  `sdLODEntity` sets `dontCastFromAtmosLight`, on render entities with no callback, so
+  that term does nothing here unless a map gives one a dynamic model. The stencil pass's
+  area test isn't applied: a shadow ray runs straight to the sun or the light through
+  any window, with no portal clipping, and in view every drawn surface is in the scene
+  whatever its area. One casts when it may stop a shadow ray traced from the view
+  (`R_RayTracedShadowMayReachView`, `OffViewCasters.h`): the sun's rays,
+  `RAY_TRACING_SUN_SHADOW_DISTANCE` (100000) units towards `R_RayTracingSunDirection`
+  (none when `r_rayTracingShadowStrength` is 0), carry its shadow into the view, or it's
+  inside a point light's sphere and that light's shadow of it may reach the view. The
+  lights are the ones `lighting.comp` traces shadow rays to:
+  `R_RayTracingShadowLightRadius` gives each light `RayTracingLightRadius`, the radius
+  `WriteViewLighting` lights it to, and 0 for a `noShadows` light, whose shadow flag
+  `WriteViewLighting` sets to 0. The entity's `suppressShadowInLightID` light is left
+  out of this test (above). It's posed once a view, its render callback first
+  (`PoseOffViewModel`, as with stencil shadows, and not again for what the view did),
+  and only when it has a surface ray tracing would take of it in view: drawn, casting a
+  shadow, not translucent (`R_RayTracedShadowSurface`). Its surfaces reach the back end
+  in `viewDef_s::rayTracingShadowCasters`. `DrawView` adds them to the scene as
+  `shadowOnly` geometry, which gets its own instance mask
+  (`RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK`, 0x04). `lighting.comp`'s shadow rays
+  (`traceVisibility`) take it; its camera, water and reflection rays don't, so nothing
+  draws or reflects it. `r_offViewAnimatedShadows 0` turns it off.
+- **In view, not the entity's shadow limits:** the world pass puts every drawn surface
+  that casts a shadow in the scene and ignores `noShadow`, `suppressShadowInViewID` and
+  `InLightID`, `shadowSpec`, the shadow distance, `dontCastFromAtmosLight` and the depth
+  hacks. That's older than #536. The off-view casters keep retail's limits, so a
+  `noShadow` model casts in view but not just outside it.
+- **Not cast from outside the view:** static models and the world (ray tracing has no
+  off-view casters of those), and the surfaces the view culls of a model it sees.
+  Shadow-only meshes (`forceShadows` and no stages, #480) aren't in the scene in view
+  either, so a model whose shadow comes only from one casts no ray-traced shadow.
 
 ## 4. MegaTexture
 

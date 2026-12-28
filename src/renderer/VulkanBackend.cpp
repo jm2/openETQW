@@ -13687,6 +13687,46 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 	}
 	}
 
+	// Animated models the view culled whose shadow may reach it (#536): posed by the
+	// front end, never drawn, and only the shadow rays see them (shadowOnly).
+	const int rayTracingShadowCasters = R_RayTracingIsInitialized() ? view->numRayTracingShadowCasters : 0;
+	for ( int casterIndex = 0; casterIndex < rayTracingShadowCasters; ++casterIndex ) {
+		const drawSurf_s* caster = view->rayTracingShadowCasters[ casterIndex ];
+		const vertCache_t* vertexCacheBlock = caster->geo->ambientCache;
+		const vertCache_t* indexCacheBlock = caster->geo->indexCache;
+		if ( vertexCacheBlock == NULL || indexCacheBlock == NULL ) {
+			continue;
+		}
+		const sdVulkanBufferResource* vertexResource = FindVulkanBufferResource( *state,
+			vertexCacheBlock->backendBuffer != NULL ? vertexCacheBlock->backendBuffer : vertexCacheBlock );
+		const sdVulkanBufferResource* indexResource = FindVulkanBufferResource( *state,
+			indexCacheBlock->backendBuffer != NULL ? indexCacheBlock->backendBuffer : indexCacheBlock );
+		if ( vertexResource == NULL || indexResource == NULL ) {
+			continue;
+		}
+		sdRayTracingGeometry geometry;
+		memset( &geometry, 0, sizeof( geometry ) );
+		// posed this view, as an animated model in view is (_MD5_Snapshot_)
+		geometry.deforming = true;
+		geometry.geometryOwner = caster->space->entityDef != NULL ?
+			static_cast< const void* >( caster->space->entityDef ) : static_cast< const void* >( caster->geo );
+		geometry.surfaceId = caster->surfID;
+		geometry.vertexBuffer = vertexResource->buffer;
+		geometry.vertexOffset = vertexCacheBlock->offset;
+		geometry.vertexCount = caster->geo->numVerts;
+		geometry.indexBuffer = indexResource->buffer;
+		geometry.indexOffset = indexCacheBlock->offset;
+		geometry.indexCount = caster->geo->numIndexes;
+		const float* modelMatrix = caster->space->modelMatrix;
+		for ( int row = 0; row < 3; ++row ) {
+			for ( int column = 0; column < 4; ++column ) {
+				geometry.transform[ row * 4 + column ] = modelMatrix[ column * 4 + row ];
+			}
+		}
+		geometry.shadowOnly = true;
+		AppendRayTracingInstances( rayTracingGeometries, geometry, caster->space, view );
+	}
+
 	if ( rayTracingGeometries.Num() != 0 && R_RayTracingIsInitialized() ) {
 		RENDER_METRIC_SCOPE( "Vulkan ray tracing" );
 		sdRayTracingViewContext rayTracingView;
