@@ -12,20 +12,33 @@ and `#if 0` blocks left out, that the renderer uses them.
 
 src/renderer/tr_light.cpp, stencil shadows:
   GatherOffViewCasters  asks OffViewEntityKind which entities the view culled cast, and no
-                        longer skips dynamic models or entities with a callback itself
-  OffViewEntityKind     answers with R_OffViewCasterKind, under r_offViewAnimatedShadows
+                        longer skips dynamic models or entities with a callback itself;
+                        one whose space its scissor culled whole counts as in view
+  OffViewEntityKind     answers with R_OffViewCasterKind on R_OffViewEntityTraits, under
+                        r_offViewAnimatedShadows
+  OffViewEntityInView   answers with R_OffViewEntityInView, from MarkViewedEntities,
+                        which tells the spaces culled whole from the others
   AddOffViewShadows     asks R_OffViewLightStep what each light does with a group, and
-                        poses an animated one for the first light that needs it
-  PoseOffViewModel      runs the entity's render callback, then instantiates its model
+                        poses an animated one for the first light that needs it, after
+                        the area test (SurfaceSharesLightArea), not before
+  PoseOffViewModel      does what R_OffViewPoseWork says, from what R_BuildDrawView did
+                        with the entity this view: its render callback, then its model
+  R_BuildDrawView       notes, by entity, the callbacks it ran and the models it
+                        instantiated (NoteViewCallback, NoteViewInstantiation)
   ShadowMayReachView    tests the shadow with R_PointShadowMayReachView and
-                        R_ParallelShadowMayReachView
+                        R_ParallelShadowMayReachView, at R_FarthestBoundsPoint and
+                        R_ParallelShadowExtrusion
 tr_light.cpp, ray tracing:
   R_AddLightSurfaces           with ray tracing, calls AddRayTracingOffViewCasters
-  AddRayTracingOffViewCasters  takes the animated models the view culled whose shadow
-                               R_RayTracedShadowMayReachView lets reach it, poses each
-                               once and hands their surfaces to the back end
-                               (viewDef_s::rayTracingShadowCasters)
+  AddRayTracingOffViewCasters  takes the animated models the view culled (or made a space
+                               its scissor culled whole) whose shadow
+                               R_RayTracedShadowMayReachView lets reach it, within the
+                               entity's shadow limits (EntityShadowInViewRange,
+                               dontCastFromAtmosLight), poses each once and hands their
+                               surfaces to the back end (viewDef_s::rayTracingShadowCasters)
   RayTracedShadowSurface       takes a surface as R_RayTracedShadowSurface says
+Nowhere in tr_light.cpp or OffViewCasters.h is one of those decisions called and its
+answer dropped (a call standing as a statement of its own).
 src/renderer/VulkanBackend.cpp: puts view->rayTracingShadowCasters in the scene as
   shadowOnly geometry, before R_RayTracingDrawView.
 src/renderer/draw_raytracing.cpp: gives shadowOnly instances their own mask, and
@@ -33,7 +46,9 @@ src/renderer/draw_raytracing.cpp: gives shadowOnly instances their own mask, and
   (RayTracingLightRadius, R_RayTracingSunDirection).
 base/vkprogs/raytracing/lighting.comp: the instance masks are draw_raytracing.cpp's;
   traceVisibility (the shadow rays) takes the shadow casters, and no other ray does, so
-  the camera, the water and its reflections never see them.
+  the camera, the water and its reflections never see them. Its sun shadow ray is as
+  long as draw_raytracing.cpp's RAY_TRACING_SUN_SHADOW_DISTANCE, which the front end
+  tests the sun's reach by (R_RayTracingSunShadowDistance).
 
 With --compile, lighting.comp is compiled by glslangValidator (the tool the engine's
 runtime compiler runs); without it on PATH that run exits 77 (skip).
@@ -58,23 +73,45 @@ PREPROCESSOR = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
 # file, function, patterns its body must hold, patterns it must not hold, what it does
 SITES = (
     ("src/renderer/tr_light.cpp", "GatherOffViewCasters",
-     (r"\bOffViewEntityKind\s*\(", r"\bOVC_ANIMATED\b", r"\bOVP_PENDING\b"),
-     (r"IsDynamicModel\s*\(\s*\)\s*!=\s*DM_STATIC", r"->callback\s*!=\s*NULL"),
-     "gathering the entities the view culled by their kind"),
+     (r"\bOffViewEntityKind\s*\(", r"\bOVC_ANIMATED\b", r"\bOVP_PENDING\b",
+      r"\bOffViewEntityInView\s*\(\s*\w+\s*,\s*false\s*\)"),
+     (r"IsDynamicModel\s*\(\s*\)\s*!=\s*DM_STATIC", r"->callback\s*!=\s*NULL", r"offViewEntityViewed\s*\["),
+     "gathering the entities the view culled by their kind (a space culled whole counts as in view)"),
     ("src/renderer/tr_light.cpp", "OffViewEntityKind",
-     (r"\bR_OffViewCasterKind\s*\(", r"\br_offViewAnimatedShadows\s*\.\s*GetBool\s*\("),
+     (r"\bR_OffViewCasterKind\s*\(", r"\bR_OffViewEntityTraits\s*\(",
+      r"\br_offViewAnimatedShadows\s*\.\s*GetBool\s*\("),
+     (r"\btraits\s*\.\s*\w+\s*=",),
+     "taking the traits and the kind from OffViewCasters.h"),
+    ("src/renderer/tr_light.cpp", "OffViewEntityInView",
+     (r"\bR_OffViewEntityInView\s*\(", r"\bOVV_CULLED_WHOLE\b"),
      (),
-     "taking the kind from OffViewCasters.h"),
+     "taking whether an entity is in view from OffViewCasters.h"),
+    ("src/renderer/tr_light.cpp", "MarkViewedEntities",
+     (r"\bspace\s*->\s*culled\b", r"\bOVV_CULLED_WHOLE\b", r"\bOVV_DRAWN\b"),
+     (),
+     "telling the spaces culled whole from those the view draws"),
     ("src/renderer/tr_light.cpp", "AddOffViewShadows",
-     (r"\bR_OffViewLightStep\s*\(", r"\bOVL_POSE_AND_CAST\b", r"\bPoseOffViewGroup\s*\("),
+     (r"\bR_OffViewLightStep\s*\(", r"\bOVL_POSE_AND_CAST\b", r"\bPoseOffViewGroup\s*\(",
+      r"\bSurfaceSharesLightArea\s*\(", r"\bEntityShadowInRange\s*\("),
      (),
      "posing an animated group for the first light that needs it"),
     ("src/renderer/tr_light.cpp", "PoseOffViewModel",
-     (r"->callback\s*\(", r"\bBackendInstantiateDynamicModel\s*\("),
+     (r"->callback\s*\(", r"\bBackendInstantiateDynamicModel\s*\(", r"\bR_OffViewPoseWork\s*\(",
+      r"\bOVW_CALLBACK_AND_INSTANTIATE\b", r"\bOVW_REUSE\b", r"\bOVW_NONE\b", r"\bViewEntityPose\s*\("),
      (),
-     "running the callback, then instantiating the model"),
+     "running the callback, then instantiating the model, unless the view did"),
+    ("src/renderer/tr_light.cpp", "NoteViewCallback",
+     (r"\bViewEntityPose\s*\(\s*entityIndex\s*\)", r"->\s*calledBack\s*=\s*true\b"),
+     (),
+     "noting the callbacks the view ran"),
+    ("src/renderer/tr_light.cpp", "NoteViewInstantiation",
+     (r"\bViewEntityPose\s*\(\s*entityIndex\s*\)", r"->\s*instantiateTried\s*=\s*true\b",
+      r"->\s*model\s*=\s*model\s*;"),
+     (),
+     "noting the models the view instantiated"),
     ("src/renderer/tr_light.cpp", "ShadowMayReachView",
-     (r"\bR_PointShadowMayReachView\s*\(", r"\bR_ParallelShadowMayReachView\s*\("),
+     (r"\bR_PointShadowMayReachView\s*\(", r"\bR_ParallelShadowMayReachView\s*\(",
+      r"\bR_FarthestBoundsPoint\s*\(", r"\bR_ParallelShadowExtrusion\s*\("),
      (),
      "testing the shadow with OffViewCasters.h"),
     ("src/renderer/tr_light.cpp", "R_AddLightSurfaces",
@@ -85,8 +122,10 @@ SITES = (
      (r"\bOffViewEntityKind\s*\(", r"\bOVC_ANIMATED\b", r"\bR_RayTracedShadowMayReachView\s*\(",
       r"\bR_OffViewLightStep\s*\(", r"\bPoseOffViewModel\s*\(", r"\bRayTracedShadowSurface\s*\(",
       r"\bR_RayTracingShadowLightRadius\s*\(", r"\bR_RayTracingSunDirection\s*\(",
-      r"view\s*->\s*rayTracingShadowCasters\s*="),
-     (),
+      r"\bR_RayTracingSunShadowDistance\s*\(", r"view\s*->\s*rayTracingShadowCasters\s*=",
+      r"\bOffViewEntityInView\s*\(\s*\w+\s*,\s*true\s*\)", r"\bEntityShadowInViewRange\s*\(",
+      r"\bflags\s*\.\s*dontCastFromAtmosLight\b"),
+     (r"offViewEntityViewed\s*\[",),
      "posing the animated models whose ray-traced shadow may reach the view"),
     ("src/renderer/tr_light.cpp", "RayTracedShadowSurface",
      (r"\bR_RayTracedShadowSurface\s*\(",),
@@ -96,6 +135,23 @@ SITES = (
      (r"\bRayTracingLightRadius\s*\(", r"\bR_RayTracingSunDirection\s*\("),
      (),
      "lighting by the rules the front end tests the shadows by"),
+)
+
+# the decisions whose answer must be used where they are called: OffViewCasters.h's, and
+# tr_light.cpp's wrappers of them
+DECISIONS = (
+    "R_OffViewEntityInView", "R_OffViewEntityTraits", "R_OffViewCasterKind", "R_OffViewLightStep",
+    "R_OffViewPoseWork", "R_PointShadowMayReachView", "R_ParallelShadowMayReachView", "R_ParallelShadowExtrusion",
+    "R_FarthestBoundsPoint", "R_RayTracedShadowMayReachView", "R_RayTracedShadowSurface",
+    "OffViewEntityKind", "OffViewEntityInView", "ShadowMayReachView", "PoseOffViewGroup", "PoseOffViewModel",
+    "RayTracedShadowSurface", "ModelHasRayTracedShadowSurface", "EntityShadowInViewRange", "EntityShadowInRange",
+    "SurfaceSharesLightArea",
+)
+
+# (function, the pattern that must come first, the one that must follow, what it means)
+ORDERS = (
+    ("AddOffViewShadows", r"\bSurfaceSharesLightArea\s*\(", r"\bPoseOffViewGroup\s*\(",
+     "the area test before posing: a light in other areas does not pose a model it cannot shadow"),
 )
 
 MASKS = {
@@ -271,6 +327,76 @@ class Checker:
             else:
                 self.ok(f"{name} {function}: {what}")
 
+    def orders(self):
+        text = self.read("src/renderer/tr_light.cpp")[1]
+        if text is None:
+            return
+        for function, first, then, what in ORDERS:
+            found = function_body(text, function)
+            if found is None:
+                self.fail(function, f"tr_light.cpp: no definition of {function} (for {what})")
+                continue
+            a = re.search(first, found[1])
+            b = re.search(then, found[1])
+            if a is None or b is None or a.start() > b.start():
+                self.fail(function, f"tr_light.cpp {function}: not {what}")
+            else:
+                self.ok(f"tr_light.cpp {function}: {what}")
+
+    def build_view(self):
+        """R_BuildDrawView notes what it did with each entity, for PoseOffViewModel."""
+        text = self.read("src/renderer/tr_light.cpp")[1]
+        if text is None:
+            return
+        found = function_body(text, "R_BuildDrawView")
+        if found is None:
+            self.fail("R_BuildDrawView", "tr_light.cpp: no definition of R_BuildDrawView")
+            return
+        body = found[1]
+        reset = re.search(r"\bResetViewEntityPoses\s*\(", body)
+        loop = re.search(r"\bfor\s*\([^;]*;\s*entityIndex\s*<\s*renderWorld\s*->\s*BackendNumEntityDefs", body)
+        callback = re.search(r"->\s*callback\s*\([^;]*;\s*NoteViewCallback\s*\(\s*entityIndex\s*\)\s*;", body)
+        instantiate = re.search(r"(\w+)\s*=\s*renderWorld\s*->\s*BackendInstantiateDynamicModel\s*\([^;]*;"
+                                r"\s*NoteViewInstantiation\s*\(\s*entityIndex\s*,\s*(\w+)\s*\)\s*;", body)
+        if reset is None or loop is None or reset.start() > loop.start():
+            self.fail("R_BuildDrawView", "tr_light.cpp R_BuildDrawView: does not reset its notes before its entities")
+        elif callback is None:
+            self.fail("R_BuildDrawView", "tr_light.cpp R_BuildDrawView: does not note the callbacks it runs")
+        elif instantiate is None or instantiate.group(1) != instantiate.group(2):
+            self.fail("R_BuildDrawView", "tr_light.cpp R_BuildDrawView: does not note the models it instantiates")
+        else:
+            self.ok("tr_light.cpp R_BuildDrawView notes the callbacks it runs and the models it instantiates")
+
+    def results_used(self):
+        """No decision is called as a statement of its own, its answer dropped."""
+        before = len(self.failures)
+        for rel in ("src/renderer/tr_light.cpp", "src/renderer/OffViewCasters.h"):
+            text = self.read(rel)[1]
+            if text is None:
+                continue
+            for name in DECISIONS:
+                for call in re.finditer(r"\b" + re.escape(name) + r"\s*\(", text):
+                    if is_definition(text, call):
+                        continue
+                    # what comes before it starts a statement: the end of one, a block, a
+                    # condition's or a (void) cast's closing parenthesis, else or do
+                    lead = text[:call.start()].rstrip()
+                    ends_statement = lead == "" or lead[-1] in ";{})" or re.search(r"\b(?:else|do)$", lead)
+                    if ends_statement and not self.is_declaration(text, call):
+                        line = text.count("\n", 0, call.start()) + 1
+                        self.fail("results", f"{Path(rel).name}:{line}: {name}'s answer is dropped")
+        if len(self.failures) == before:
+            self.ok("tr_light.cpp and OffViewCasters.h use every off-view decision they call")
+
+    @staticmethod
+    def is_declaration(text, call):
+        """A prototype (`type name( params );`), not a call."""
+        end = paren_end(text, call.end() - 1)
+        line_start = text.rfind("\n", 0, call.start()) + 1
+        lead = text[line_start:call.start()].strip()
+        return end >= 0 and re.match(r"\s*;", text[end:]) is not None and \
+            re.fullmatch(r"(?:[\w:<>]+[\s*&]+)+", lead + " ") is not None
+
     def backend(self):
         text = self.read("src/renderer/VulkanBackend.cpp")[1]
         if text is None:
@@ -352,6 +478,44 @@ class Checker:
             self.ok(f"lighting.comp: the shadow rays take the shadow casters; its {other_rays} other rays"
                     " (camera, water, reflection) do not")
 
+    def sun_distance(self):
+        """lighting.comp's sun shadow ray is RAY_TRACING_SUN_SHADOW_DISTANCE long."""
+        cpp = self.read("src/renderer/draw_raytracing.cpp")[1]
+        comp = self.read("base/vkprogs/raytracing/lighting.comp")[1]
+        if cpp is None or comp is None:
+            return
+        constant = re.search(r"\bconst\s+float\s+RAY_TRACING_SUN_SHADOW_DISTANCE\s*=\s*([0-9.eE+-]+)f?\s*;", cpp)
+        if constant is None:
+            self.fail("sun distance", "draw_raytracing.cpp: no RAY_TRACING_SUN_SHADOW_DISTANCE")
+            return
+        distance = float(constant.group(1))
+        front = function_body(cpp, "R_RayTracingSunShadowDistance")
+        if front is None or not re.search(r"\bRAY_TRACING_SUN_SHADOW_DISTANCE\b", front[1]):
+            self.fail("sun distance", "draw_raytracing.cpp: R_RayTracingSunShadowDistance does not give"
+                      " RAY_TRACING_SUN_SHADOW_DISTANCE")
+        lengths = []
+        for call in re.finditer(r"\btraceVisibility\s*\(", comp):
+            if is_definition(comp, call):
+                continue
+            args = call_arguments(comp, call.end() - 1)
+            if len(args) >= 3 and " ".join(args[1].split()) == "sunDirection":
+                lengths.append(" ".join(args[2].split()))
+        if len(lengths) != 1:
+            self.fail("sun distance", f"lighting.comp: {len(lengths)} sun shadow rays (traceVisibility along"
+                      " sunDirection), not one")
+            return
+        try:
+            shader = float(lengths[0].rstrip("fF"))
+        except ValueError:
+            self.fail("sun distance", f"lighting.comp: the sun shadow ray is {lengths[0]} long, not a number to"
+                      " check against RAY_TRACING_SUN_SHADOW_DISTANCE")
+            return
+        if shader != distance:
+            self.fail("sun distance", f"lighting.comp's sun shadow ray is {shader:g} long, draw_raytracing.cpp's"
+                      f" RAY_TRACING_SUN_SHADOW_DISTANCE {distance:g}")
+        else:
+            self.ok(f"lighting.comp's sun shadow ray is RAY_TRACING_SUN_SHADOW_DISTANCE long ({distance:g})")
+
     def compile(self):
         shader = self.root / "base" / "vkprogs" / "raytracing" / "lighting.comp"
         result = subprocess.run([shutil.which("glslangValidator"), "-V", "--target-env", "vulkan1.2",
@@ -374,13 +538,17 @@ def main(argv):
         return 77
     checker = Checker(args.root.resolve())
     checker.sites()
+    checker.orders()
+    checker.build_view()
+    checker.results_used()
     checker.backend()
     checker.masks()
+    checker.sun_distance()
     if args.compile:
         checker.compile()
     if checker.failures:
         places = list(dict.fromkeys(checker.failures))
-        print(f"FAIL: {len(places)} place(s) do not take OffViewCasters.h's casters: {', '.join(places)}")
+        print(f"FAIL: {len(places)} place(s) do not cast as OffViewCasters.h decides: {', '.join(places)}")
         return 1
     print("PASS: animated models outside the view cast, with stencil shadows and ray tracing,"
           " as OffViewCasters.h decides")

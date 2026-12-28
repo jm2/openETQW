@@ -43,6 +43,53 @@ enum offViewCasterKind_t {
 
 /*
 ====================
+R_OffViewEntityInView
+
+Whether an entity counts as in view for the off-view pass. hasSpace: the view made a
+space for it; spacesCulledWhole: every such space was culled whole, by an empty scissor
+rect (R_SetEntityDefViewEntity), so the view draws none of its surfaces. Stencil shadows
+cast those from their spaces (GatherOffViewCasters: "spaces culled whole by their
+scissor"). Ray tracing has nothing of such an entity in its scene, as its scene is the
+view's draw surfaces, so for ray tracing it is out of view (#536 review).
+====================
+*/
+inline bool R_OffViewEntityInView( bool hasSpace, bool spacesCulledWhole, bool rayTracing ) {
+	return hasSpace && !( rayTracing && spacesCulledWhole );
+}
+
+/*
+====================
+R_OffViewEntityTraits
+
+An entity's traits from its render entity (tr_light.cpp's OffViewEntityKind). What needs
+its model or the view's distance test the caller gives: animated (IsDynamicModel() !=
+DM_STATIC), stuffModel (R_IsStuffModel) and beyondVisDist (R_DistanceVisibility at its
+maxVisDist, as EntityVisibleBeforeSnapshot tests it). viewID is the view's, gpuSpec
+com_gpuSpec. The rest is the render entity's own fields.
+====================
+*/
+inline offViewEntity_t R_OffViewEntityTraits( const renderEntity_t& entity, bool inView, bool animated, bool stuffModel,
+		bool beyondVisDist, int viewID, int gpuSpec ) {
+	offViewEntity_t traits;
+	memset( &traits, 0, sizeof( traits ) );
+	traits.inView = inView;
+	traits.hasModel = entity.hModel != NULL;
+	traits.callback = entity.callback != NULL;
+	traits.animated = traits.hasModel && animated;
+	traits.stuffModel = traits.hasModel && stuffModel;
+	traits.noShadow = entity.flags.noShadow;
+	traits.weaponDepthHack = entity.flags.weaponDepthHack;
+	traits.modelDepthHack = entity.modelDepthHack != 0.0f;
+	traits.instanced = entity.numInsts > 0;
+	traits.suppressedInView = entity.suppressSurfaceInViewID != 0 && entity.suppressSurfaceInViewID == viewID;
+	traits.onlyInOtherView = entity.allowSurfaceInViewID != 0 && entity.allowSurfaceInViewID != viewID;
+	traits.aboveGpuSpec = entity.drawSpec > gpuSpec;
+	traits.beyondVisDist = traits.hasModel && beyondVisDist;
+	return traits;
+}
+
+/*
+====================
 R_OffViewCasterKind
 
 What an entity the view culled casts into it; one in view casts from its space. The
@@ -110,6 +157,34 @@ inline offViewLightStep_t R_OffViewLightStep( offViewPose_t pose, bool boundsKno
 		default:
 			return OVL_SKIP;
 	}
+}
+
+// What posing an animated model the view culled takes, from what the view did with it
+enum offViewPoseWork_t {
+	OVW_CALLBACK_AND_INSTANTIATE,	// the view did neither: its render callback, then its snapshot
+	OVW_INSTANTIATE,				// the view ran its callback, then culled it: the snapshot only
+	OVW_REUSE,						// the view instantiated it, then culled it: that snapshot is this view's pose
+	OVW_NONE						// the view's instantiation of it failed: not tried again
+};
+
+/*
+====================
+R_OffViewPoseWork
+
+R_BuildDrawView runs the render callback of an entity whose bounds are in the view
+frustum, then may still cull it before or after instantiating its model (#536 review).
+calledBack: the view ran its callback; instantiateTried: the view instantiated its model,
+which gave a snapshot when instantiated. What the view did is not done twice: the game's
+callback builds the same frame for the same view (idEntity::ModelCallback), and a second
+instantiation would pose the same joints again. A failed one is not retried, so it warns
+once a view, as in view.
+====================
+*/
+inline offViewPoseWork_t R_OffViewPoseWork( bool calledBack, bool instantiateTried, bool instantiated ) {
+	if ( instantiateTried ) {
+		return instantiated ? OVW_REUSE : OVW_NONE;
+	}
+	return calledBack ? OVW_INSTANTIATE : OVW_CALLBACK_AND_INSTANTIATE;
 }
 
 // all of points[ 0, count ) outside one of the planes
@@ -182,6 +257,39 @@ inline bool R_ParallelShadowMayReachView( const idVec3 corners[ 8 ], const idVec
 		points[ 8 + corner ] = corners[ corner ] + direction * Max( extrusion, 0.0f );
 	}
 	return !R_PointsOutsidePlanes( points, 16, planes, numPlanes );
+}
+
+/*
+====================
+R_ParallelShadowExtrusion, R_FarthestBoundsPoint
+
+The lengths tr_light.cpp's ShadowMayReachView gives the two tests above, from a light's
+bounds (its frustum's). A parallel light's rays carry the shadow of a box (corners) no
+further than from the box's nearest corner along them to the far end of the light's
+bounds. No point within a point light's bounds is further from its origin than their
+farthest corner, so no shadow point is.
+====================
+*/
+inline float R_ParallelShadowExtrusion( const idVec3 corners[ 8 ], const idVec3& direction, const idBounds& lightBounds ) {
+	float start = idMath::INFINITY;
+	float end = -idMath::INFINITY;
+	for ( int corner = 0; corner < 8; ++corner ) {
+		const idVec3 lightCorner( lightBounds[ ( corner >> 0 ) & 1 ].x, lightBounds[ ( corner >> 1 ) & 1 ].y,
+			lightBounds[ ( corner >> 2 ) & 1 ].z );
+		start = Min( start, corners[ corner ] * direction );
+		end = Max( end, lightCorner * direction );
+	}
+	return end - start;
+}
+
+inline float R_FarthestBoundsPoint( const idBounds& bounds, const idVec3& origin ) {
+	float farthest = 0.0f;
+	for ( int corner = 0; corner < 8; ++corner ) {
+		const idVec3 boundsCorner( bounds[ ( corner >> 0 ) & 1 ].x, bounds[ ( corner >> 1 ) & 1 ].y,
+			bounds[ ( corner >> 2 ) & 1 ].z );
+		farthest = Max( farthest, ( boundsCorner - origin ).Length() );
+	}
+	return farthest;
 }
 
 // A point light the ray-traced shadow rays go to (raytracing/lighting.comp): its sphere
