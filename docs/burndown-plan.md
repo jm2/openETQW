@@ -16,9 +16,48 @@ The owner's answers of 2026-12-27 are in: the waiver also covers the author's ow
 question is answered from the retail game code (§3.3). §10 lists them.
 
 Revise this file as items land. Every claim about an issue below comes from the issue
-thread or from reading `main` on 2026-12-27. Nothing here was run.
+thread or from reading `main` on 2026-12-27. Nothing here was run. §1's first table and
+§10 were revised on 2026-12-28, at engine `main` `fe556c9f` and game `main` `c9e789b6`.
+Where that table differs from the waves below, the table holds.
 
 ## 1. Where each item stands
+
+### On 2026-12-28
+
+Every item that a cloud session (no GPU, no retail data) could do has merged. Everything
+left waits on a host, on retail data or on the owner. The deferred tests of each merged
+PR are on #529, one comment per PR. An issue a PR fixed stays open until its done-test
+or on-screen check has run (the PR said "Refs").
+
+| Item | Landed | What is left | Waiting on |
+|---|---|---|---|
+| game #75, game #76 | game #76 merged as `c9e789b6`. game #75 is closed | The engine pin (next row) | — |
+| Engine pin and J6 | #523, a draft: it pins `c9e789b6` and adds J6 to `bot-full-server-join` | A host with retail data runs J6 once at game `545c354` (it must fail) and once at `c9e789b6` (it must pass). Then #523 leaves draft and merges. Until then `tools/ci/companion.ref` on `main` is `545c354`, without game #76 | A retail-data host |
+| #416 | #524: a built-in image matches whatever filter a material names | The owner closes it after the ledger's look at retail's Escape menu | The owner, retail |
+| #436, #456, #392 | Closed, their runs in the ledger | Ledger runs | Phase F |
+| #317, #318 | Closed | — | — |
+| #463 | — | Parked, unchanged | A real, connected display |
+| #478 | #527: `AddPoint` at the three `Model.cpp` sites (`SurfaceBounds.h`), so CPU-skinned MD5 surfaces are now culled. The owner chose "Merge 527 as is" (§10) | The on-screen culling check (ledger) | Phase F |
+| #536 (from #527's review) | #541: with the Vulkan renderer, animated models just outside the view cast their shadows into it, with stencil shadows and with ray tracing (`r_offViewAnimatedShadows`, ledger row 074). Ledger note #537 | The screenshot set and a frame-time run (ledger). Follow-ups listed on #536: switched-off lights still pose models under ray tracing, a mask check, and shadow-only meshes, which ray tracing leaves out. OpenGL is out of scope | A GPU, retail |
+| #508 | #530: the interaction takes the stage the base pass drew | The on-screen check (ledger) | Phase F |
+| #510 | #531: the bump and specular maps get their own texture matrices | The on-screen check (ledger) | Phase F |
+| #535 (from #531) | #538: devices with 160-223 bytes of push constants keep the lit interaction, with 40 floats (ledger row 089) | The on-screen check, with `r_vkMaxPushConstantBytes 160` | A GPU |
+| #505 | #532, a draft. The owner chose "Hold 532 for retail" (§10) | Someone checks retail 1.5 on ark; the check is described on #532 | A retail host |
+| #484 | — | Not started: it needs retail's HUD `.gui` | Retail data |
+| #418 | — | The re-test on macOS (§4) | The macOS host |
+| #482 | #528: the outdoor ambient stays out of the map's indoor areas | The hangar capture against retail's 43.9 (ledger) | Retail, a GPU |
+| #493 | — | Not started. Its dependency, #510, has merged | A GPU, retail |
+| #492 | — | Not started | A GPU, retail |
+| #475 | — | Wave 3 (§6). The battle's length is still owed (§10) | The macOS host, the owner |
+| #469 | #522: glslang 16.7.0; for the macOS app, Vulkan-Loader 1.4.372 and SPIRV-Tools 1.4.370.0 | SDL3 3.4.22: a ready patch on #469 for the owner to push, because it changes six workflows and a cloud session can't push a workflow change. Mesa 26.3.3, after the macOS measurement (§7). SDL3 3.5 on Windows and zlib 1.4: the owner (§10) | The owner, the macOS host |
+| #495 | #533: A10's negative control is measured over three tick phases (the owner's "Yes, redesign it", §10) | Its Phase F run | Phase F |
+| #451 | — | Watch | — |
+| #525 (from game #76's review) | #539: a bot takes a slot only once the game has removed its last client | The done-test `bot-slot-reuse` (retail data). `src/framework/async/BotSlot.h` lists what the rule leaves uncovered | Retail data |
+| #526 (from game #76's review) | #540: no new client while no map is spawned ("Server is spawning", or "Server has no map" when a load failed) | The done-test `bot-listen-host-load` (the Vulkan client, a GPU, retail data). With two connects at the very end of a listen host's load, the pinned game can still kick the wrong bot, until #523 moves the pin | Retail, a GPU |
+| #542 (found reading #541's code) | — | Not started: ray-traced views in one frame share one TLAS, instance buffer and descriptor set. Not seen on screen | A GPU |
+| #529 | The ledger: one comment per merged PR | Phase F | — |
+
+### On 2026-12-27 (when this plan was written)
 
 | Item | State on 2026-12-27 | What is left | Where it goes |
 |---|---|---|---|
@@ -112,6 +151,10 @@ thread or from reading `main` on 2026-12-27. Nothing here was run.
    `fix/390-aas-sample-density` and `fix/ark-retail-aas-gap` (#390 is closed and #399 was
    closed unmerged), and `fix/417-macos-point-size` (#417 is closed and #422 was closed
    unmerged).
+   Since 2026-12-27 also `fix/416-ingame-menu-background`: every commit of it is in `main`
+   (#524 landed the fix from `claude/416-builtin-image-match`). The owner chose "Watch and
+   delete", but GitHub refuses a cloud session's push to any branch but its own, so all five
+   are still there on 2026-12-28.
 
 ## 4. Wave 1: bugs with a known or likely cause
 
@@ -293,11 +336,36 @@ question, the option the owner chose and that option's text.
   subagents as useful/necessary". That covers closing #436, #456 and #392 into the ledger
   (§3.4).
 
+**Made (owner, 2026-12-27 and 2026-12-28)**, in the same session, during the burndown:
+- **Stale branches:** "Watch PR #521 for CI and review comments, and delete the four stale
+  branches?", chose "Watch and delete". The deletes were refused (still owed, item 1).
+- **#527 (#478):** "Should #527 merge as it is, or keep CPU-skinned surfaces unculled under
+  ray tracing for now?", chose "Merge 527 as is". Its loss of off-view shadows became #536
+  (ledger row 074, #537), which #541 fixed.
+- **#532 (#505):** "For #532: hold it until someone checks retail on ark, or merge it as is
+  with a compat-ledger note?", chose "Hold 532 for retail". #532 is a draft.
+- **#531 (#510):** "Should #531 merge now with #535 to follow, or should I build #535's
+  40-float shaders first?", chose "Merge 531 now".
+- **#535:** "Should I start #535's 40-float lit shaders now, without a GPU to test them on?",
+  chose "Start 535 now" (#538).
+- **#538's ledger row:** "Add the compat-ledger row for the 40-float variant's retail
+  difference to #538 before merging?", chose "Add the ledger row" (row 089).
+- **#536:** "Start #536 (missing shadows from animated models just outside the view)
+  next?", answered "Yes continue through to completion unless a blocking decision arises".
+  #541 ships `r_offViewAnimatedShadows` on by default; nothing has timed it (ledger).
+- **#542:** "Should I file an issue for the shared ray-tracing scene bug?", chose "File the
+  TLAS issue".
+
 **Still owed:**
-1. Delete `feat/render-portal-culling` and the three stale branches in §3.6. A cloud session
+1. Delete `feat/render-portal-culling` and the four stale branches in §3.6. A cloud session
    can push only its own branch.
-2. #469: whether SDL3 3.5 on Windows and zlib 1.4 go in now.
+2. #469: whether SDL3 3.5 on Windows and zlib 1.4 go in now. Also push the SDL3 3.4.22
+   patch posted on #469 (§1).
 3. #475: the battle's length for the exit criterion (§6).
+4. #541's open points, none blocking: whether ray tracing should take shadow-only meshes
+   (retail's players and vehicles may cast through them, #480), whether the game's render
+   callback should run for animated models outside the view (as Doom 3 does), and whether
+   `r_offViewAnimatedShadows` stays on by default before it is timed.
 
 ## 11. Risks
 
