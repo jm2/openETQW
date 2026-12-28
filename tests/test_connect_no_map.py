@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A server with no map tells a connecting client it is spawning (#526).
+"""A server with no map says so to a connecting client and does not let it in (#526).
 
 A new client is let through to the game's ServerAllowClient only while a map is
 spawned: until a map has loaded, the bots have no players for it to kick, so it
 let a client in beside them all. A listen host reads connects during its map
-loads; a dedicated server reads them while it has no map, after a map start the
-game denied or a load that failed. This test makes that state on synthetic data
-(fs_validateOfficialPaks 0, as test_log_version.py does): a dedicated server
-started with '+spawnServer' of a map that does not exist ("User Map Start
-Denied") runs with no map. A raw UDP peer then runs the connectionless
-handshake (getChallenge, challengeResponse, connect), twice, as a client
-resends its connect:
+loads (they are told "Server is spawning"); a dedicated server reads them while
+it has no map, after a load that failed or a first map start the game denied
+(they are told "Server has no map"). This test makes the second state on
+synthetic data (fs_validateOfficialPaks 0, as test_log_version.py does): a
+dedicated server started with '+spawnServer' of a map that does not exist
+("User Map Start Denied") runs with no map. A raw UDP peer then runs the connectionless
+handshake (getChallenge, challengeResponse, connect) two times, each with a new
+challenge:
   N1 'status' says the server has no map;
-  N2 each connect is answered "Server is spawning" (it was connectResponse);
+  N2 each connect is answered "Server has no map" (it was connectResponse);
   N3 no client was let in: 'status' lists no slot, the log no "Client N
      connected from";
   N4 no failure marker, and the server exits 0 on quit.
@@ -37,11 +38,11 @@ from test_bot_full_server_join import handshake
 SPAWNED_RE = re.compile(r"Server spawned on \S+:(\d+)")
 CONNECTED_RE = re.compile(r"Client \d+ connected from")
 SLOT_RE = re.compile(r"^slot\s+\d+:")
-SPAWNING = "Server is spawning"
+NO_MAP = "Server has no map"
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="a server with no map tells a connecting client it is spawning")
+    ap = argparse.ArgumentParser(description="a server with no map tells a connecting client so")
     ap.add_argument("--ded-binary", help="dedicated server binary (default: $OPENETQW_DED_BINARY, then build/)")
     ap.add_argument("--game-module", help="game module to stage into the synthetic base/ (default: none staged)")
     args = ap.parse_args()
@@ -84,8 +85,8 @@ def main() -> int:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                 for n in (1, 2):
                     cmd, text = handshake(sock, addr, 4701, "")
-                    expect(cmd == "print" and text == SPAWNING,
-                           f"N2 connect {n} is answered '{SPAWNING}' (got {cmd} {text!r})")
+                    expect(cmd == "print" and text == NO_MAP,
+                           f"N2 connect {n} is answered '{NO_MAP}' (got {cmd} {text!r})")
 
             status = [line.text for line in srv.command("status") or []]
             listed = [line for line in status if SLOT_RE.match(line.strip())]
@@ -102,7 +103,7 @@ def main() -> int:
     if failures:
         print(f"FAIL: {len(failures)} check(s) failed")
         return 1
-    print(f"PASS: a server with no map answers a connect '{SPAWNING}' and lets no client in")
+    print(f"PASS: a server with no map answers a connect '{NO_MAP}' and lets no client in")
     return 0
 
 

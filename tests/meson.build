@@ -439,8 +439,9 @@ effect_game_clock_test = executable(
 )
 test('effect-game-clock', effect_game_clock_test, suite: 'unit', timeout: 30)
 
-# A new client is let through to the game's ServerAllowClient only while a map is spawned: a
-# listen host let a connect read during its map load in beside every bot (#526)
+# A new client is let through to the game's ServerAllowClient only while a map is spawned (it is
+# told the server is spawning, or has no map): a listen host let a connect read during its map
+# load in beside every bot (#526)
 connect_gate_test = executable(
   'openetqw-connect-gate-test',
   files('ConnectGateTest.cpp'),
@@ -905,7 +906,7 @@ if build_dedicated
     timeout: 120,
   )
 
-  # a server with no map (a denied map start) answers a connect "Server is spawning" and lets no
+  # a server with no map (a denied map start) answers a connect "Server has no map" and lets no
   # client in (#526), on synthetic data
   test(
     'connect-no-map',

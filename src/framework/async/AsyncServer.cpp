@@ -1675,15 +1675,20 @@ void idAsyncServer::ProcessConnectMessage( const netadr_t from, const idBitMsg& 
 	allowReply_t reply = ALLOW_YES;
 	// a new client only while a map is spawned (ConnectGate.h): from a map's unload until the new
 	// map has loaded (FinishMapChange begins the bots right after, before any packet is read), and
-	// after a map start that was denied or a load that failed, the bots have no players for
-	// ServerAllowClient to find and kick, so it would let a human in beside them all (#526). A
-	// listen host's pacifier reads connects during the load; the client sends its connect again
-	switch ( Server_ConnectAnswer( resendResponse, sessLocal.MapSpawned() ) ) {
+	// after a load that failed, the bots have no players for ServerAllowClient to find and kick,
+	// so it would let a human in beside them all (#526). A listen host's pacifier reads connects
+	// during the load; a server whose load failed, or whose first map start was denied, reads them
+	// with no map. Either way the client sends its connect again
+	switch ( Server_ConnectAnswer( resendResponse, sessLocal.MapSpawned(), sessLocal.insideExecuteMapChange ) ) {
 		case SERVER_CONNECT_ANSWER_AGAIN:
 			break;
 		case SERVER_CONNECT_SPAWNING:
 			reply = ALLOW_NOTYET;
 			reason = ALLOWFAIL_SERVERSPAWNING;
+			break;
+		case SERVER_CONNECT_NO_MAP:
+			reply = ALLOW_NOTYET;
+			reason = ALLOWFAIL_SERVERNOMAP;
 			break;
 		case SERVER_CONNECT_ASK_GAME:
 			if ( game != NULL ) {
