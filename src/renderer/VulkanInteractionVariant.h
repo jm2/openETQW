@@ -100,8 +100,11 @@ inline const char* VulkanInteractionVariantName( vulkanInteractionVariant_t vari
 // match the file.  Before #version GLSL allows only white space and comments, so the
 // scan skips a leading UTF-8 byte order mark, white space and comments (a #version
 // inside a comment does not count) and stops at anything else; a comment the #version
-// line opens is read to its end, so the defines never land inside it.  A source
-// without a #version line first gets them at the start.
+// line opens is read to its end, so the defines never land inside it.  As in GLSL, a
+// line ends at LF, CR or CR LF (one line), and a backslash just before a line end
+// joins the next line on (GLSL 4.20; before comments are removed), so a line comment
+// or the #version line runs on across it.  A source without a #version line first
+// gets them at the start.
 inline idStr VulkanShaderSourceWithDefines( const char* source, int length, const char* defines ) {
 	int pos = 0;
 	if ( length >= 3 && static_cast< unsigned char >( source[ 0 ] ) == 0xEF &&
@@ -112,14 +115,37 @@ inline idStr VulkanShaderSourceWithDefines( const char* source, int length, cons
 	int lineAfter = 1;	// the file's line number of the text after the defines
 	bool versionLine = false;
 	int line = 1;	// the line pos is on
-	// skips the comment that starts at pos, if any, counting its lines
+	// the length of the line end at at: 2 for CR LF, 1 for LF or CR, else 0
+	auto LineEnd = [&]( int at ) -> int {
+		if ( at >= length ) {
+			return 0;
+		}
+		if ( source[ at ] == '\r' ) {
+			return at + 1 < length && source[ at + 1 ] == '\n' ? 2 : 1;
+		}
+		return source[ at ] == '\n' ? 1 : 0;
+	};
+	// at a backslash just before a line end, steps over both and counts the line
+	auto SkipContinuation = [&]() -> bool {
+		if ( pos >= length || source[ pos ] != '\\' || LineEnd( pos + 1 ) == 0 ) {
+			return false;
+		}
+		pos += 1 + LineEnd( pos + 1 );
+		++line;
+		return true;
+	};
+	// skips the comment that starts at pos, if any, counting its lines; a line
+	// comment stops at its line end
 	auto SkipComment = [&]() -> bool {
 		if ( pos + 1 >= length || source[ pos ] != '/' ) {
 			return false;
 		}
 		if ( source[ pos + 1 ] == '/' ) {
-			while ( pos < length && source[ pos ] != '\n' ) {
-				++pos;
+			pos += 2;
+			while ( pos < length && LineEnd( pos ) == 0 ) {
+				if ( !SkipContinuation() ) {
+					++pos;
+				}
 			}
 			return true;
 		}
@@ -128,20 +154,26 @@ inline idStr VulkanShaderSourceWithDefines( const char* source, int length, cons
 		}
 		pos += 2;
 		while ( pos < length && !( source[ pos ] == '*' && pos + 1 < length && source[ pos + 1 ] == '/' ) ) {
-			line += source[ pos ] == '\n' ? 1 : 0;
-			++pos;
+			const int end = LineEnd( pos );
+			if ( end > 0 ) {
+				pos += end;
+				++line;
+			} else {
+				++pos;
+			}
 		}
 		pos = pos + 2 < length ? pos + 2 : length;
 		return true;
 	};
 	while ( pos < length ) {
 		const char c = source[ pos ];
-		if ( c == '\n' ) {
+		const int end = LineEnd( pos );
+		if ( end > 0 ) {
 			++line;
+			pos += end;
+		} else if ( c == ' ' || c == '\t' || c == '\f' || c == '\v' ) {
 			++pos;
-		} else if ( c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v' ) {
-			++pos;
-		} else if ( SkipComment() ) {
+		} else if ( SkipContinuation() || SkipComment() ) {
 			continue;
 		} else {
 			int cursor = pos + 1;
@@ -151,14 +183,15 @@ inline idStr VulkanShaderSourceWithDefines( const char* source, int length, cons
 			if ( c == '#' && length - cursor >= 7 && idStr::Cmpn( source + cursor, "version", 7 ) == 0 &&
 				( length - cursor == 7 || !( idStr::CharIsAlpha( source[ cursor + 7 ] ) ||
 					idStr::CharIsNumeric( source[ cursor + 7 ] ) || source[ cursor + 7 ] == '_' ) ) ) {
-				// the directive's line, with any comment it opens
+				// the directive's line, with any comment it opens and any line a
+				// backslash joins on
 				pos = cursor + 7;
-				while ( pos < length && source[ pos ] != '\n' ) {
-					if ( !SkipComment() ) {
+				while ( pos < length && LineEnd( pos ) == 0 ) {
+					if ( !SkipContinuation() && !SkipComment() ) {
 						++pos;
 					}
 				}
-				insertAt = pos < length ? pos + 1 : length;
+				insertAt = pos + LineEnd( pos );
 				lineAfter = line + 1;
 				versionLine = true;
 			}
@@ -167,7 +200,7 @@ inline idStr VulkanShaderSourceWithDefines( const char* source, int length, cons
 	}
 	idStr text;
 	text.Append( source, insertAt );
-	if ( versionLine && source[ insertAt - 1 ] != '\n' ) {
+	if ( versionLine && ( insertAt == 0 || ( source[ insertAt - 1 ] != '\n' && source[ insertAt - 1 ] != '\r' ) ) ) {
 		text.Append( '\n' );	// a #version line the file ends on
 	}
 	text.Append( defines );

@@ -147,6 +147,22 @@ static void TestDefines() {
 		"\xEF\xBB\xBF#define A 1\n#line 1\nvoid main() {}\n", "after the byte order mark of a source without #version" );
 	ExpectSource( "#version 450",
 		"#version 450\n#define A 1\n#line 2\n", "after a #version line the source ends on" );
+	ExpectSource( "// a\r#version 450\rvoid main() {}\r",
+		"// a\r#version 450\r#define A 1\n#line 3\nvoid main() {}\r", "after a #version line that ends at a lone CR" );
+	ExpectSource( "/* a\r\nb */\r\n#version 450\r\nvoid main() {}\r\n",
+		"/* a\r\nb */\r\n#version 450\r\n#define A 1\n#line 4\nvoid main() {}\r\n",
+		"after a #version line, CR LF counted as one line end, in a block comment too" );
+	ExpectSource( "#version 450 // a \\\nb\nvoid main() {}\n",
+		"#version 450 // a \\\nb\n#define A 1\n#line 3\nvoid main() {}\n",
+		"after the line a backslash joins onto the #version line's comment, not inside the comment" );
+	ExpectSource( "#version 450 \\\r\ncore\nvoid main() {}\n",
+		"#version 450 \\\r\ncore\n#define A 1\n#line 3\nvoid main() {}\n",
+		"after the line a backslash joins onto the #version line" );
+	ExpectSource( "// a \\\n#version 100\n#version 450\nvoid main() {}\n",
+		"// a \\\n#version 100\n#version 450\n#define A 1\n#line 4\nvoid main() {}\n",
+		"not after a #version a backslash joins onto a line comment" );
+	ExpectSource( "#version 450\r",
+		"#version 450\r#define A 1\n#line 2\n", "after a #version line the source ends on with a CR" );
 	ExpectSource( "void main() {}\n",
 		"#define A 1\n#line 1\nvoid main() {}\n", "at the start of a source without #version" );
 	ExpectSource( "#versionx\n#version 450\n",

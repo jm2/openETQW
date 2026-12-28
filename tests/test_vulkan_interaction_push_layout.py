@@ -295,46 +295,65 @@ def check_plain_compiles(names: list[str], defined) -> None:
 def with_define(text: str, value: int) -> str:
     """This test's copy of VulkanShaderSourceWithDefines: the define after the #version
     line (a byte order mark, white space and comments may come before it), then a #line
-    directive for the line that follows."""
+    directive for the line that follows.  A line ends at LF, CR or CR LF, and a backslash
+    just before a line end joins the next line on, as in GLSL."""
     length = len(text)
     pos = 1 if text.startswith("\ufeff") else 0
     insert_at, line_after, version_line, line = pos, 1, False, 1
 
+    def line_end(at: int) -> int:
+        if text.startswith("\r\n", at):
+            return 2
+        return 1 if at < length and text[at] in "\r\n" else 0
+
+    def skip_continuation() -> bool:
+        nonlocal pos, line
+        if pos < length and text[pos] == "\\" and line_end(pos + 1):
+            pos += 1 + line_end(pos + 1)
+            line += 1
+            return True
+        return False
+
     def skip_comment() -> bool:
         nonlocal pos, line
         if text.startswith("//", pos):
-            end = text.find("\n", pos)
-            pos = length if end < 0 else end
+            pos += 2
+            while pos < length and not line_end(pos):
+                if not skip_continuation():
+                    pos += 1
             return True
         if text.startswith("/*", pos):
             end = text.find("*/", pos + 2)
             end = length if end < 0 else end + 2
-            line += text.count("\n", pos, end)
+            while pos < end:
+                step = line_end(pos)
+                line += 1 if step else 0
+                pos += step or 1
             pos = end
             return True
         return False
 
     while pos < length:
         char = text[pos]
-        if char == "\n":
+        if line_end(pos):
             line += 1
+            pos += line_end(pos)
+        elif char in " \t\f\v":
             pos += 1
-        elif char in " \t\r\f\v":
-            pos += 1
-        elif skip_comment():
+        elif skip_continuation() or skip_comment():
             continue
         else:
             directive = re.compile(r"#[ \t]*version(?![A-Za-z0-9_])").match(text, pos)
             if directive:
                 pos = directive.end()
-                while pos < length and text[pos] != "\n":
-                    if not skip_comment():
+                while pos < length and not line_end(pos):
+                    if not skip_continuation() and not skip_comment():
                         pos += 1
-                insert_at = pos + 1 if pos < length else length
+                insert_at = pos + line_end(pos)
                 line_after, version_line = line + 1, True
             break
     head = text[:insert_at]
-    if version_line and not head.endswith("\n"):
+    if version_line and not head.endswith(("\n", "\r")):
         head += "\n"
     return f"{head}#define {DEFINE} {value}\n#line {line_after}\n{text[insert_at:]}"
 
@@ -349,6 +368,12 @@ def check_with_define() -> None:
             ("#version 450 /* a\nb */\nvoid main() {}\n", "#version 450 /* a\nb */\n", 3,
              "a block comment the #version line opens"),
             ("\ufeff#version 450\nvoid main() {}\n", "\ufeff#version 450\n", 2, "a byte order mark"),
+            ("// a\r#version 450\rvoid main() {}\r", "// a\r#version 450\r", 3, "CR line ends"),
+            ("// a\r\n#version 450\r\nvoid main() {}\r\n", "// a\r\n#version 450\r\n", 3, "CR LF line ends"),
+            ("#version 450 // a \\\nb\nvoid main() {}\n", "#version 450 // a \\\nb\n", 3,
+             "a line comment the #version line opens, joined on by a backslash"),
+            ("// a \\\r\n#version 100\n#version 450\nvoid main() {}\n", "// a \\\r\n#version 100\n#version 450\n", 4,
+             "a #version a backslash joins onto a line comment"),
             ("void main() {}\n", "", 1, "no #version")):
         expected = f"{head}{define}#line {line}\n{source[len(head):]}"
         if with_define(source, 0) != expected:
