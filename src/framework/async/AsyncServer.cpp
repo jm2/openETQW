@@ -9,10 +9,10 @@
 
 #include "../precompiled.h"
 #include "AsyncNetwork.h"
+#include "ConnectGate.h"
 #include "../Session_local.h"
 #include "sdnet/SDNet.h"
 #include "AllowFailureReason.h"
-#include "ConnectGate.h"
 #include <cstdint>
 
 static const int SERVER_EMPTY_RESEND_MSEC = 500;
