@@ -13,7 +13,8 @@
   ServiceEvents runs. A bot begun in the slot before then finds that player in
   ServerClientBegin and takes it over instead of spawning one, and the tick then
   deletes it: a bot slot with no player until the next map change. So a bot
-  gets a slot only once the tick that removes its last client's player has run.
+  gets a slot only once a game tick has run since its last client left it
+  (Server_SlotPlayerGoneFrame says what that leaves uncovered).
 
   gameFrame is idAsyncServer::gameFrame: the ticks the map has run, and during a
   tick (game->RunFrame) the number of that tick.
@@ -25,16 +26,24 @@
 ====================
 Server_SlotPlayerGoneFrame
 
-The gameFrame from which the game has removed the player of a client that
-leaves its slot now. Between ticks, the next tick (number gameFrame) services
-the EV_Remove; once it has run, gameFrame is one more. Inside tick gameFrame the
-event may be posted after that tick's ServiceEvents, so the tick after it
-services it. A paused game holds its events (the game's ServiceEvents carries
-them over), which the engine can't see: the player may then outlive this.
+The gameFrame from which a bot may take the slot of a client that leaves it
+now: once a game tick has run since. Between ticks, the next tick (number
+gameFrame) services the EV_Remove the game posts, and once it has run gameFrame
+is one more. Inside tick gameFrame (game->RunFrame) the slot stays out of a
+bot's reach for the rest of that tick, where the bot population adds. A kick
+from an entity's Think (a bot's spectator timer) comes before the tick's
+ServiceEvents, so its player goes with that tick, and the slot is a bot's again
+after it (an addbot right after such a kick, as test_inprocess_map_change.py's
+re-added bots, still gets it). Not covered, since the engine can't tell where
+in a tick a drop ran or whether the game is paused: a kick after the tick's
+ServiceEvents (the bot population's, a vote's) is serviced only at the next
+tick, so a bot added between the two (a console or rcon addbot) can still
+take that player; and a paused game holds its events (the game's
+ServiceEvents carries them over), so the player can outlive any tick count.
 ====================
 */
-inline int Server_SlotPlayerGoneFrame( int gameFrame, bool insideTick ) {
-	return gameFrame + ( insideTick ? 2 : 1 );
+inline int Server_SlotPlayerGoneFrame( int gameFrame ) {
+	return gameFrame + 1;
 }
 
 /*

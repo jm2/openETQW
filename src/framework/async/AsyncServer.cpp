@@ -95,7 +95,6 @@ idAsyncServer::idAsyncServer() :
 	gameFrame( 0 ),
 	gameTime( 0 ),
 	gameTimeResidual( 0 ),
-	insideGameTick( false ),
 	nextHeartbeatTime( 0 ),
 	nextAsyncStatsTime( 0 ),
 	serverReloadingEngine( false ),
@@ -603,21 +602,11 @@ void idAsyncServer::RunFrame() {
 		}
 	}
 
-	// a client dropped inside a tick (the bot population's kick, a vote) keeps its slot from bots
-	// one tick longer (Server_SlotPlayerGoneFrame); cleared on the way out, an error drop included
-	struct sdGameTickScope {
-		bool& inside;
-		explicit sdGameTickScope( bool& flag ) : inside( flag ) { inside = true; }
-		~sdGameTickScope() { inside = false; }
-	};
 	const int startFrame = gameFrame;
 	while ( gameTimeResidual >= USERCMD_MSEC ) {
 		DuplicateUsercmds( gameFrame, gameTime );
 		LocalClientInput();
-		{
-			sdGameTickScope tick( insideGameTick );
-			game->RunFrame( userCmds[ gameFrame & ( MAX_USERCMD_BACKUP - 1 ) ], USERCMD_MSEC );
-		}
+		game->RunFrame( userCmds[ gameFrame & ( MAX_USERCMD_BACKUP - 1 ) ], USERCMD_MSEC );
 		++gameFrame;
 		gameTime += USERCMD_MSEC;
 		gameTimeResidual -= USERCMD_MSEC;
@@ -736,9 +725,9 @@ void idAsyncServer::DropClient( int clientNum, const char* reason ) {
 	if ( game != NULL ) {
 		game->ServerClientDisconnect( clientNum );
 	}
-	// the game removes the player at a later tick: no bot gets the slot before then (#525). A
-	// human's own reconnect and other humans pick slots as before (ProcessConnectMessage)
-	slotPlayerGoneFrame[ clientNum ] = Server_SlotPlayerGoneFrame( gameFrame, insideGameTick );
+	// the game removes the player in a tick's ServiceEvents (EV_Remove): no bot gets the slot before
+	// a tick has run (#525). Humans pick slots as before, their own reconnect included (ProcessConnectMessage)
+	slotPlayerGoneFrame[ clientNum ] = Server_SlotPlayerGoneFrame( gameFrame );
 	if ( clients[ clientNum ].isBot ) {
 		sessLocal.mapSpawnData.userInfo[ clientNum ].Clear();
 		ClearClient( clientNum );
