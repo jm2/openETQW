@@ -20,6 +20,18 @@ and a password; raw UDP peers then run the connectionless handshake
      jm2/openETQW-game#75);
   J5 no failure marker and the server exits 0 on quit.
 
+With --listen-host it runs #526's check instead: the Vulkan client hosts
+(net_serverDedicated 0, 4 slots, bot_minClients -1) and adds 3 bots, so the
+host and the bots fill the server; then 'spawnServer' of another map. Once the
+load has begun, a raw UDP peer sends getChallenge and connect every 100 ms. A
+map load removes every player and the bots get theirs back only after it, so a
+connect read during the load (the host's pacifier reads them) found no bot to
+kick and was let in all the same: slot 4, si_maxPlayers + 1 players. Each of
+the peer's connects must be refused while the host loads ("Server is spawning";
+one at least, or the run did not test the load) and let in after it, or let in
+with exactly one bot dropped; after the load at most 4 slots are in use and
+none is numbered 4 or above. It needs the Vulkan client (exit 77 without it).
+
 Exit 77 when ETQW_DATA_PATH is unset/invalid or the binary is missing.
 """
 
@@ -28,6 +40,7 @@ import re
 import socket
 import struct
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -100,6 +113,169 @@ def kinds(table):
 
 def dropped(srv, start):
     return [int(m.group(1)) for line in srv.snapshot(start) if (m := DROPPED_RE.search(line.text))]
+
+
+LISTEN_MAX_PLAYERS = 4                  # the host (client 0) and 3 bots
+LISTEN_BOTS = (("gdf", "soldier"), ("strogg", "soldier"), ("gdf", "medic"))
+LISTEN_PEER_ID = 4601
+LISTEN_RESEND_S = 0.1
+SPAWNING = "Server is spawning"
+PEER_CONNECTED_RE = re.compile(r"Client (\d+) connected from \S+ \(clientId: (\d+)\)")
+BOT_BEGUN_RE = re.compile(r"\bclient (\d+) connected\.")     # the game's ServerClientConnect
+
+
+def keep_connecting(addr, client_id, stop, answers):
+    """A raw UDP peer that sends getChallenge, then connect, every LISTEN_RESEND_S
+    until it gets connectResponse or stop is set. answers gets (command, text) for
+    each print and ("connectResponse", slot) for the answer that lets it in."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        challenge = None
+        while not stop.is_set():
+            if challenge is None:
+                sock.sendto(oob(cstr("getChallenge"), struct.pack("<i", client_id)), addr)
+            else:
+                sock.sendto(oob(cstr("connect"), struct.pack("<ihiihi", OPENETQW_PROTOCOL, 0, 0, challenge,
+                                                             client_id, 25000), cstr("0123456789a"), cstr("")), addr)
+            deadline = time.monotonic() + LISTEN_RESEND_S
+            while (left := deadline - time.monotonic()) > 0:
+                sock.settimeout(left)
+                try:
+                    data, _ = sock.recvfrom(4096)
+                except socket.timeout:
+                    break
+                if struct.unpack_from("<h", data)[0] != -1:
+                    continue
+                cmd, pos = read_cstr(data, 2)
+                if cmd == "challengeResponse":
+                    challenge = struct.unpack_from("<i", data, pos)[0]
+                elif cmd == "connectResponse":
+                    answers.append((cmd, struct.unpack_from("<ii", data, pos)[1]))
+                    return
+                elif cmd == "print":
+                    text, _ = read_cstr(data, pos + 1)
+                    answers.append((cmd, text))
+                    if text == "Bad challenge":
+                        challenge = None
+
+
+def listen_host_run(client, data, port, map_name, load_map, log_dir):
+    """#526: a connect while a listen host loads a map, on a server the host and its bots fill."""
+    from test_client_network import VulkanClient
+    from test_campaign_client_maps import BAD_MARKERS
+    failures = []
+    host = VulkanClient(client, data, port, map_name=map_name,
+                        log_path=(log_dir / "listen-host.log") if log_dir else None,
+                        cvars={"net_serverDedicated": "0", "si_rules": "sdGameRulesObjective", "si_pure": "0",
+                               "si_maxPlayers": str(LISTEN_MAX_PLAYERS), "bot_enable": "1", "bot_minClients": "-1",
+                               "ui_name": "Host"})
+    host.name = "Host"
+    stop, answers = threading.Event(), []
+    peer = None
+    try:
+        host.start()
+        if not host.wait_for_text(f"Map: maps/{map_name}", 180.0) or host.sync(180.0) is None:
+            raise Failed(f"the listen host never loaded {map_name}")
+        for team, cls in LISTEN_BOTS:
+            host.send(f"addbot {team} {cls}")
+        table = wait_slots(host, len(LISTEN_BOTS), 1, 60.0)
+        print(f"L1 slots {sorted(table.items())}")
+        if kinds(table) != (len(LISTEN_BOTS), 1) or table.get(0, ("", ""))[1] != "human":
+            raise Failed(f"L1: the host and {len(LISTEN_BOTS)} bots did not fill the {LISTEN_MAX_PLAYERS} slots: "
+                         f"{sorted(table.items())}")
+        bots = sorted(slot for slot, (_, kind) in table.items() if kind == "bot")
+
+        start = host.mark()
+        host.send(f"spawnServer {load_map}")
+        if not host.wait_for_text(f"Map: maps/{load_map}.world", 120.0, start):
+            raise Failed(f"L2: 'spawnServer {load_map}' did not begin a load of maps/{load_map}.world")
+        peer = threading.Thread(target=keep_connecting, args=(("127.0.0.1", port), LISTEN_PEER_ID, stop, answers),
+                                daemon=True)
+        peer.start()
+        # the load is done once the bots have been begun on the new map (FinishMapChange)
+        begun = set()
+        deadline = time.monotonic() + 180.0
+        while not begun.issuperset(bots) and time.monotonic() < deadline and host.alive():
+            begun = {int(m.group(1)) for line in host.snapshot(start) if (m := BOT_BEGUN_RE.search(line.text))}
+            time.sleep(0.2)
+        if not begun.issuperset(bots):
+            raise Failed(f"L2: the load of {load_map} did not end with the bots {bots} begun (saw {sorted(begun)})")
+        peer.join(20.0)
+        stop.set()
+        peer.join(5.0)
+        end = host.sync()
+        lines = host.snapshot(start, end)
+        table = slots(host)
+        print(f"L3 the peer's {len(answers)} answers, the last {answers[-3:]}; slots after the load "
+              f"{sorted(table.items())}")
+
+        # where in the host's log the peer was let in, and the bots begun on the new map
+        let_in = next((i for i, line in enumerate(lines)
+                       if (m := PEER_CONNECTED_RE.search(line.text)) and int(m.group(2)) == LISTEN_PEER_ID), None)
+        last_begun = max((i for i, line in enumerate(lines) if (m := BOT_BEGUN_RE.search(line.text))
+                          and int(m.group(1)) in bots), default=None)
+        gone = [int(m.group(1)) for line in lines[:let_in] if (m := DROPPED_RE.search(line.text))]
+        spawning = sum(1 for cmd, text in answers if cmd == "print" and text == SPAWNING)
+        other = [a for a in answers if a[0] == "print" and a[1] != SPAWNING]
+        slot = answers[-1][1] if answers and answers[-1][0] == "connectResponse" else None
+        print(f"L3 refused as spawning {spawning} time(s); let in as client {slot} at log line "
+              f"{let_in} (the bots begun by line {last_begun}); dropped before that {gone}")
+        if slot is None or let_in is None:
+            failures.append(f"L3: the peer was not let in within 20 s of the load (answers {answers[-3:]})")
+        else:
+            refused_then_in = spawning > 0 and let_in > last_begun
+            one_bot = len(gone) == 1 and gone[0] in bots
+            if not (refused_then_in or one_bot):
+                failures.append(f"L3: the peer was let in as client {slot} during the load with {len(gone)} bot(s) "
+                                f"dropped ({gone}), want refused during the load or exactly one bot dropped (#526)")
+            if slot >= LISTEN_MAX_PLAYERS:
+                failures.append(f"L3: the peer got slot {slot}, at or above si_maxPlayers {LISTEN_MAX_PLAYERS}")
+        if spawning == 0 and (let_in is None or last_begun is None or let_in > last_begun):
+            failures.append("L3: no connect of the peer was answered during the load, so the run did not test it")
+        if other:
+            failures.append(f"L3: the peer was refused with {other[:3]}, want only '{SPAWNING}'")
+        if len(table) > LISTEN_MAX_PLAYERS or any(n >= LISTEN_MAX_PLAYERS for n in table):
+            failures.append(f"L4: after the load {len(table)} slots are in use {sorted(table)}, want at most "
+                            f"{LISTEN_MAX_PLAYERS}, none numbered {LISTEN_MAX_PLAYERS} or above")
+    finally:
+        stop.set()
+        if peer is not None:
+            peer.join(5.0)
+        code = host.quit() if host.alive() else None
+        run_failed = bool(failures) or code != 0
+        snapshot = host.snapshot()
+        bad = h.scan_failures((line.text for line in snapshot), run_failed=run_failed)
+        bad += [{"line": i + 1, "text": line.text} for i, line in enumerate(snapshot)
+                if any(marker in line.text for marker in BAD_MARKERS)]
+        host.cleanup()
+    if bad or code != 0:
+        failures.append(f"L5: failure markers {bad[:3]}, exit code {code}")
+    return failures
+
+
+def listen_host_main(args):
+    from test_campaign_client_maps import find_client
+    try:
+        client = find_client(args.client_binary)
+        data = h.resolve_data_path()
+    except h.SkipTest as e:
+        print(f"[SKIP] {e}")
+        return 77
+    h.install_signal_handlers()
+    log_dir = Path(args.log_dir) if args.log_dir else None
+    if log_dir:
+        log_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        failures = listen_host_run(client, data, args.port, args.map, args.load_map, log_dir)
+    except (Failed, OSError) as e:
+        failures = [f"run: {e}"]
+    if failures:
+        print("\nFAILURES:")
+        for f in failures:
+            print(f"  - {f}")
+        return 1
+    print("\nPASS: a connect while a listen host loaded a map was refused until the load was done, and let in"
+          " with a bot leaving; the host and its bots kept to si_maxPlayers")
+    return 0
 
 
 def wait_slots(srv, want_bots, want_humans, timeout):
@@ -182,7 +358,12 @@ def main(argv):
     ap.add_argument("--map", default="valley")
     ap.add_argument("--port", type=int, default=29961)
     ap.add_argument("--log-dir")
+    ap.add_argument("--listen-host", action="store_true", help="#526's check: a connect during a listen host's map load")
+    ap.add_argument("--client-binary", help="the Vulkan client, for --listen-host")
+    ap.add_argument("--load-map", default="quarry", help="the map --listen-host loads with the peer connecting")
     args = ap.parse_args(argv)
+    if args.listen_host:
+        return listen_host_main(args)
     try:
         binary = h.find_ded_binary(args.ded_binary)
         data = h.resolve_data_path()
