@@ -12,6 +12,7 @@
 #include "../Session_local.h"
 #include "sdnet/SDNet.h"
 #include "AllowFailureReason.h"
+#include "BotSlot.h"
 #include <cstdint>
 
 static const int SERVER_EMPTY_RESEND_MSEC = 500;
@@ -94,6 +95,7 @@ idAsyncServer::idAsyncServer() :
 	gameFrame( 0 ),
 	gameTime( 0 ),
 	gameTimeResidual( 0 ),
+	insideGameTick( false ),
 	nextHeartbeatTime( 0 ),
 	nextAsyncStatsTime( 0 ),
 	serverReloadingEngine( false ),
@@ -107,6 +109,7 @@ idAsyncServer::idAsyncServer() :
 	memset( userCmds, 0, sizeof( userCmds ) );
 	memset( &rconAddress, 0, sizeof( rconAddress ) );
 	memset( stats_outrate, 0, sizeof( stats_outrate ) );
+	memset( slotPlayerGoneFrame, 0, sizeof( slotPlayerGoneFrame ) );
 	for ( int i = 0; i < MAX_ASYNC_CLIENTS; ++i ) {
 		ClearClient( i );
 	}
@@ -158,6 +161,7 @@ void idAsyncServer::Spawn() {
 
 	memset( challenges, 0, sizeof( challenges ) );
 	memset( userCmds, 0, sizeof( userCmds ) );
+	memset( slotPlayerGoneFrame, 0, sizeof( slotPlayerGoneFrame ) );
 	for ( int i = 0; i < MAX_ASYNC_CLIENTS; ++i ) {
 		ClearClient( i );
 	}
@@ -327,6 +331,10 @@ void idAsyncServer::FinishMapChange( const char* mapName, const char* mapRequest
 	gameTime = 0;
 	gameTimeResidual = 0;
 	memset( userCmds, 0, sizeof( userCmds ) );
+	// the load's MapShutdown removes every player of the old map (the departing ones too), and
+	// gameFrame counts the new map's ticks from 0: no slot waits for a player now (#525). A
+	// client that leaves during the load waits for the new map's first tick
+	memset( slotPlayerGoneFrame, 0, sizeof( slotPlayerGoneFrame ) );
 	++gameInitId;
 
 	localClientNum = idAsyncNetwork::serverDedicated.GetBool() ? -1 : 0;
@@ -477,14 +485,19 @@ int idAsyncServer::AllocateClientSlotForBot( int maxPlayersOnServer ) {
 		return -1;
 	}
 	const int slotLimit = idMath::ClampInt( 0, MAX_ASYNC_CLIENTS, maxPlayersOnServer );
-	int clientNum = -1;
-	for ( int i = 0; i < slotLimit; ++i ) {
-		if ( clients[ i ].clientState == SCS_FREE ) {
-			clientNum = i;
-			break;
-		}
+	// a free slot whose last client's player the game may still have is left out (#525): the bot
+	// would take that player over, and the game's next tick delete it. A console addbot right after
+	// a connect that kicked a bot is refused then; the bot population adds one at its next check
+	bool slotFree[ MAX_ASYNC_CLIENTS ];
+	for ( int i = 0; i < MAX_ASYNC_CLIENTS; ++i ) {
+		slotFree[ i ] = clients[ i ].clientState == SCS_FREE;
 	}
+	int waitingSlot = -1;
+	const int clientNum = Server_PickBotSlot( slotFree, slotPlayerGoneFrame, slotLimit, gameFrame, &waitingSlot );
 	if ( clientNum < 0 ) {
+		if ( waitingSlot >= 0 ) {
+			common->Printf( "no client slot for a bot yet: slot %d is free, but the game has not yet removed the player of the client that left it\n", waitingSlot );
+		}
 		return -1;
 	}
 
@@ -590,11 +603,21 @@ void idAsyncServer::RunFrame() {
 		}
 	}
 
+	// a client dropped inside a tick (the bot population's kick, a vote) keeps its slot from bots
+	// one tick longer (Server_SlotPlayerGoneFrame); cleared on the way out, an error drop included
+	struct sdGameTickScope {
+		bool& inside;
+		explicit sdGameTickScope( bool& flag ) : inside( flag ) { inside = true; }
+		~sdGameTickScope() { inside = false; }
+	};
 	const int startFrame = gameFrame;
 	while ( gameTimeResidual >= USERCMD_MSEC ) {
 		DuplicateUsercmds( gameFrame, gameTime );
 		LocalClientInput();
-		game->RunFrame( userCmds[ gameFrame & ( MAX_USERCMD_BACKUP - 1 ) ], USERCMD_MSEC );
+		{
+			sdGameTickScope tick( insideGameTick );
+			game->RunFrame( userCmds[ gameFrame & ( MAX_USERCMD_BACKUP - 1 ) ], USERCMD_MSEC );
+		}
 		++gameFrame;
 		gameTime += USERCMD_MSEC;
 		gameTimeResidual -= USERCMD_MSEC;
@@ -713,6 +736,9 @@ void idAsyncServer::DropClient( int clientNum, const char* reason ) {
 	if ( game != NULL ) {
 		game->ServerClientDisconnect( clientNum );
 	}
+	// the game removes the player at a later tick: no bot gets the slot before then (#525). A
+	// human's own reconnect and other humans pick slots as before (ProcessConnectMessage)
+	slotPlayerGoneFrame[ clientNum ] = Server_SlotPlayerGoneFrame( gameFrame, insideGameTick );
 	if ( clients[ clientNum ].isBot ) {
 		sessLocal.mapSpawnData.userInfo[ clientNum ].Clear();
 		ClearClient( clientNum );
