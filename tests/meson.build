@@ -474,6 +474,28 @@ reload_engine_test = executable(
 )
 test('reload-engine-args', reload_engine_test, suite: 'unit', timeout: 30)
 
+# A bot is not given a slot whose last client's player the game has not removed yet: a
+# console addbot right after a connect that kicked a bot took over the departing player (#525)
+bot_slot_test = executable(
+  'openetqw-bot-slot-test',
+  files('BotSlotTest.cpp'),
+  include_directories: engine_include_dirs,
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('bot-slot', bot_slot_test, suite: 'unit', timeout: 30)
+# bot-slot-sites: AsyncServer.cpp takes BotSlot.h's rule (the marker set on every drop,
+# cleared whenever gameFrame restarts, read where a bot gets its slot)
+test(
+  'bot-slot-sites',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_bot_slot_sites.py'],
+  suite: 'unit',
+  timeout: 30,
+)
+
 # Every package carries the licence texts (GPL, SDK EULA, third-party notices)
 test(
   'install-licenses',
@@ -966,6 +988,26 @@ if build_dedicated
     suite: ['integration'],
     protocol: 'exitcode',
     timeout: 300,
+    is_parallel: false,
+  )
+  # an addbot right after a connect that kicked a bot gets a player of its own, not
+  # the kicked bot's departing one; 5 runs, each on a server of its own: the window
+  # is one game tick (#525)
+  test(
+    'bot-slot-reuse',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_bot_full_server_join.py',
+      '--ded-binary', all_stock_maps_ded,
+      '--slot-reuse', '5',
+      '--port', '29963',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'bot-slot-reuse',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['integration'],
+    protocol: 'exitcode',
+    # 5 runs of up to 180 s of load and 60 s of bots each, with room for a slow host
+    timeout: 1800,
     is_parallel: false,
   )
   # a connected client ignores a late, duplicate challengeResponse (#216)
