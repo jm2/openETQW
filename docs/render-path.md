@@ -131,6 +131,38 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
 5. **The GUI and post-process.** `sdGuiModel::SubmitFrameVulkan` hands the post-process
    to `sdVulkanBackend::DrawPostProcessGlow` (#272).
 
+### Shadow casters the view culled (#128, #536)
+
+The view's draw surfaces are only what it sees, but a light's shadow can come from
+outside it. Doom 3 takes a light's casters from its interactions, whatever the view sees.
+So `R_AddLightSurfaces` (`tr_light.cpp`) adds, for each shadow light, the casters the view
+culled whose shadow may reach it: their bounds, extruded away from the light to the light's
+bounds, aren't all outside one view plane (`ShadowMayReachView`, `OffViewCasters.h`). The
+pass is Vulkan raster's only; `r_offViewShadows 0` turns it off.
+
+- **What casts** (`GatherOffViewCasters`, once a view):
+  - the surfaces the view culled of the spaces it has, and the spaces it culled whole;
+  - the world models it culled whole (for the sun, not the areas it culled whole: #128);
+  - the entities it made no space for, as `R_OffViewCasterKind` decides. A static model
+    casts its surfaces. An animated model (an MD5 player or vehicle, `DM_CACHED`) is posed
+    for its shadow (#536). Left out: entities with `noShadow`, a weapon or model depth
+    hack, instances, this view's `suppressSurfaceInViewID` or another view's
+    `allowSurfaceInViewID`, `drawSpec` above `com_gpuSpec`, or beyond `maxVisDist`; stuff
+    models; and static models with a render callback, which may change the model.
+- **Posing an animated model** (`PoseOffViewGroup`): it gets a shadow-only space, not
+  linked into the view's entities, so nothing draws or lights it. The first light whose
+  shadow of its bounds may reach the view runs its render callback, where the game builds
+  its animation frame (`idEntity::ModelCallback`), and instantiates its snapshot, as
+  `R_BuildDrawView` does in view. That light and the later ones cast the snapshot's
+  surfaces; a GPU-skinned surface is posed on the CPU for its volumes, as in view (#480).
+  It's posed at most once a view, and never when no light needs it
+  (`R_OffViewLightStep`). `r_offViewAnimatedShadows 0` leaves animated models out.
+- **Per light** (`AddOffViewShadows`): `suppressShadowInViewID` and `InLightID`, the
+  shadow distance (`EntityShadowInRange`), the light frustum and `ShadowMayReachView` for
+  the group, then per surface the material, the light's areas, the light frustum and
+  `ShadowMayReachView` again, as the volumes in view take them.
+- **Not here:** OpenGL has no off-view casters. Ray tracing skips the pass.
+
 ### More Vulkan details
 
 - **Layouts:** `guiDescriptorSetLayout` has 5 bindings (`VULKAN_MATERIAL_TEXTURES`: diffuse,
