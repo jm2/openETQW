@@ -323,28 +323,38 @@ instead.
   `R_AddLightSurfaces`) takes the animated models the view culled whole, and those it
   made a space for that its scissor culled whole, which have nothing in the scene either
   (`R_OffViewEntityInView`), as `R_OffViewCasterKind` decides (§2, "Shadow casters the
-  view culled"). The entity's shadow limits hold as with stencil shadows:
-  `suppressShadowInViewID`, `shadowSpec` and the shadow distance
-  (`EntityShadowInViewRange`), and no sun shadow with `dontCastFromAtmosLight`. The
-  stencil pass's area test isn't applied: a shadow ray runs straight to the sun or the
-  light through any window, with no portal clipping, and in view every drawn surface is
-  in the scene whatever its area. One casts when it may stop a shadow ray traced from
-  the view (`R_RayTracedShadowMayReachView`, `OffViewCasters.h`): the sun's rays,
+  view culled"). The entity's limits that don't depend on the light hold as with stencil
+  shadows: `suppressShadowInViewID`, `shadowSpec` and the shadow distance
+  (`EntityShadowInViewRange`; a `shadowVisDistMult` of 0, the game's default, sets no
+  distance). The per-light ones only leave a light out of the reach test below: the
+  entity's `suppressShadowInLightID` light, and the sun with `dontCastFromAtmosLight`.
+  Once another light gets the model posed, its instance stops every light's shadow rays,
+  that light's included, as in view: the scene has one instance of it for all the
+  lights. So a vehicle whose own light doesn't shadow it (the game's vehicle lights set
+  `suppressShadowInLightID` for `noSelfShadow`) stops that light's shadow rays, if it
+  casts any, whenever the sun or a lamp has the vehicle posed. Only the game's
+  `sdLODEntity` sets `dontCastFromAtmosLight`, on render entities with no callback, so
+  that term does nothing here unless a map gives one a dynamic model. The stencil pass's
+  area test isn't applied: a shadow ray runs straight to the sun or the light through
+  any window, with no portal clipping, and in view every drawn surface is in the scene
+  whatever its area. One casts when it may stop a shadow ray traced from the view
+  (`R_RayTracedShadowMayReachView`, `OffViewCasters.h`): the sun's rays,
   `RAY_TRACING_SUN_SHADOW_DISTANCE` (100000) units towards `R_RayTracingSunDirection`
   (none when `r_rayTracingShadowStrength` is 0), carry its shadow into the view, or it's
   inside a point light's sphere and that light's shadow of it may reach the view. The
-  lights are the ones `lighting.comp` traces shadow rays to: `R_RayTracingShadowLightRadius`
-  gives each light `RayTracingLightRadius`, the radius `WriteViewLighting` lights it to,
-  and 0 for a `noShadows` light, whose shadow flag `WriteViewLighting` sets to 0. The
-  entity's `suppressShadowInLightID` light is left out. It's posed once a view, its render
-  callback first (`PoseOffViewModel`, as with stencil shadows, and not again for what the
-  view did), and only when it has a surface ray tracing would take of it in view: drawn,
-  casting a shadow, not translucent (`R_RayTracedShadowSurface`). Its surfaces reach the back end in
-  `viewDef_s::rayTracingShadowCasters`. `DrawView` adds them to the scene as `shadowOnly`
-  geometry, which gets its own instance mask (`RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK`,
-  0x04). `lighting.comp`'s shadow rays (`traceVisibility`) take it; its camera, water and
-  reflection rays don't, so nothing draws or reflects it. `r_offViewAnimatedShadows 0`
-  turns it off.
+  lights are the ones `lighting.comp` traces shadow rays to:
+  `R_RayTracingShadowLightRadius` gives each light `RayTracingLightRadius`, the radius
+  `WriteViewLighting` lights it to, and 0 for a `noShadows` light, whose shadow flag
+  `WriteViewLighting` sets to 0. The entity's `suppressShadowInLightID` light is left
+  out of this test (above). It's posed once a view, its render callback first
+  (`PoseOffViewModel`, as with stencil shadows, and not again for what the view did),
+  and only when it has a surface ray tracing would take of it in view: drawn, casting a
+  shadow, not translucent (`R_RayTracedShadowSurface`). Its surfaces reach the back end
+  in `viewDef_s::rayTracingShadowCasters`. `DrawView` adds them to the scene as
+  `shadowOnly` geometry, which gets its own instance mask
+  (`RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK`, 0x04). `lighting.comp`'s shadow rays
+  (`traceVisibility`) take it; its camera, water and reflection rays don't, so nothing
+  draws or reflects it. `r_offViewAnimatedShadows 0` turns it off.
 - **In view, not the entity's shadow limits:** the world pass puts every drawn surface
   that casts a shadow in the scene and ignores `noShadow`, `suppressShadowInViewID` and
   `InLightID`, `shadowSpec`, the shadow distance, `dontCastFromAtmosLight` and the depth
