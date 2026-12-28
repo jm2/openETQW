@@ -283,8 +283,10 @@ int main() {
 			rayLampShort ? "may reach" : "cannot reach" );
 		Expect( !rayLampShort, "ray tracing: a box outside a light's sphere stops none of its rays" );
 
-		const offViewLightStep_t rayStep = R_OffViewLightStep( OVP_PENDING, true, raySunLeft );
-		std::printf( "ray tracing, animated player off screen, sun on the left: %s\n", StepName( rayStep ) );
+		// all together, as AddRayTracingOffViewCasters takes them: all the lights at once
+		const offViewLightStep_t rayStep = kind == OVC_ANIMATED ? R_OffViewLightStep( OVP_PENDING, true, raySunLeft ) : OVL_SKIP;
+		std::printf( "ray tracing, animated player off screen, sun on the left: %s, %s\n", KindName( kind ),
+			StepName( rayStep ) );
 		Expect( rayStep == OVL_POSE_AND_CAST, "ray tracing: an animated player just off screen is posed for the shadow rays" );
 	}
 
