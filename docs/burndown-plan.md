@@ -17,7 +17,8 @@ question is answered from the retail game code (§3.3). §10 lists them.
 
 Revise this file as items land. Every claim about an issue below comes from the issue
 thread or from reading `main` on 2026-12-27. Nothing here was run. §1's first table and
-§10 were revised on 2026-12-28, at engine `main` `fe556c9f` and game `main` `c9e789b6`.
+§10 were revised on 2026-12-28, at engine `main` `fe556c9f` and game `main` `c9e789b6`;
+the table's rows for the engine pin and #526 on 2026-12-29, at engine `main` `22a2bf2b`.
 Where that table differs from the waves below, the table holds.
 
 ## 1. Where each item stands
@@ -31,8 +32,8 @@ or on-screen check has run (the PR said "Refs").
 
 | Item | Landed | What is left | Waiting on |
 |---|---|---|---|
-| game #75, game #76 | game #76 merged as `c9e789b6`. game #75 is closed | The engine pin (next row) | — |
-| Engine pin and J6 | #523, a draft: it pins `c9e789b6` and adds J6 to `bot-full-server-join` | A host with retail data runs J6 once at game `545c354` (it must fail) and once at `c9e789b6` (it must pass). Then #523 leaves draft and merges. Until then `tools/ci/companion.ref` on `main` is `545c354`, without game #76 | A retail-data host |
+| game #75, game #76 | game #76 merged as `c9e789b6`. game #75 is closed | — (the engine pins it: next row) | — |
+| Engine pin and J6 | #523, merged as `22a2bf2b`: `tools/ci/companion.ref` is `c9e789b6`, and `bot-full-server-join` has J6. On the owner's Linux x64 host with retail data, J6 failed 5/5 at game `545c354` and passed 5/5 at `c9e789b6` | J6 on macOS arm64, Windows x64 and an arm64 host. The full retail suite against the new pin, on every platform: every test that loads the game module now runs game #76's code (#529) | Phase F |
 | #416 | #524: a built-in image matches whatever filter a material names | The owner closes it after the ledger's look at retail's Escape menu | The owner, retail |
 | #436, #456, #392 | Closed, their runs in the ledger | Ledger runs | Phase F |
 | #317, #318 | Closed | — | — |
@@ -53,7 +54,7 @@ or on-screen check has run (the PR said "Refs").
 | #495 | #533: A10's negative control is measured over three tick phases (the owner's "Yes, redesign it", §10) | Its Phase F run | Phase F |
 | #451 | — | Watch | — |
 | #525 (from game #76's review) | #539: a bot takes a slot only once the game has removed its last client | The done-test `bot-slot-reuse` (retail data). `src/framework/async/BotSlot.h` lists what the rule leaves uncovered | Retail data |
-| #526 (from game #76's review) | #540: no new client while no map is spawned ("Server is spawning", or "Server has no map" when a load failed) | The done-test `bot-listen-host-load` (the Vulkan client, a GPU, retail data). With two connects at the very end of a listen host's load, the pinned game can still kick the wrong bot, until #523 moves the pin | Retail, a GPU |
+| #526 (from game #76's review) | #540: no new client while no map is spawned ("Server is spawning", or "Server has no map" when a load failed) | The done-test `bot-listen-host-load` (the Vulkan client, a GPU, retail data). The window where two connects at the very end of a listen host's load could kick the wrong bot closed when #523 moved the pin | Retail, a GPU |
 | #542 (found reading #541's code) | — | Not started: ray-traced views in one frame share one TLAS, instance buffer and descriptor set. Not seen on screen | A GPU |
 | #529 | The ledger: one comment per merged PR | Phase F | — |
 
@@ -279,7 +280,7 @@ PR, the platforms it ran on, what is owed.
 
 | From | Owed |
 |---|---|
-| game #76 / engine J6 | `bot-full-server-join` with J6 on Linux x64, Windows x64 and an arm64 host |
+| game #76 / engine J6 | `bot-full-server-join` with J6 on macOS arm64, Windows x64 and an arm64 host. Linux x64 ran it on 2026-12-29 (#523): 5/5 fail at the old pin, 5/5 pass at the new one |
 | #436 | `sound-mix` and `sound-params` on Windows arm64 and Linux arm64. A person listening against retail |
 | #456 | The owner's 3840x2160 panel at 200% on GNOME: the menus fit at 16:9, and a chosen resolution takes effect |
 | #392 | A real keyboard on an Xorg desktop. A non-US XKB layout |
