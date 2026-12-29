@@ -105,6 +105,10 @@ struct viewDef_s {
 	idScreenRect scissor;
 	drawSurf_s** drawSurfs;
 	int numDrawSurfs;
+	// With ray tracing, surfaces of animated models the view culled whose shadow may reach
+	// it, posed for the shadow rays (#536). Never drawn.
+	drawSurf_s** rayTracingShadowCasters;
+	int numRayTracingShadowCasters;
 	viewLight_s* viewLights;
 	viewEntity_s* viewEntities;
 	viewLight_s* atmosphereLight;

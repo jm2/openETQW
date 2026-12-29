@@ -12,7 +12,9 @@
 #include <vulkan/vulkan.h>
 
 struct viewDef_s;
+struct viewLight_s;
 class idStr;
+class idVec3;
 
 // Filled before vkCreateDevice.  Keeping the feature chain here lets the
 // ray-tracing implementation own all optional Vulkan feature policy.
@@ -54,6 +56,8 @@ struct sdRayTracingGeometry {
 	unsigned int	indexCount;
 	float			transform[ 12 ];
 	float			normal[ 4 ];
+	// a caster the view does not draw (#536): only the shadow rays see it
+	bool			shadowOnly;
 };
 
 struct sdRayTracingViewContext {
@@ -97,6 +101,14 @@ void R_RayTracingBeginFrame( unsigned int frameIndex );
 // #343: the frame recorded since R_RayTracingBeginFrame was never submitted; returns how many
 // BLAS builds it recorded, which are marked not built so the next frame records them again
 int R_RayTracingAbandonFrame();
+
+// What lighting.comp traces shadow rays to, for the front end's casters outside the view
+// (#536): the sun's direction (towards it, unit length) and how far its rays go (0 when
+// r_rayTracingShadowStrength leaves the sun no shadow), and a point light's sphere (0 when
+// the light is not ray traced; the rays of a noShadows light are not traced either).
+idVec3 R_RayTracingSunDirection( const viewDef_s& view );
+float R_RayTracingSunShadowDistance();
+float R_RayTracingShadowLightRadius( const viewLight_s& light, const viewDef_s& view );
 
 bool R_RayTracingDrawView( const viewDef_s* view,
 	const sdRayTracingGeometry* geometries, int geometryCount,

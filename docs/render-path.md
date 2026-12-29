@@ -131,6 +131,45 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
 5. **The GUI and post-process.** `sdGuiModel::SubmitFrameVulkan` hands the post-process
    to `sdVulkanBackend::DrawPostProcessGlow` (#272).
 
+### Shadow casters the view culled (#128, #536)
+
+The view's draw surfaces are only what it sees, but a light's shadow can come from
+outside it. Doom 3 takes a light's casters from its interactions, whatever the view sees.
+So `R_AddLightSurfaces` (`tr_light.cpp`) adds, for each shadow light, the casters the view
+culled whose shadow may reach it: their bounds, extruded away from the light to the light's
+bounds, aren't all outside one view plane (`ShadowMayReachView`, `OffViewCasters.h`). The
+pass is Vulkan raster's only; `r_offViewShadows 0` turns it off.
+
+- **What casts** (`GatherOffViewCasters`, once a view):
+  - the surfaces the view culled of the spaces it has, and the spaces it culled whole;
+  - the world models it culled whole (for the sun, not the areas it culled whole: #128);
+  - the entities it made no space for, as `R_OffViewCasterKind` decides. A static model
+    casts its surfaces. An animated model (an MD5 player or vehicle, `DM_CACHED`) is posed
+    for its shadow (#536). Left out: entities with `noShadow`, a weapon or model depth
+    hack, instances, this view's `suppressSurfaceInViewID` or another view's
+    `allowSurfaceInViewID`, `drawSpec` above `com_gpuSpec`, or beyond `maxVisDist`; stuff
+    models; and static models with a render callback, which may change the model.
+- **Posing an animated model** (`PoseOffViewGroup`): it gets a shadow-only space, not
+  linked into the view's entities, so nothing draws or lights it. The first light whose
+  shadow of its bounds may reach the view runs its render callback, where the game builds
+  its animation frame (`idEntity::ModelCallback`), and instantiates its snapshot, as
+  `R_BuildDrawView` does in view. That light and the later ones cast the snapshot's
+  surfaces; a GPU-skinned surface is posed on the CPU for its volumes, as in view (#480).
+  It's posed at most once a view, and never when no light needs it
+  (`R_OffViewLightStep`). `r_offViewAnimatedShadows 0` leaves animated models out.
+  `R_BuildDrawView` runs the callback of an entity whose bounds touch the view frustum,
+  and may still cull it before or after instantiating its model; it notes what it did,
+  and the pose doesn't do it again (`R_OffViewPoseWork`: no second callback, the view's
+  snapshot reused, a failed instantiation not retried).
+- **Per light** (`AddOffViewShadows`): `suppressShadowInViewID` and `InLightID`, the
+  shadow distance (`EntityShadowInRange`) and the light's areas (`SurfaceSharesLightArea`,
+  from the entity's areas, or `SpaceInSun` for the sun) for the group, before it's posed,
+  so a light in other areas whose box reaches the model through a wall doesn't pose it;
+  then the light frustum and `ShadowMayReachView`; then per surface the material, the
+  light frustum and `ShadowMayReachView` again, as the volumes in view take them.
+- **Not here:** OpenGL has no off-view casters. Ray tracing skips the pass; it takes the
+  animated models itself (§3, "Casters the view culled").
+
 ### More Vulkan details
 
 - **Layouts:** `guiDescriptorSetLayout` has 5 bindings (`VULKAN_MATERIAL_TEXTURES`: diffuse,
@@ -139,7 +178,8 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
   5 and the specular cube, and terrain takes six MegaTexture levels, all 2D, the detail texture
   and its mask. The ambient-cube pipelines use
   `frontEndPipelineLayout`, so bind the joint set (set 1) with that same layout.
-- **Ambient-cube push constants** (40 floats):
+- **Ambient-cube push constants** (40 floats, then, in the per-map variant, the interaction's
+  texture matrices, which `interaction.vert` reads):
   - 16–18: the view origin in model space;
   - 32–35: brightness, `$ambientScale.x`, mode (0 scale, 1 add specular and
     self-illumination, 2 shadow scale), the self-illumination flag;
@@ -156,6 +196,12 @@ post-process (#219, #223, #263). Other Cg programs are skipped (ledger 077).
 - **`$diffuseColor`:** the light interaction doesn't apply the stage's `$diffuseColor`
   (OpenGL multiplies it into the light colour). No retail material sets it, so this only
   matters for mods.
+- **The interaction's stage** (`VulkanInteractionStage`, `VulkanSurfaceStage.h`): the light,
+  ambient-cube and fog passes draw a surface with the stage the base pass drew (#508), where
+  OpenGL's interaction filter (`RB_ARB2_UseStage`, `RBP_INTERACTION`: condition on, not a
+  depth stage, an interaction program) would draw it. Otherwise they fall back to the first
+  stage that filter draws, such as an interaction stage blended zero, one, which the base
+  pass skips; with none, the surface isn't lit.
 - **Recreating the swapchain:** toggling `r_swapInterval` recreates it in `BeginFrame`
   without a resize. That's the cheapest way to exercise swapchain-recreation paths.
 - **A probe for OpenGL's amblit surfaces:** `r_skipInteractions 1`, `r_ambientScale 0` and a
@@ -182,7 +228,44 @@ A new stencil user must pick its baseline and say where it clears.
   - `parameters.x` turns the vertex colour on;
   - `parameters.z` is the alpha reference, or the ambient already applied for notlit;
   - `lightColorDirectional.w` = 1 for the sun, + 2 for a two-sided material, + 4 for
-    notlit terrain.
+    notlit terrain;
+  - 40–55 are the bump and specular maps' texture matrices, as `textureMatrixS` and `T` are
+    the diffuse map's (#510; `VulkanInteractionTextureMatrices`). With them the lit
+    interaction needs 224 bytes of push constants, and Vulkan promises only 128, so
+    `VulkanInteractionVariant.h` picks the lit interaction from the device's
+    `maxPushConstantsSize` (#535):
+
+    | push constants | lit interaction | its vertex shaders' block |
+    |---|---|---|
+    | 224 bytes or more | per-map (`OPENETQW_INTERACTION_PER_MAP_MATRICES 1`): each map moves by its own matrix | 56 floats |
+    | 160–223 bytes | 40-float (`OPENETQW_INTERACTION_PER_MAP_MATRICES 0`): the bump and specular maps take the diffuse map's coordinates, as before #510 | 40 floats |
+    | below 160 bytes | none: the albedo pass | `material.vert`'s 32 floats |
+
+    One set of sources serves both lit variants. `CreateInteractionPipeline` compiles every
+    shader of the lit pipelines through `CompileVulkanInteractionShader`, which puts the
+    define after the `#version` line, with a `#line` after it so compiler errors keep the
+    file's line numbers. The define is part of the text the SPIR-V cache key hashes, so the
+    variants never share a cache entry. Floats 0–39 mean the same in both, and a draw pushes
+    56 or 40 floats, never past the layout's range. A shader compiled without the define
+    (`vkCompileShader`) takes 1. Below 160 bytes `CreateInteractionPipeline` creates none of
+    the lit pipelines, so the view loses:
+    - the lit interaction: lights add the old albedo pass (`material.frag`) instead;
+    - the whole ambient stage: the ambient-cube pass and its self-illumination and specular
+      add, the sun's terrain scale (`VulkanSunTerrainFactors`) and the flat
+      `r_rayTracingAmbient` multiply, so the base pass's albedo is left unscaled;
+    - the atmosphere fog;
+    - the scene-albedo snapshot that lights MegaTexture terrain;
+    - GPU-skinned lighting: a GPU-skinned surface is lit in its bind pose, which misses the
+      base pass's depth.
+
+    Vulkan init logs the device's maximum, the floats in use and the lit interaction
+    (`Vulkan push constants: device maximum … bytes, … floats (… bytes) in use; lit
+    interaction: …`). `r_vkMaxPushConstantBytes` (0, the default, uses the device's maximum)
+    caps the bytes used, so a device with 224 bytes or more (many GPUs report 256 bytes or
+    more) can draw the 40-float variant (`160`) or the albedo pass (`128`). It is read once,
+    when the Vulkan renderer starts (`vid_restart` keeps the renderer), so it is an init
+    cvar: only the command line sets it (`+set r_vkMaxPushConstantBytes 160`), and `set` or
+    `seta` in the console or a config file is refused as write protected.
 - **The world base pass** (`ambient.vert`/`.frag`): out = texture × `pc.color` ×
   mix(1, vertex colour, `parameters.x`).
   - `parameters` = {vertex colour, texcoord scale, alpha reference, alpha-test flag: 1
@@ -235,6 +318,52 @@ instead.
 - **Instances:** instanced surfaces reach ray tracing once per surface, through
   `rayTracingSource`. `AppendRayTracingInstances` expands every instance unculled (#248).
 - **Light colour:** the colour clamp of #250 also applies here.
+- **Casters the view culled (#536):** the scene holds what the view draws, so a model
+  outside it threw no shadow in. `AddRayTracingOffViewCasters` (`tr_light.cpp`, from
+  `R_AddLightSurfaces`) takes the animated models the view culled whole, and those it
+  made a space for that its scissor culled whole, which have nothing in the scene either
+  (`R_OffViewEntityInView`), as `R_OffViewCasterKind` decides (§2, "Shadow casters the
+  view culled"). The entity's limits that don't depend on the light hold as with stencil
+  shadows: `suppressShadowInViewID`, `shadowSpec` and the shadow distance
+  (`EntityShadowInViewRange`; a `shadowVisDistMult` of 0, the game's default, sets no
+  distance). The per-light ones only leave a light out of the reach test below: the
+  entity's `suppressShadowInLightID` light, and the sun with `dontCastFromAtmosLight`.
+  Once another light gets the model posed, its instance stops every light's shadow rays,
+  that light's included, as in view: the scene has one instance of it for all the
+  lights. So a vehicle whose own light doesn't shadow it (the game's vehicle lights set
+  `suppressShadowInLightID` for `noSelfShadow`) stops that light's shadow rays, if it
+  casts any, whenever the sun or a lamp has the vehicle posed. Only the game's
+  `sdLODEntity` sets `dontCastFromAtmosLight`, on render entities with no callback, so
+  that term does nothing here unless a map gives one a dynamic model. The stencil pass's
+  area test isn't applied: a shadow ray runs straight to the sun or the light through
+  any window, with no portal clipping, and in view every drawn surface is in the scene
+  whatever its area. One casts when it may stop a shadow ray traced from the view
+  (`R_RayTracedShadowMayReachView`, `OffViewCasters.h`): the sun's rays,
+  `RAY_TRACING_SUN_SHADOW_DISTANCE` (100000) units towards `R_RayTracingSunDirection`
+  (none when `r_rayTracingShadowStrength` is 0), carry its shadow into the view, or it's
+  inside a point light's sphere and that light's shadow of it may reach the view. The
+  lights are the ones `lighting.comp` traces shadow rays to:
+  `R_RayTracingShadowLightRadius` gives each light `RayTracingLightRadius`, the radius
+  `WriteViewLighting` lights it to, and 0 for a `noShadows` light, whose shadow flag
+  `WriteViewLighting` sets to 0. The entity's `suppressShadowInLightID` light is left
+  out of this test (above). It's posed once a view, its render callback first
+  (`PoseOffViewModel`, as with stencil shadows, and not again for what the view did),
+  and only when it has a surface ray tracing would take of it in view: drawn, casting a
+  shadow, not translucent (`R_RayTracedShadowSurface`). Its surfaces reach the back end
+  in `viewDef_s::rayTracingShadowCasters`. `DrawView` adds them to the scene as
+  `shadowOnly` geometry, which gets its own instance mask
+  (`RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK`, 0x04). `lighting.comp`'s shadow rays
+  (`traceVisibility`) take it; its camera, water and reflection rays don't, so nothing
+  draws or reflects it. `r_offViewAnimatedShadows 0` turns it off.
+- **In view, not the entity's shadow limits:** the world pass puts every drawn surface
+  that casts a shadow in the scene and ignores `noShadow`, `suppressShadowInViewID` and
+  `InLightID`, `shadowSpec`, the shadow distance, `dontCastFromAtmosLight` and the depth
+  hacks. That's older than #536. The off-view casters keep retail's limits, so a
+  `noShadow` model casts in view but not just outside it.
+- **Not cast from outside the view:** static models and the world (ray tracing has no
+  off-view casters of those), and the surfaces the view culls of a model it sees.
+  Shadow-only meshes (`forceShadows` and no stages, #480) aren't in the scene in view
+  either, so a model whose shadow comes only from one casts no ray-traced shadow.
 
 ## 4. MegaTexture
 
@@ -304,3 +433,41 @@ instead.
   `r_dxnNormalMaps` and `r_usePerFragmentSpecular` are always 0.
 - **Confirm the knob took effect,** from a log line or a visible change, before reading a
   result. Several wrong conclusions came from tests whose switch never applied.
+
+## 8. Indoors: the sun and the ambient (#482)
+
+The front end decides both for every back end, from the map's portals (`PortalFlood.h`).
+The maps mark their openings to the outside with `textures/editor/outsideportal`, whose
+portal flags are `outside` and `blockAmbient`.
+
+- **The sun** lights only the areas connected to the atmosphere entity's without crossing
+  an `outside` portal (#486, `SpaceInSun` in `tr_light.cpp`). `r_sunOutsideOnly 0` lets it
+  in everywhere.
+- **The ambient cube map** a space takes comes from its areas
+  (`BackendAmbientCubeMapForArea` and `ForModel`, `RenderWorld.cpp`). The game sets the
+  atmosphere's cube map on the atmosphere entity's area, and each ambient light entity's
+  (`sdAmbientLight`) on its own, and means it for every area reached without crossing a
+  `blockAmbient` portal (`sdAtmosphere::FloodAmbientCubeMap`). Its `AreasAreConnected` is a
+  stub (#317), so the renderer floods each one into its sector itself (`AmbientSectors.h`).
+  - An indoor area takes its ambient light's cube map, or none, never the outdoor one.
+  - An `_areaN` world model takes area N's, from its name, as `SpaceInSun` does, whatever its
+    list of areas holds; other world models take one of their listed areas'.
+  - The world's cube map (for what is in no area, and the world space) is the one flooded
+    into area 0, as the game's loop would set it.
+  - `r_ambientSectors 0` goes back: each area takes what was set on it, else the one set on
+    area 0, and world models go by their lists.
+  - With `developer 1`, the first view of a map logs which areas no cube map reaches
+    ("ambient sectors: no ambient cube map reaches N of M areas: ...").
+- **No cube map** (`space->ambientCubeMap` NULL) is black almost everywhere:
+  - OpenGL binds black cubes, brightness 1 and a zero average colour
+    (`SetAmbientCubeMapBindings`, `draw_new.cpp`), so its ambient programs add nothing;
+  - Vulkan's front-end (ambient-program) surfaces bind black ambient and specular cubes
+    (`GetVulkanFrontEndDescriptor`, `VulkanBackend.cpp`), and its material descriptors a
+    black ambient cube;
+  - Vulkan's stuff grass takes a zero ambient term, only the sun's (`vec3_zero` in the
+    grass light, `VulkanBackend.cpp`);
+  - only Vulkan raster's ambient-cube pass differs: it skips the surface, which then takes
+    the flat `r_rayTracingAmbient` scale over the unmarked pixels.
+
+  Ray tracing's lighting ambient is that flat term everywhere (`lighting.comp`), indoors too;
+  it reads no cube map.

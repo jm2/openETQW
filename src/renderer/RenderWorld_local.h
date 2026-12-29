@@ -6,6 +6,7 @@
 #define __RENDERWORLD_LOCAL_H__
 
 #include "RenderWorld.h"
+#include "AmbientSectors.h"
 #include "PortalFlood.h"
 
 #include <unordered_map>
@@ -181,9 +182,14 @@ public:
 	// The first of a sun's for an entity (0 for the world), or -1; then each one's next.
 	int BackendFindBakedShadow( int sun, int entity ) const;
 	int BackendNextBakedShadow( int index ) const;
-	const sdDeclAmbientCubeMap* BackendAmbientCubeMap() const { return ambientCubeMap; }
+	// The ambient cube map of the world, of an area and of a world model.  The game's cube
+	// maps reach the areas it means them for, in the renderer (AmbientSectors.h, #482): the
+	// atmosphere's, the outdoor ambient, stays out of the areas behind a blockAmbient portal.
+	const sdDeclAmbientCubeMap* BackendAmbientCubeMap() const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForArea( int areaNum ) const;
 	const sdDeclAmbientCubeMap* BackendAmbientCubeMapForModel( idRenderModel* model ) const;
+	// once a map's view is drawn, which of its areas take no ambient cube map (developer 1)
+	void BackendReportAmbientSectors();
 	void BackendPrepareEffects( const renderView_t* renderView );
 	int BackendNumPreparedEffects() const;
 	renderEntity_t* BackendPreparedEffect( int index ) const;
@@ -210,6 +216,8 @@ private:
 	int areaPortalFlags;
 	const sdDeclAmbientCubeMap* ambientCubeMap;
 	idList< portalAreaState_t > portalAreas;
+	AmbientSectors< sdDeclAmbientCubeMap > ambientSectors;	// the game's cube maps, flooded
+	bool ambientSectorsReported;
 	idList< areaNode_t > areaNodes;
 	idList< bakedShadow_t > bakedShadows;
 	std::unordered_map< unsigned long long, int > bakedShadowHeads;	// by sun and entity

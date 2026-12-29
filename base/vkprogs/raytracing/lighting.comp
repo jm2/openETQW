@@ -57,15 +57,21 @@ vec3 reconstructPosition( ivec2 pixel, float depth ) {
 	return world.xyz / max( abs( world.w ), 0.000001 ) * sign( world.w );
 }
 
+// The scene's instance masks (draw_raytracing.cpp): what the view draws, its water, and
+// the casters it does not draw (#536), which only the shadow rays take.
+const uint SCENE_MASK = 0x01u;
+const uint WATER_MASK = 0x02u;
+const uint SHADOW_CASTER_MASK = 0x04u;
+
 bool traceFilteredGeometry( vec3 origin, vec3 direction,
-	float minimumDistance, float maximumDistance, bool wantWater,
+	float minimumDistance, float maximumDistance, uint instanceMask,
 	uint skippedInstanceIndex, uint skippedGeometryIndex,
 	uint skippedPrimitiveIndex, out float hitDistance,
 	out uint hitInstanceIndex, out uint hitGeometryIndex,
 	out uint hitPrimitiveIndex ) {
 	rayQueryEXT query;
 	rayQueryInitializeEXT( query, sceneAccelerationStructure, 0u,
-		wantWater ? 0x02u : 0x01u,
+		instanceMask,
 		origin, minimumDistance, direction, maximumDistance );
 	while ( rayQueryProceedEXT( query ) ) {
 		if ( rayQueryGetIntersectionTypeEXT( query, false ) !=
@@ -107,8 +113,10 @@ float traceVisibility( vec3 origin, vec3 direction, float maximumDistance,
 	uint hitInstanceIndex;
 	uint hitGeometryIndex;
 	uint hitPrimitiveIndex;
+	// what the view draws and what casts into it from outside it
 	return traceFilteredGeometry( origin, direction, 0.5, maximumDistance,
-		false, sourceInstanceIndex, sourceGeometryIndex, sourcePrimitiveIndex,
+		SCENE_MASK | SHADOW_CASTER_MASK, sourceInstanceIndex,
+		sourceGeometryIndex, sourcePrimitiveIndex,
 		hitDistance, hitInstanceIndex, hitGeometryIndex,
 		hitPrimitiveIndex ) ? 0.0 : 1.0;
 }
@@ -221,7 +229,7 @@ bool visibleWaterAtPixel( ivec2 pixel, vec3 cameraRay,
 	uint waterLocalGeometryIndex;
 	uint waterPrimitiveIndex;
 	if ( !traceFilteredGeometry( lighting.viewOrigin.xyz, cameraRay, 0.05,
-		rasterDistance + distanceTolerance, true, 0xFFFFFFFFu, 0xFFFFFFFFu,
+		rasterDistance + distanceTolerance, WATER_MASK, 0xFFFFFFFFu, 0xFFFFFFFFu,
 		0xFFFFFFFFu, waterDistance, waterGeometryIndex,
 		waterLocalGeometryIndex, waterPrimitiveIndex ) ) {
 		return false;
@@ -318,7 +326,7 @@ void shadeWaterReflection( ivec2 pixel ) {
 	vec3 reflectionColor = sourceColor.rgb;
 	bool reflectedSceneValid = false;
 	if ( traceFilteredGeometry( reflectionOrigin, reflectionDirection, 0.05,
-		lighting.waterParameters.w, false, 0xFFFFFFFFu, 0xFFFFFFFFu,
+		lighting.waterParameters.w, SCENE_MASK, 0xFFFFFFFFu, 0xFFFFFFFFu,
 		0xFFFFFFFFu, reflectionDistance, reflectionInstanceIndex,
 		reflectionGeometryIndex,
 		reflectionPrimitiveIndex ) ) {
@@ -397,7 +405,7 @@ void shadeLighting( ivec2 pixel ) {
 		float sourceTolerance = max( 1.5, cameraDistance * 0.0015 );
 		if ( traceFilteredGeometry( lighting.viewOrigin.xyz,
 			cameraVector / cameraDistance, 0.05,
-			cameraDistance + sourceTolerance, false, 0xFFFFFFFFu,
+			cameraDistance + sourceTolerance, SCENE_MASK, 0xFFFFFFFFu,
 			0xFFFFFFFFu, 0xFFFFFFFFu, sourceDistance,
 			candidateInstanceIndex, candidateGeometryIndex,
 			candidatePrimitiveIndex ) &&

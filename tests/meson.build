@@ -134,7 +134,54 @@ md5_deferred_mesh_test = executable(
 )
 test('md5-deferred-mesh', md5_deferred_mesh_test, suite: 'unit', timeout: 30)
 
-# 5a1e. what a view sees through the map's portals (#483)
+# 5a1b2. the MD5 surfaces' bounds hold their vertices (#478): idBounds += idVec3 moved a
+#        cleared box instead of growing it, so CPU-skinned surfaces, deferred meshes and
+#        binary meshes had none. surface-bounds tests src/renderer/SurfaceBounds.h (a
+#        GPU-skinned surface with no entity bounds keeps none); surface-bounds-sites
+#        checks that Model.cpp takes it
+surface_bounds_test = executable(
+  'openetqw-surface-bounds-test',
+  files('SurfaceBoundsTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('surface-bounds', surface_bounds_test, suite: 'unit', timeout: 30)
+test(
+  'surface-bounds-sites',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_surface_bounds_sites.py'],
+  suite: 'unit',
+  timeout: 30,
+)
+
+# 5a1b3. animated models outside the view cast their shadows into it (#536): which entities
+#        the view culled cast (src/renderer/OffViewCasters.h), when an animated one is posed
+#        for them (once a view, for a light whose shadow of it may reach the view) and the
+#        shadow-reach test; offview-caster-sites checks that tr_light.cpp and the ray
+#        tracing path take them
+offview_casters_test = executable(
+  'openetqw-offview-casters-test',
+  files('OffViewCastersTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('offview-casters', offview_casters_test, suite: 'unit', timeout: 30)
+test(
+  'offview-caster-sites',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_offview_caster_sites.py'],
+  suite: 'unit',
+  timeout: 30,
+)
+
+# 5a1e. what a view sees through the map's portals (#483), and which ambient cube map each
+#       area takes (#482)
 portal_flood_test = executable(
   'openetqw-portal-flood-test',
   files('PortalFloodTest.cpp'),
@@ -287,6 +334,76 @@ gui_stage_color_test = executable(
 )
 test('gui-stage-color', gui_stage_color_test, suite: 'unit', timeout: 30)
 
+# What the Vulkan raster passes take from a surface's material stages
+# (src/renderer/VulkanSurfaceStage.h): the light, ambient and fog passes draw the
+# stage the base pass drew, or else the first stage OpenGL's interaction pass
+# draws (#508), each of its maps with its own texture matrix (#510)
+vulkan_surface_stage_test = executable(
+  'openetqw-vulkan-surface-stage-test',
+  files('VulkanSurfaceStageTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('vulkan-surface-stage', vulkan_surface_stage_test, suite: 'unit', timeout: 30)
+
+# Which lit interaction a device's push constants allow
+# (src/renderer/VulkanInteractionVariant.h): 160-223 bytes draw the 40-float lit
+# variant, 224 or more each map's own texture matrix, less the albedo pass (#535)
+vulkan_interaction_variant_test = executable(
+  'openetqw-vulkan-interaction-variant-test',
+  files('VulkanInteractionVariantTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('vulkan-interaction-variant', vulkan_interaction_variant_test,
+  args: [meson.project_source_root() / 'base' / 'vkprogs' / 'world' / 'interaction.vert',
+         meson.project_source_root() / 'base' / 'vkprogs' / 'world' / 'skinned_interaction.vert'],
+  suite: 'unit', timeout: 30)
+
+# The lit interaction's shaders, with each variant's define put in by the engine's
+# VulkanShaderSourceWithDefines (through the test above), declare the push block its
+# range holds: 160 bytes with OPENETQW_INTERACTION_PER_MAP_MATRICES 0, 224 with 1; and
+# VulkanBackend.cpp compiles them, sizes the range and pushes by the variant (#535)
+test(
+  'vulkan-interaction-push-layout',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_vulkan_interaction_push_layout.py',
+         '--define-tool', vulkan_interaction_variant_test],
+  suite: 'unit',
+  timeout: 60,
+)
+
+# The same, with each variant compiled by glslangValidator and its SPIR-V's push block
+# measured; skips (77) where glslangValidator is not on PATH
+test(
+  'vulkan-interaction-push-layout-compiled',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_vulkan_interaction_push_layout.py', '--compile',
+         '--define-tool', vulkan_interaction_variant_test],
+  suite: 'unit',
+  timeout: 120,
+)
+
+# A material naming a built-in (_white, _black, _flat ...) or a render target gets that
+# image, whatever its filter and clamp keywords; a second, defaulted _white stopped every
+# GUI fill drawing once the menu's Apply had reparsed the materials (#416)
+image_match_test = executable(
+  'openetqw-image-match-test',
+  files('ImageMatchTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('image-match', image_match_test, suite: 'unit', timeout: 30)
+
 # The r_mode table's modes the display lists are marked available, so the game's
 # fullscreen mode list is not empty (#383)
 video_mode_availability_test = executable(
@@ -345,6 +462,17 @@ effect_game_clock_test = executable(
 )
 test('effect-game-clock', effect_game_clock_test, suite: 'unit', timeout: 30)
 
+# A new client is let through to the game's ServerAllowClient only while a map is spawned (it is
+# told the server is spawning, or has no map): a listen host let a connect read during its map
+# load in beside every bot (#526)
+connect_gate_test = executable(
+  'openetqw-connect-gate-test',
+  files('ConnectGateTest.cpp'),
+  include_directories: include_directories('../src/framework/async'),
+  install: false,
+)
+test('connect-gate', connect_gate_test, suite: 'unit', timeout: 30)
+
 # A fresh profile's graphics preset: retail's device.info table, read by PCI ID (#387)
 machine_spec_test = executable(
   'openetqw-machine-spec-test',
@@ -368,6 +496,28 @@ reload_engine_test = executable(
   install: false,
 )
 test('reload-engine-args', reload_engine_test, suite: 'unit', timeout: 30)
+
+# A bot is not given a slot whose last client's player the game has not removed yet: a
+# console addbot right after a connect that kicked a bot took over the departing player (#525)
+bot_slot_test = executable(
+  'openetqw-bot-slot-test',
+  files('BotSlotTest.cpp'),
+  include_directories: engine_include_dirs,
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'] + engine_pch_args,
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('bot-slot', bot_slot_test, suite: 'unit', timeout: 30)
+# bot-slot-sites: AsyncServer.cpp takes BotSlot.h's rule (the marker set on every drop,
+# cleared whenever gameFrame restarts, read where a bot gets its slot)
+test(
+  'bot-slot-sites',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_bot_slot_sites.py'],
+  suite: 'unit',
+  timeout: 30,
+)
 
 # Every package carries the licence texts (GPL, SDK EULA, third-party notices)
 test(
@@ -457,6 +607,16 @@ test(
   'aas-stuck-classification',
   py,
   args: [meson.project_source_root() / 'tests' / 'test_aas_stuck_classification.py'],
+  suite: 'unit',
+  timeout: 30,
+)
+
+# frame-poses' A10 negative control, judged over several tick phases, on synthetic frame
+# timings (#495; owner decision 2026-12-27)
+test(
+  'frame-poses-a10-control',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_frame_poses_control.py'],
   suite: 'unit',
   timeout: 30,
 )
@@ -791,6 +951,18 @@ if build_dedicated
     timeout: 120,
   )
 
+  # a server with no map (a denied map start) answers a connect "Server has no map" and lets no
+  # client in (#526), on synthetic data
+  test(
+    'connect-no-map',
+    py,
+    args: [meson.project_source_root() / 'tests' / 'test_connect_no_map.py', '--ded-binary', retail_install_check_ded,
+           '--game-module', game_module_built],
+    workdir: meson.project_source_root(),
+    suite: 'unit',
+    timeout: 120,
+  )
+
   all_stock_maps_ded = meson.project_build_root() / engine_ded_binary_name
   if host_system == 'windows'
     all_stock_maps_ded += '.exe'
@@ -840,6 +1012,26 @@ if build_dedicated
     suite: ['integration'],
     protocol: 'exitcode',
     timeout: 300,
+    is_parallel: false,
+  )
+  # an addbot right after a connect that kicked a bot gets a player of its own, not
+  # the kicked bot's departing one; 5 runs, each on a server of its own: the window
+  # is one game tick (#525)
+  test(
+    'bot-slot-reuse',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_bot_full_server_join.py',
+      '--ded-binary', all_stock_maps_ded,
+      '--slot-reuse', '5',
+      '--port', '29963',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'bot-slot-reuse',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['integration'],
+    protocol: 'exitcode',
+    # 5 runs of up to 180 s of load and 60 s of bots each, with room for a slow host
+    timeout: 1800,
     is_parallel: false,
   )
   # a connected client ignores a late, duplicate challengeResponse (#216)
@@ -1372,6 +1564,25 @@ if build_engine and build_dedicated
       is_parallel: false,
     )
   endforeach
+
+  # a connect while a listen host loads a map is refused until the load is done, so the host and
+  # its bots keep to si_maxPlayers (#526); the Vulkan client hosts, a raw UDP peer connects
+  test(
+    'bot-listen-host-load',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_bot_full_server_join.py',
+      '--listen-host',
+      '--client-binary', campaign_client,
+      '--port', '29965',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'bot-listen-host-load',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 600,
+    is_parallel: false,
+  )
 
   # ground cover costs only what is in view, and only when it changes
   test(
