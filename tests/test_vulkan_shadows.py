@@ -204,6 +204,9 @@ def test_vulkan_shadows_lifecycle() -> None:
     assert shadow_draws > 0, f"Expected active shadow volume draws (worldShadowDrawCalls > 0), got {shadow_draws}"
     assert light_interactions > 0, f"Expected dynamic light interactions (worldInteractionDrawCalls > 0), got {light_interactions}"
     assert world_draws > 0, f"Expected active world draw calls, got {world_draws}"
+    assert "ARB program entry points are unavailable" not in full_output, (
+        "Vulkan attempted to upload OpenGL ARB render programs (#546)"
+    )
     allocation_peak = h.vk_allocation_peak(full_output)
     print(f"  Device memory allocations (peak): {allocation_peak}")
     assert allocation_peak is not None, "Failed to parse the Vulkan memory allocations line"

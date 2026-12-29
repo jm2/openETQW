@@ -671,7 +671,7 @@ void sdRenderProgramGLSL::UpdateHWSkinningParameters( const idJointMat* joints, 
 }
 
 bool SD_LoadCgReplacement( const char* programName, bool vertex, idStr& source ) {
-	if ( R_UseVulkanBackend() ) {
+	if ( !SD_HasRenderShaderBackend() ) {
 		return false;
 	}
 	idStr path = va( "glprogs/%s.%s", programName, vertex ? "vp" : "fp" );
@@ -688,6 +688,9 @@ bool SD_LoadCgReplacement( const char* programName, bool vertex, idStr& source )
 }
 
 sdRenderShader* SD_AllocRenderShader( const char* type ) {
+	if ( !SD_HasRenderShaderBackend() ) {
+		return NULL;
+	}
 	if ( idStr::Icmp( type, "arb" ) == 0 ) return new sdRenderShaderARB;
 	if ( idStr::Icmp( type, "cg" ) == 0 ) return new sdRenderShaderCg;
 	if ( idStr::Icmp( type, "glsl" ) == 0 ) return new sdRenderShaderGLSL;
@@ -695,7 +698,7 @@ sdRenderShader* SD_AllocRenderShader( const char* type ) {
 }
 
 bool SD_HasRenderShaderBackend() {
-	return true;
+	return !R_UseVulkanBackend() && !vulkanBackend.IsInitialized();
 }
 
 void SD_UnbindRenderProgram() {

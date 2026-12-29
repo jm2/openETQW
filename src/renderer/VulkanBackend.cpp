@@ -11828,10 +11828,14 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		pushConstants[ 36 ] = fog != NULL ? fog[ 0 ] : lightColor.x;
 		pushConstants[ 37 ] = fog != NULL ? fog[ 1 ] : lightColor.y;
 		pushConstants[ 38 ] = fog != NULL ? fog[ 2 ] : lightColor.z;
-		// w: 1 for the sun, + 2 for a two-sided material (lit from either side), + 4 for
-		// notlit_lit terrain; fog: fogDepths.w
+		// w: 1 for the sun, + 2 for a two-sided material (lit from either side;
+		// idMaterial::ParseMaterial turns twoSided interaction materials into
+		// CT_FRONT_SIDED with shouldCreateBackSides, #546), + 4 for notlit_lit
+		// terrain; fog: fogDepths.w
+		const bool twoSidedMaterial = surface->material->GetCullType() == CT_TWO_SIDED ||
+			surface->material->ShouldCreateBackSides();
 		pushConstants[ 39 ] = fog != NULL ? fog[ 4 ] : ( directional ? 1.0f : 0.0f ) +
-			( surface->material->GetCullType() == CT_TWO_SIDED ? 2.0f : 0.0f ) +
+			( twoSidedMaterial ? 2.0f : 0.0f ) +
 			( notLitTerrain ? 4.0f : 0.0f );
 		if ( ambient != NULL ) {
 			// ambient_cube.frag's flatAmbient: the amblit colour, and 1 to use it

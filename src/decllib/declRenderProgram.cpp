@@ -198,7 +198,16 @@ bool sdDeclRenderProgram::ParseProgram( idLexer& src, parseData_t& parseData ) {
 			src.Warning( "sdDeclRenderProgram::ParseProgram : Unknown render program type %s", type.c_str() );
 			return false;
 		}
-		return src.SkipBracedSection( true ) != 0;
+		if ( type.Icmp( "arb" ) == 0 || type.Icmp( "cg" ) == 0 ) {
+			idToken flag;
+			if ( src.ReadToken( &flag ) && flag.Icmp( "userDecompress" ) != 0 ) {
+				src.UnreadToken( &flag );
+			}
+		}
+		if ( !src.ExpectTokenString( "{" ) ) {
+			return false;
+		}
+		return src.SkipBracedSection( false ) != 0;
 	}
 	renderShader->SetShaderType( shaderType );
 	renderShader->ParseFlags( src );
@@ -277,11 +286,12 @@ bool sdDeclRenderProgram::ResolveReferences( parseData_t& parseData ) {
 			return false;
 		}
 		if ( !SD_HasRenderShaderBackend() ) {
-			// Dedicated server: no decl owns a program or shader, so there is
-			// nothing to attach.  A reference only supplies shader code, and the
-			// decl must still parse so its flags (interaction, state) match the
-			// client's: material parsing uses IsInteraction() to derive coverage
-			// and CONTENTS_OPAQUE, and a defaulted program loses those flags.
+			// Dedicated server or Vulkan (no OpenGL render-shader backend): no decl
+			// owns a program or shader, so there is nothing to attach.  A reference
+			// only supplies shader code, and the decl must still parse so its flags
+			// (interaction, state) match OpenGL's: material parsing uses
+			// IsInteraction() to derive coverage and CONTENTS_OPAQUE, and a defaulted
+			// program loses those flags.
 			if ( reference == this ) {
 				common->Warning( "sdDeclRenderProgram::ResolveReferences : Circular dependency for reference in '%s'", GetName() );
 				return false;
@@ -415,7 +425,7 @@ bool sdDeclRenderProgram::Parse( const char* text, const int textLength ) {
 	}
 
 	if ( !ResolveReferences( parseData ) ) return false;
-	if ( glConfig.isInitialized ) {
+	if ( glConfig.isInitialized && SD_HasRenderShaderBackend() ) {
 		if ( program == NULL ) {
 			common->Warning( "No program defined for '%s'", GetName() );
 			return false;
