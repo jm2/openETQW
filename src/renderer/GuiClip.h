@@ -106,4 +106,40 @@ inline bool GuiClipWindingToBounds( idWinding2D& winding, const sdBounds2D& boun
 	return true;
 }
 
+// Result of combining the active PushClipRect stack for DrawText (#484):
+// - GUI_TEXT_UNCLIPPED: clipping is off (DTF_NOCLIPPING, EnableClipping(false),
+//   or an empty clip stack).  Retail 1.5 never clips DrawText to its layout
+//   rectangle `rect` (#193, #484); `rect` governs alignment, wrapping and
+//   truncation only.
+// - GUI_TEXT_CLIPPED: the clip stack's intersection is non-empty and written to
+//   `outClip`.
+// - GUI_TEXT_CULLED: the clip stack's intersection is empty, so nothing draws.
+enum guiTextClipResult_t {
+	GUI_TEXT_UNCLIPPED,
+	GUI_TEXT_CLIPPED,
+	GUI_TEXT_CULLED
+};
+
+inline guiTextClipResult_t GuiTextClipBounds( bool clippingEnabled, unsigned int flags,
+	unsigned int noClippingFlag, const sdBounds2D* clipRects, int numClipRects,
+	sdBounds2D& outClip ) {
+	if ( ( flags & noClippingFlag ) != 0 || !clippingEnabled ||
+		 clipRects == NULL || numClipRects <= 0 ) {
+		outClip.Zero();
+		return GUI_TEXT_UNCLIPPED;
+	}
+	sdBounds2D clip = clipRects[ 0 ];
+	for ( int i = 1; i < numClipRects; i++ ) {
+		sdBounds2D next;
+		clip.IntersectBounds( clipRects[ i ], next );
+		clip = next;
+	}
+	if ( !( clip.GetMins().x < clip.GetMaxs().x && clip.GetMins().y < clip.GetMaxs().y ) ) {
+		outClip.Zero();
+		return GUI_TEXT_CULLED;
+	}
+	outClip = clip;
+	return GUI_TEXT_CLIPPED;
+}
+
 #endif /* !__GUI_CLIP_H__ */

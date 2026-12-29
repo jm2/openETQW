@@ -24,6 +24,10 @@ blue); samples every half unit:
   M3 there, at most 15 samples are near black (luminance below 12; none on main
      or with the fix): outlines the mask turned black rather than away would
      pass M2
+  M4 the weapon ammo panel at the bottom right shows all five glyphs of "40 / 80"
+     for a fresh GDF soldier's assault rifle (#484; before the fix, clipping
+     DrawText to the 3-4 virtual-unit layout rect dropped the trailing "0" so
+     only four glyph runs appeared)
 The screenshot shows retail content and is deleted with the test's temporary
 directory.
 
@@ -55,6 +59,45 @@ MIN_INSIDE = 1300
 MAX_OUTSIDE = 15
 DARK = 12.0
 MAX_DARK = 15
+
+# #484: "40 / 80" in the weapon ammo panel (virtual 640x480 GUI space).
+# Bottom stops at 440.0 (above the panel's lower border at vy ~ 441); requiring
+# neutral bright ink (luma >= 200 and every channel >= 190) across at least two
+# vertical pixels per column separates white glyph strokes from the semi-
+# transparent panel background and inter-digit antialiasing at both 640x480 and
+# HiDPI resolutions.
+AMMO_BOX = (558.0, 427.0, 608.0, 440.0)
+AMMO_INK_LUMA = 200.0
+AMMO_INK_MIN_CHANNEL = 190
+AMMO_INK_MIN_COL_PIXELS = 2
+AMMO_GLYPH_RUNS = 5
+
+
+def count_ammo_glyph_runs(path: Path) -> int:
+    """Count distinct horizontal bright-ink glyph runs in the weapon ammo strip."""
+    width, height, pixel = read_tga(path)
+    x0 = max(0, int(AMMO_BOX[0] * width / 640))
+    y0 = max(0, int(AMMO_BOX[1] * height / 480))
+    x1 = min(width, int(math.ceil(AMMO_BOX[2] * width / 640)))
+    y1 = min(height, int(math.ceil(AMMO_BOX[3] * height / 480)))
+    runs = 0
+    in_run = False
+    for x in range(x0, x1):
+        col_hits = 0
+        for y in range(y0, y1):
+            r, g, b = pixel(x, y)[:3]
+            if (min(r, g, b) >= AMMO_INK_MIN_CHANNEL and
+                    0.299 * r + 0.587 * g + 0.114 * b >= AMMO_INK_LUMA):
+                col_hits += 1
+                if col_hits >= AMMO_INK_MIN_COL_PIXELS:
+                    break
+        col_ink = col_hits >= AMMO_INK_MIN_COL_PIXELS
+        if col_ink and not in_run:
+            runs += 1
+            in_run = True
+        elif not col_ink:
+            in_run = False
+    return runs
 
 
 def outline_green(rgb: tuple[int, int, int]) -> bool:
@@ -134,7 +177,10 @@ def main() -> int:
                 raise Failed("the listen server never loaded valley")
             gfx.sync()
             spawn(gfx, gfx, "gdf")
-            time.sleep(6.0)
+            # Valley's initial GDF spawn parachutes down before drawing the
+            # assault rifle; wait long enough for the player to land and the
+            # weapon ammo counter ("40 / 80") to appear.
+            time.sleep(8.0)
             gfx.send(f'set r_vkScreenshot "{shot}"')
             gfx.sync()
             # wait until the file exists and its size has stopped changing
@@ -158,6 +204,10 @@ def main() -> int:
             expect(dark <= MAX_DARK,
                    f"M3 nothing drawn black outside the circle ({dark} near-black samples in the square's "
                    f"corners; need <= {MAX_DARK})")
+            ammo_runs = count_ammo_glyph_runs(shot)
+            expect(ammo_runs == AMMO_GLYPH_RUNS,
+                   f"M4 weapon ammo panel draws all glyphs of '40 / 80' ({ammo_runs} bright-ink runs; "
+                   f"need {AMMO_GLYPH_RUNS})")
         except Failed as e:
             failures.append(str(e))
             print(f"FAIL: {e}")
