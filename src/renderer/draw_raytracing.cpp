@@ -195,17 +195,24 @@ struct sdRayTracingAccelerationStructure {
 	}
 };
 
+struct sdRayTracingViewSlot {
+	sdRayTracingBuffer					instances;
+	sdRayTracingBuffer					scratch;
+	sdRayTracingAccelerationStructure	tlas;
+	VkDescriptorSet						descriptorSet;
+
+	sdRayTracingViewSlot() :
+		descriptorSet( VK_NULL_HANDLE ) {
+	}
+};
+
 struct sdRayTracingFrame {
-	sdRayTracingBuffer instances;
-	sdRayTracingBuffer scratch;
-	sdRayTracingBuffer viewLighting;
-	sdRayTracingAccelerationStructure tlas;
-	VkDescriptorSet descriptorSet;
-	unsigned int viewCount;
-	bool usedAccelerationStructures;
+	sdRayTracingBuffer		viewLighting;
+	sdRayTracingViewSlot	views[ MAX_RAY_TRACING_VIEWS ];
+	unsigned int			viewCount;
+	bool					usedAccelerationStructures;
 
 	sdRayTracingFrame() :
-		descriptorSet( VK_NULL_HANDLE ),
 		viewCount( 0 ),
 		usedAccelerationStructures( false ) {
 	}
@@ -530,14 +537,10 @@ void DestroyAccelerationStructure( sdRayTracingState& state,
 
 bool EnsureAccelerationStructure( sdRayTracingState& state,
 	sdRayTracingAccelerationStructure& accelerationStructure,
-	VkAccelerationStructureTypeKHR type, VkDeviceSize requiredSize,
-	bool mayReallocate ) {
+	VkAccelerationStructureTypeKHR type, VkDeviceSize requiredSize ) {
 	if ( accelerationStructure.handle != VK_NULL_HANDLE &&
 		accelerationStructure.capacity >= requiredSize ) {
 		return true;
-	}
-	if ( !mayReallocate ) {
-		return false;
 	}
 	DestroyAccelerationStructure( state, accelerationStructure );
 	if ( !CreateBuffer( state, requiredSize,
@@ -565,12 +568,9 @@ bool EnsureAccelerationStructure( sdRayTracingState& state,
 
 bool EnsureBuffer( sdRayTracingState& state, sdRayTracingBuffer& buffer,
 	VkDeviceSize requiredSize, VkBufferUsageFlags usage,
-	VkMemoryPropertyFlags memoryFlags, bool map, bool mayReallocate ) {
+	VkMemoryPropertyFlags memoryFlags, bool map ) {
 	if ( buffer.buffer != VK_NULL_HANDLE && buffer.capacity >= requiredSize ) {
 		return true;
-	}
-	if ( !mayReallocate ) {
-		return false;
 	}
 	return CreateBuffer( state, requiredSize, usage, memoryFlags, map, buffer );
 }
@@ -943,20 +943,22 @@ bool CreateRayTracingDescriptors( sdRayTracingState& state ) {
 		return false;
 	}
 
+	const unsigned int totalDescriptorSets =
+		state.frameCount * MAX_RAY_TRACING_VIEWS;
 	VkDescriptorPoolSize poolSizes[ 4 ];
 	memset( poolSizes, 0, sizeof( poolSizes ) );
 	poolSizes[ 0 ].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-	poolSizes[ 0 ].descriptorCount = state.frameCount;
+	poolSizes[ 0 ].descriptorCount = totalDescriptorSets;
 	poolSizes[ 1 ].type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-	poolSizes[ 1 ].descriptorCount = state.frameCount;
+	poolSizes[ 1 ].descriptorCount = totalDescriptorSets;
 	poolSizes[ 2 ].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-	poolSizes[ 2 ].descriptorCount = state.frameCount * 2;
+	poolSizes[ 2 ].descriptorCount = totalDescriptorSets * 2;
 	poolSizes[ 3 ].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
-	poolSizes[ 3 ].descriptorCount = state.frameCount;
+	poolSizes[ 3 ].descriptorCount = totalDescriptorSets;
 	VkDescriptorPoolCreateInfo poolInfo;
 	memset( &poolInfo, 0, sizeof( poolInfo ) );
 	poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-	poolInfo.maxSets = state.frameCount;
+	poolInfo.maxSets = totalDescriptorSets;
 	poolInfo.poolSizeCount = 4;
 	poolInfo.pPoolSizes = poolSizes;
 	if ( !CheckRayTracingResult( state.CreateDescriptorPool( state.device,
@@ -966,18 +968,18 @@ bool CreateRayTracingDescriptors( sdRayTracingState& state ) {
 	}
 
 	idList< VkDescriptorSetLayout > layouts;
-	layouts.SetNum( state.frameCount );
-	for ( unsigned int frameIndex = 0; frameIndex < state.frameCount;
-		++frameIndex ) {
-		layouts[ frameIndex ] = state.descriptorSetLayout;
+	layouts.SetNum( totalDescriptorSets );
+	for ( unsigned int setIndex = 0; setIndex < totalDescriptorSets;
+		++setIndex ) {
+		layouts[ setIndex ] = state.descriptorSetLayout;
 	}
 	idList< VkDescriptorSet > descriptorSets;
-	descriptorSets.SetNum( state.frameCount );
+	descriptorSets.SetNum( totalDescriptorSets );
 	VkDescriptorSetAllocateInfo allocateInfo;
 	memset( &allocateInfo, 0, sizeof( allocateInfo ) );
 	allocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
 	allocateInfo.descriptorPool = state.descriptorPool;
-	allocateInfo.descriptorSetCount = state.frameCount;
+	allocateInfo.descriptorSetCount = totalDescriptorSets;
 	allocateInfo.pSetLayouts = layouts.Begin();
 	if ( !CheckRayTracingResult( state.AllocateDescriptorSets( state.device,
 		&allocateInfo, descriptorSets.Begin() ),
@@ -986,7 +988,11 @@ bool CreateRayTracingDescriptors( sdRayTracingState& state ) {
 	}
 	for ( unsigned int frameIndex = 0; frameIndex < state.frameCount;
 		++frameIndex ) {
-		state.frames[ frameIndex ].descriptorSet = descriptorSets[ frameIndex ];
+		for ( unsigned int viewIndex = 0; viewIndex < MAX_RAY_TRACING_VIEWS;
+			++viewIndex ) {
+			state.frames[ frameIndex ].views[ viewIndex ].descriptorSet =
+				descriptorSets[ frameIndex * MAX_RAY_TRACING_VIEWS + viewIndex ];
+		}
 	}
 	return true;
 }
@@ -1062,18 +1068,10 @@ bool CreateRayTracingPipeline( sdRayTracingState& state ) {
 }
 
 bool CreateRayTracingFrameBuffers( sdRayTracingState& state ) {
-	const VkBufferUsageFlags hostAddressUsage =
-		VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-		VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
 	for ( unsigned int frameIndex = 0; frameIndex < state.frameCount;
 		++frameIndex ) {
 		sdRayTracingFrame& frame = state.frames[ frameIndex ];
-		if ( !CreateBuffer( state, sizeof( VkAccelerationStructureInstanceKHR ),
-			hostAddressUsage,
-			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-			VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-			true, frame.instances ) ||
-			!CreateBuffer( state,
+		if ( !CreateBuffer( state,
 				RAY_TRACING_VIEW_STRIDE * MAX_RAY_TRACING_VIEWS,
 				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
 				VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
@@ -1093,9 +1091,12 @@ void DestroyRayTracingState( sdRayTracingState& state ) {
 	for ( unsigned int frameIndex = 0; frameIndex < state.frameCount;
 		++frameIndex ) {
 		sdRayTracingFrame& frame = state.frames[ frameIndex ];
-		DestroyAccelerationStructure( state, frame.tlas );
-		DestroyBuffer( state, frame.instances );
-		DestroyBuffer( state, frame.scratch );
+		for ( unsigned int viewIndex = 0; viewIndex < MAX_RAY_TRACING_VIEWS;
+			++viewIndex ) {
+			DestroyAccelerationStructure( state, frame.views[ viewIndex ].tlas );
+			DestroyBuffer( state, frame.views[ viewIndex ].instances );
+			DestroyBuffer( state, frame.views[ viewIndex ].scratch );
+		}
 		DestroyBuffer( state, frame.viewLighting );
 	}
 	if ( state.blasCache != NULL ) {
@@ -1591,7 +1592,7 @@ bool PrewarmAccelerationStructureBuilds( sdRayTracingState& state ) {
 			VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfos[ i ],
 			&builds[ i ].primitiveCount, &sizes );
 		succeeded = EnsureAccelerationStructure( state, structures[ i ], config.type,
-			sizes.accelerationStructureSize, true );
+			sizes.accelerationStructureSize );
 		scratchSize = Max( scratchSize, sizes.buildScratchSize );
 		if ( firstBlas < 0 && config.type == VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR ) {
 			firstBlas = i;
@@ -1703,8 +1704,8 @@ bool PrewarmAccelerationStructureBuilds( sdRayTracingState& state ) {
 }
 
 bool BuildAccelerationStructures( sdRayTracingState& state,
-	sdRayTracingFrame& frame, unsigned int frameIndex,
-	VkCommandBuffer commandBuffer,
+	sdRayTracingFrame& frame, sdRayTracingViewSlot& viewSlot,
+	unsigned int frameIndex, VkCommandBuffer commandBuffer,
 	const sdRayTracingGeometry* inputGeometries, int inputGeometryCount,
 	const sdRayTracingGeometry* waterGeometries, int waterGeometryCount,
 	unsigned int& waterGeometryStart, unsigned int& validWaterGeometryCount ) {
@@ -1779,25 +1780,29 @@ bool BuildAccelerationStructures( sdRayTracingState& state,
 			&primitiveCount, &sizes );
 		if ( !EnsureAccelerationStructure( state, entry.blas,
 			VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
-			sizes.accelerationStructureSize, true ) ) {
+			sizes.accelerationStructureSize ) ) {
 			return false;
 		}
 		scratchSize = Max( scratchSize, sizes.buildScratchSize );
 	}
 
-	const bool mayReallocateFrameResources = !frame.usedAccelerationStructures;
+	// Each view in a frame owns its own instance buffer, scratch buffer, TLAS
+	// and descriptor set (#542).  Earlier views' recorded builds and dispatches
+	// never reference this view slot, so its resources can grow safely even
+	// after earlier views in the same frame have recorded commands, and writing
+	// instances on the host never overwrites an earlier view's TLAS input.
 	const VkDeviceSize instanceBytes = instanceInputs.Num() *
 		sizeof( VkAccelerationStructureInstanceKHR );
-	if ( !EnsureBuffer( state, frame.instances, instanceBytes,
+	if ( !EnsureBuffer( state, viewSlot.instances, instanceBytes,
 		VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
 		VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
 		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
 		VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-		true, mayReallocateFrameResources ) ) {
+		true ) ) {
 		return false;
 	}
 	VkAccelerationStructureInstanceKHR* instances =
-		static_cast< VkAccelerationStructureInstanceKHR* >( frame.instances.mapped );
+		static_cast< VkAccelerationStructureInstanceKHR* >( viewSlot.instances.mapped );
 	unsigned int solidInstanceIndex = 0;
 	for ( int instanceIndex = 0; instanceIndex < instanceInputs.Num();
 		++instanceIndex ) {
@@ -1827,7 +1832,7 @@ bool BuildAccelerationStructures( sdRayTracingState& state,
 	}
 
 	VkAccelerationStructureGeometryKHR tlasGeometry;
-	DescribeInstances( tlasGeometry, BufferAddress( state, frame.instances.buffer ) );
+	DescribeInstances( tlasGeometry, BufferAddress( state, viewSlot.instances.buffer ) );
 	VkAccelerationStructureBuildGeometryInfoKHR tlasBuild;
 	DescribeBuild( tlasBuild, RAY_TRACING_BUILD_TLAS, &tlasGeometry );
 	const unsigned int instanceCount = instanceInputs.Num();
@@ -1838,21 +1843,20 @@ bool BuildAccelerationStructures( sdRayTracingState& state,
 	state.GetAccelerationStructureBuildSizesKHR( state.device,
 		VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &tlasBuild,
 		&instanceCount, &tlasSizes );
-	if ( !EnsureAccelerationStructure( state, frame.tlas,
+	if ( !EnsureAccelerationStructure( state, viewSlot.tlas,
 		VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
-		tlasSizes.accelerationStructureSize, mayReallocateFrameResources ) ) {
+		tlasSizes.accelerationStructureSize ) ) {
 		return false;
 	}
 	scratchSize = Max( scratchSize, tlasSizes.buildScratchSize );
-	if ( !EnsureBuffer( state, frame.scratch, scratchSize,
+	if ( !EnsureBuffer( state, viewSlot.scratch, scratchSize,
 		VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
 		VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false,
-		mayReallocateFrameResources ) ) {
+		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false ) ) {
 		return false;
 	}
 	const VkDeviceAddress scratchAddress =
-		BufferAddress( state, frame.scratch.buffer );
+		BufferAddress( state, viewSlot.scratch.buffer );
 	if ( frame.usedAccelerationStructures ) {
 		AccelerationStructureBarrier( state, commandBuffer,
 			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -1882,9 +1886,9 @@ bool BuildAccelerationStructures( sdRayTracingState& state,
 			&range );
 		entry.built = true;
 		entry.buildSerial = state.buildSerial;
-		// Every BLAS shares this frame slot's scratch buffer.  The barrier both
-		// makes the completed BLAS visible and prevents the next build from
-		// reusing scratch storage while it is still live.
+		// Every BLAS in this view shares the view slot's scratch buffer.  The
+		// barrier both makes the completed BLAS visible and prevents the next
+		// build from reusing scratch storage while it is still live.
 		AccelerationStructureBarrier( state, commandBuffer,
 			VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
 			VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
@@ -1899,7 +1903,7 @@ bool BuildAccelerationStructures( sdRayTracingState& state,
 			VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
 			VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR );
 	}
-	tlasBuild.dstAccelerationStructure = frame.tlas.handle;
+	tlasBuild.dstAccelerationStructure = viewSlot.tlas.handle;
 	tlasBuild.scratchData.deviceAddress = scratchAddress;
 	VkAccelerationStructureBuildRangeInfoKHR tlasRange;
 	memset( &tlasRange, 0, sizeof( tlasRange ) );
@@ -1913,13 +1917,14 @@ bool BuildAccelerationStructures( sdRayTracingState& state,
 }
 
 void UpdateRayTracingDescriptors( sdRayTracingState& state,
-	sdRayTracingFrame& frame, const sdRayTracingViewContext& context ) {
+	sdRayTracingFrame& frame, sdRayTracingViewSlot& viewSlot,
+	const sdRayTracingViewContext& context ) {
 	VkWriteDescriptorSetAccelerationStructureKHR accelerationWrite;
 	memset( &accelerationWrite, 0, sizeof( accelerationWrite ) );
 	accelerationWrite.sType =
 		VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
 	accelerationWrite.accelerationStructureCount = 1;
-	accelerationWrite.pAccelerationStructures = &frame.tlas.handle;
+	accelerationWrite.pAccelerationStructures = &viewSlot.tlas.handle;
 	VkDescriptorImageInfo colorInfo;
 	memset( &colorInfo, 0, sizeof( colorInfo ) );
 	colorInfo.imageView = context.colorImageView;
@@ -1947,7 +1952,7 @@ void UpdateRayTracingDescriptors( sdRayTracingState& state,
 	memset( writes, 0, sizeof( writes ) );
 	for ( int writeIndex = 0; writeIndex < 5; ++writeIndex ) {
 		writes[ writeIndex ].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		writes[ writeIndex ].dstSet = frame.descriptorSet;
+		writes[ writeIndex ].dstSet = viewSlot.descriptorSet;
 		writes[ writeIndex ].dstBinding = writeIndex;
 		writes[ writeIndex ].descriptorCount = 1;
 	}
@@ -2154,8 +2159,10 @@ bool R_RayTracingDrawView( const viewDef_s* view,
 			MAX_RAY_TRACING_VIEWS );
 		return false;
 	}
+	const unsigned int viewIndex = frame.viewCount;
+	sdRayTracingViewSlot& viewSlot = frame.views[ viewIndex ];
 	const VkDeviceSize lightingOffset =
-		static_cast< VkDeviceSize >( frame.viewCount ) * RAY_TRACING_VIEW_STRIDE;
+		static_cast< VkDeviceSize >( viewIndex ) * RAY_TRACING_VIEW_STRIDE;
 	if ( !WriteViewLighting( frame, *view, context, lightingOffset ) ) {
 		return false;
 	}
@@ -2165,8 +2172,8 @@ bool R_RayTracingDrawView( const viewDef_s* view,
 	unsigned int validWaterGeometryCount = 0;
 	{
 		sdVulkanSlowCallScope slowBuild( "BuildAccelerationStructures" );
-		if ( !BuildAccelerationStructures( state, frame, context.frameIndex,
-			context.commandBuffer,
+		if ( !BuildAccelerationStructures( state, frame, viewSlot,
+			context.frameIndex, context.commandBuffer,
 			geometries, geometryCount, waterGeometries, waterGeometryCount,
 			waterGeometryStart, validWaterGeometryCount ) ) {
 			ResumeDynamicRendering( state, context );
@@ -2195,7 +2202,7 @@ bool R_RayTracingDrawView( const viewDef_s* view,
 			4 * sizeof( float ) );
 		validWaterIndex++;
 	}
-	UpdateRayTracingDescriptors( state, frame, context );
+	UpdateRayTracingDescriptors( state, frame, viewSlot, context );
 	AccelerationStructureBarrier( state, context.commandBuffer,
 		VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
 		VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
@@ -2207,7 +2214,7 @@ bool R_RayTracingDrawView( const viewDef_s* view,
 	const unsigned int dynamicOffset = static_cast< unsigned int >( lightingOffset );
 	state.CmdBindDescriptorSets( context.commandBuffer,
 		VK_PIPELINE_BIND_POINT_COMPUTE, state.pipelineLayout, 0, 1,
-		&frame.descriptorSet, 1, &dynamicOffset );
+		&viewSlot.descriptorSet, 1, &dynamicOffset );
 	unsigned int passIndex = 0;
 	state.CmdPushConstants( context.commandBuffer, state.pipelineLayout,
 		VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof( passIndex ), &passIndex );

@@ -180,6 +180,17 @@ test(
   timeout: 30,
 )
 
+# Each ray-traced view in a frame owns its own instance buffer, scratch buffer,
+# TLAS, and descriptor set so multiple views in one frame do not overwrite each
+# other's host instance memory or mutate bound descriptor sets (#542)
+test(
+  'rt-multiview-isolation',
+  py,
+  args: [meson.project_source_root() / 'tests' / 'test_rt_multiview_isolation.py'],
+  suite: 'unit',
+  timeout: 30,
+)
+
 # 5a1e. what a view sees through the map's portals (#483), and which ambient cube map each
 #       area takes (#482)
 portal_flood_test = executable(
