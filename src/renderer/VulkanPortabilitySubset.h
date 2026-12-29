@@ -16,8 +16,8 @@ block-compressed formats requiring a non-identity swizzle must decode.
 
 This header defines the exact Khronos Vulkan ABI layout locally so the
 engine compiles cleanly against both pre-1.4.370 and >=1.4.370 Vulkan
-headers while preserving identical runtime behaviour on portability-subset
-drivers (#553).
+headers without VK_ENABLE_BETA_EXTENSIONS while preserving identical
+runtime behaviour on portability-subset drivers (#553).
 ===========================================================================
 */
 
@@ -56,18 +56,42 @@ struct sdVulkanPortabilitySubsetFeaturesKHR {
 
 static_assert( std::is_standard_layout_v< sdVulkanPortabilitySubsetFeaturesKHR >,
 	"sdVulkanPortabilitySubsetFeaturesKHR must have standard layout for Vulkan pNext ABI" );
-static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, sType ) == 0,
-	"sType must be at offset 0" );
-static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, pNext ) == sizeof( void* ),
-	"pNext must immediately follow sType (with pointer alignment)" );
-static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, constantAlphaColorBlendFactors ) == sizeof( void* ) * 2,
-	"first feature flag must follow pNext" );
+static_assert( std::is_trivially_copyable_v< sdVulkanPortabilitySubsetFeaturesKHR >,
+	"sdVulkanPortabilitySubsetFeaturesKHR must be trivially copyable" );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, sType ) == offsetof( VkBaseOutStructure, sType ),
+	"sType offset must match VkBaseOutStructure" );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, pNext ) == offsetof( VkBaseOutStructure, pNext ),
+	"pNext offset must match VkBaseOutStructure" );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, constantAlphaColorBlendFactors ) ==
+	sizeof( VkBaseOutStructure ) + 0 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, events ) ==
+	sizeof( VkBaseOutStructure ) + 1 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, imageViewFormatReinterpretation ) ==
+	sizeof( VkBaseOutStructure ) + 2 * sizeof( VkBool32 ) );
 static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, imageViewFormatSwizzle ) ==
-	sizeof( void* ) * 2 + 3 * sizeof( VkBool32 ),
-	"imageViewFormatSwizzle must be the fourth VkBool32 feature flag" );
+	sizeof( VkBaseOutStructure ) + 3 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, imageView2DOn3DImage ) ==
+	sizeof( VkBaseOutStructure ) + 4 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, multisampleArrayImage ) ==
+	sizeof( VkBaseOutStructure ) + 5 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, mutableComparisonSamplers ) ==
+	sizeof( VkBaseOutStructure ) + 6 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, pointPolygons ) ==
+	sizeof( VkBaseOutStructure ) + 7 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, samplerMipLodBias ) ==
+	sizeof( VkBaseOutStructure ) + 8 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, separateStencilMaskRef ) ==
+	sizeof( VkBaseOutStructure ) + 9 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, shaderSampleRateInterpolationFunctions ) ==
+	sizeof( VkBaseOutStructure ) + 10 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, tessellationIsolines ) ==
+	sizeof( VkBaseOutStructure ) + 11 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, tessellationPointMode ) ==
+	sizeof( VkBaseOutStructure ) + 12 * sizeof( VkBool32 ) );
+static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, triangleFans ) ==
+	sizeof( VkBaseOutStructure ) + 13 * sizeof( VkBool32 ) );
 static_assert( offsetof( sdVulkanPortabilitySubsetFeaturesKHR, vertexAttributeAccessBeyondStride ) ==
-	sizeof( void* ) * 2 + 14 * sizeof( VkBool32 ),
-	"vertexAttributeAccessBeyondStride must be the fifteenth VkBool32 feature flag" );
+	sizeof( VkBaseOutStructure ) + 14 * sizeof( VkBool32 ) );
 
 #if defined( VK_KHR_portability_subset )
 static_assert( sizeof( sdVulkanPortabilitySubsetFeaturesKHR ) ==

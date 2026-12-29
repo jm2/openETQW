@@ -402,14 +402,25 @@ test(
 )
 
 # VK_KHR_portability_subset was removed from Vulkan-Headers in 1.4.370; verify our
-# local ABI-exact struct compiles without VK_ENABLE_BETA_EXTENSIONS and matches the
-# Khronos layout for runtime MoltenVK / portability-subset drivers (#553)
+# local ABI-exact struct compiles without VK_ENABLE_BETA_EXTENSIONS and (on
+# pre-1.4.370 headers via the beta-parity helper) matches the Khronos layout for
+# runtime MoltenVK / portability-subset drivers (#553)
 if build_engine
+  vulkan_headers_dep = vulkan_dep.partial_dependency(compile_args: true, includes: true)
+  vulkan_portability_beta_parity = static_library(
+    'openetqw-vulkan-portability-beta-parity',
+    files('VulkanPortabilitySubsetBetaParity.cpp'),
+    include_directories: [include_directories('../src/renderer')],
+    cpp_args: ['-DVK_ENABLE_BETA_EXTENSIONS'],
+    dependencies: [vulkan_headers_dep],
+    install: false,
+  )
   vulkan_portability_subset_test = executable(
     'openetqw-vulkan-portability-subset-test',
     files('VulkanPortabilitySubsetTest.cpp'),
     include_directories: [include_directories('../src/renderer')],
-    dependencies: [vulkan_dep.partial_dependency(compile_args: true, includes: true)],
+    dependencies: [vulkan_headers_dep],
+    link_with: [vulkan_portability_beta_parity],
     install: false,
   )
   test('vulkan-portability-subset', vulkan_portability_subset_test, suite: 'unit', timeout: 30)

@@ -17,9 +17,12 @@ exact Vulkan ABI layout and sType for runtime portability-subset drivers (#553).
 #error "VulkanPortabilitySubsetTest must exercise compilation without VK_KHR_portability_subset"
 #endif
 
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+bool VerifyVulkanPortabilitySubsetBetaParity();
 
 namespace {
 
@@ -35,6 +38,8 @@ void Expect( bool condition, const char* description ) {
 } // namespace
 
 int main() {
+	Expect( VerifyVulkanPortabilitySubsetBetaParity(),
+		"beta-header parity translation unit verified" );
 	Expect( std::strcmp( kVulkanPortabilitySubsetExtensionName, "VK_KHR_portability_subset" ) == 0,
 		"extension name matches VK_KHR_portability_subset" );
 	Expect( static_cast< unsigned int >( kVulkanStructureTypePhysicalDevicePortabilitySubsetFeaturesKHR ) == 1000163000U,
@@ -49,8 +54,8 @@ int main() {
 	Expect( features.pNext == nullptr, "init zeroes pNext" );
 
 	// Verify all 15 VkBool32 feature flags start at VK_FALSE and occupy the exact
-	// contiguous ABI region immediately after pNext.
-	const std::size_t flagsOffset = sizeof( void* ) * 2;
+	// contiguous ABI region immediately after VkBaseOutStructure.
+	const std::size_t flagsOffset = sizeof( VkBaseOutStructure );
 	const std::size_t flagsBytes = 15 * sizeof( VkBool32 );
 	unsigned char raw[ sizeof( features ) ];
 	std::memcpy( raw, &features, sizeof( features ) );
@@ -64,17 +69,18 @@ int main() {
 	Expect( allFlagsZero, "init zeroes all 15 VkBool32 feature flags" );
 
 	// Simulate a driver writing VK_TRUE into imageViewFormatSwizzle (slot 3)
-	// via VkBaseOutStructure / raw ABI offset.
-	features.imageViewFormatSwizzle = VK_TRUE;
-	VkBool32 observedSwizzle = VK_FALSE;
-	std::memcpy( &observedSwizzle,
-		reinterpret_cast< const unsigned char* >( &features ) + flagsOffset + 3 * sizeof( VkBool32 ),
-		sizeof( observedSwizzle ) );
-	Expect( observedSwizzle == VK_TRUE, "imageViewFormatSwizzle sits at flag index 3" );
+	// through the raw Vulkan pNext ABI offset as vkGetPhysicalDeviceFeatures2 does.
+	const VkBool32 driverSwizzle = VK_TRUE;
+	std::memcpy(
+		reinterpret_cast< unsigned char* >( &features ) + flagsOffset + 3 * sizeof( VkBool32 ),
+		&driverSwizzle,
+		sizeof( driverSwizzle ) );
+	Expect( features.imageViewFormatSwizzle == VK_TRUE,
+		"driver write to ABI slot 3 populates imageViewFormatSwizzle" );
 
-	// Expected struct size: 2 pointer slots + 15 uint32s, rounded up to pointer alignment.
+	// Expected struct size: VkBaseOutStructure + 15 uint32s, rounded up to pointer alignment.
 	const std::size_t unpaddedSize = flagsOffset + flagsBytes;
-	const std::size_t align = alignof( void* );
+	const std::size_t align = alignof( VkBaseOutStructure );
 	const std::size_t expectedSize = ( unpaddedSize + align - 1 ) & ~( align - 1 );
 	Expect( sizeof( sdVulkanPortabilitySubsetFeaturesKHR ) == expectedSize,
 		"struct size matches Khronos ABI with pointer alignment" );
