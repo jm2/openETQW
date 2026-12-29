@@ -869,11 +869,7 @@ void idMipMap::CreateMips_MMX( byte *data, int levels ) { CreateMips( data, leve
 void idMipMap::CreateMips_SSE2( byte *data, int levels ) { CreateMips( data, levels ); }
 
 int MegaTextureMipChainBytes() {
-	int bytes = 0;
-	for ( int size = MEGA_TEXTURE_TILE_SIZE; size >= MEGA_TEXTURE_MIN_MIP_SIZE; size >>= 1 ) {
-		bytes += size * size * 4;
-	}
-	return bytes;
+	return MegaTextureTileChainBytes( IMAGE_COMPRESSION_NONE );
 }
 
 static float CubicWeight( float value ) {

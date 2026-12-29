@@ -52,20 +52,6 @@ idCVar idMegaTexture::r_megaFadeTime( "r_megaFadeTime", "250", CVAR_RENDERER | C
 idCVar idMegaTexture::r_megaStreamFromDVD( "r_megaStreamFromDVD", "0", CVAR_RENDERER | CVAR_BOOL, "retain ETQW optical-media streaming policy flag" );
 idCVar idMegaTexture::r_megaUpscale( "r_megaUpscale", "0", CVAR_RENDERER | CVAR_BOOL, "enable the optional synthetic finest level" );
 
-static int MegaTextureTileChainBytes( imageCompressionFormat_t format ) {
-	int bytes = 0;
-	for ( int size = MEGA_TEXTURE_TILE_SIZE; size >= MEGA_TEXTURE_MIN_MIP_SIZE; size >>= 1 ) {
-		if ( format == IMAGE_COMPRESSION_DXT1 ) {
-			bytes += 8 * ( ( size + 3 ) / 4 ) * ( ( size + 3 ) / 4 );
-		} else if ( format == IMAGE_COMPRESSION_DXT5 ) {
-			bytes += 16 * ( ( size + 3 ) / 4 ) * ( ( size + 3 ) / 4 );
-		} else {
-			bytes += size * size * 4;
-		}
-	}
-	return bytes;
-}
-
 static bool MegaTextureIsPowerOfTwo( int value ) {
 	return value > 0 && ( value & ( value - 1 ) ) == 0;
 }
@@ -236,19 +222,17 @@ bool idMegaTextureTile::Upload( idMegaTexture *mega ) {
 		return true;
 	}
 	const byte *data = tileData ? tileData->pic : mega->GetNullTileData();
+	const imageCompressionFormat_t format = mega->GetImageCompressionFormat();
 	int offset = 0;
 	int mip = 0;
 	for ( int size = MEGA_TEXTURE_TILE_SIZE; size >= MEGA_TEXTURE_MIN_MIP_SIZE; size >>= 1, ++mip ) {
-		if ( mega->GetImageCompressionFormat() == IMAGE_COMPRESSION_DXT1 ) {
-			const int bytes = 8 * ( ( size + 3 ) / 4 ) * ( ( size + 3 ) / 4 );
+		const int bytes = MegaTextureMipBytes( format, size );
+		if ( format == IMAGE_COMPRESSION_DXT1 ) {
 			qglCompressedTexSubImage2DARB( GL_TEXTURE_2D, mip, localX * size, localY * size,
 				size, size, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, bytes, data + offset );
-			offset += bytes;
-		} else if ( mega->GetImageCompressionFormat() == IMAGE_COMPRESSION_DXT5 ) {
-			const int bytes = 16 * ( ( size + 3 ) / 4 ) * ( ( size + 3 ) / 4 );
+		} else if ( format == IMAGE_COMPRESSION_DXT5 ) {
 			qglCompressedTexSubImage2DARB( GL_TEXTURE_2D, mip, localX * size, localY * size,
 				size, size, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, bytes, data + offset );
-			offset += bytes;
 		} else {
 			if ( vulkanBackend.IsInitialized() && level->GetImage() != NULL ) {
 				if ( !vulkanBackend.UpdateImage2D( level->GetImage(), mip,
@@ -259,8 +243,8 @@ bool idMegaTextureTile::Upload( idMegaTexture *mega ) {
 				glTexSubImage2D( GL_TEXTURE_2D, mip, localX * size, localY * size,
 					size, size, GL_RGBA, GL_UNSIGNED_BYTE, data + offset );
 			}
-			offset += size * size * 4;
 		}
+		offset += bytes;
 	}
 	dirty = false;
 	return true;
@@ -426,11 +410,12 @@ void idMegaTextureLevel::EmptyLevelImage( idImage *target ) {
 	}
 	const imageCompressionFormat_t internalFormat = megaTexture != NULL ?
 		megaTexture->GetImageCompressionFormat() : IMAGE_COMPRESSION_NONE;
-	const int minimumMipSize = internalFormat == IMAGE_COMPRESSION_NONE ? 1 : 4;
-	int numMipLevels = 1;
-	for ( int size = MEGA_TEXTURE_TILE_SIZE; size > minimumMipSize; size >>= 1 ) {
-		++numMipLevels;
-	}
+	// Match the mip chain built by idMipMap::CreateMips and uploaded by
+	// idMegaTextureTile::Upload (MEGA_TEXTURE_TILE_SIZE down to
+	// MEGA_TEXTURE_MIN_MIP_SIZE).  Allocating deeper mips for uncompressed
+	// atlases left mips 6-7 at this fallback grey forever, showing flat grey
+	// polygons on distant high-gradient terrain (#492).
+	const int numMipLevels = MegaTextureTileMipLevels();
 	target->GenerateImageEx( data, MEGA_TEXTURE_LEVEL_SIZE, MEGA_TEXTURE_LEVEL_SIZE,
 		TF_DEFAULT, false, TR_REPEAT, TD_DEFAULT, internalFormat, numMipLevels );
 	delete[] data;

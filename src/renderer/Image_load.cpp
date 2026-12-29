@@ -398,7 +398,14 @@ void idImage::SetImageFilterAndRepeat() const {
 
 	if ( target == GL_TEXTURE_2D ) {
 		glTexParameteri( target, GL_TEXTURE_BASE_LEVEL, static_cast< GLint >( minLod ) );
-		glTexParameteri( target, GL_TEXTURE_MAX_LEVEL, static_cast< GLint >( maxLod ) );
+		// Keep GL_TEXTURE_MAX_LEVEL within the uploaded mip range so partial-mip
+		// textures (such as MegaTexture moving atlases, #492) never sample
+		// unallocated levels even after later filter updates, without mutating
+		// maxLod across idImage reuse.
+		const GLint maxLevel = numMipLevels > 0
+			? Min( static_cast< GLint >( maxLod ), numMipLevels - 1 )
+			: static_cast< GLint >( maxLod );
+		glTexParameteri( target, GL_TEXTURE_MAX_LEVEL, maxLevel );
 	}
 	if ( glConfig.anisotropicAvailable ) {
 		float value = anisotropy;
@@ -692,13 +699,6 @@ void idImage::GenerateImageEx(
 	Mem_Free( levelPixels );
 	if ( !R_UseVulkanBackend() ) {
 		SetImageFilterAndRepeat();
-		// GenerateImageEx is used by the MegaTexture moving atlases to allocate
-		// only the mip range updated by a 128x128 streamed tile.  Retail clamps the
-		// texture immediately after SetImageFilterAndRepeat so OpenGL does not
-		// consider the deliberately partial mip chain incomplete.
-		if ( requestedMipLevels >= 0 ) {
-			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, Max( requestedMipLevels - 1, 0 ) );
-		}
 	}
 }
 

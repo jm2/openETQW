@@ -396,6 +396,14 @@ instead.
 - **Mipmaps on Vulkan:** levels above 0 of images with a mipmap state (for example the
   detail texture's fade to grey) are uploaded from the CPU mips (`GenerateImageEx`, #241),
   not blitted on the GPU.
+- **Moving-atlas mip count (#492):** each 16×16-tile moving atlas allocates the exact
+  6-level mip chain (`MEGA_TEXTURE_TILE_SIZE` 128 down to `MEGA_TEXTURE_MIN_MIP_SIZE` 4,
+  `MegaTextureTileMipLevels()` in `src/renderer/megatexture/MegaTextureMips.h`) that
+  `idMipMap::CreateMips` generates and `idMegaTextureTile::Upload` populates, for both
+  compressed DXT and uncompressed RGBA formats. On Vulkan, `UploadImage2D` sets
+  `sampler.maxLod` to `mipLevels - 1`; on OpenGL, `idImage::SetImageFilterAndRepeat`
+  clamps `GL_TEXTURE_MAX_LEVEL` to `numMipLevels - 1`, so neither backend samples
+  unuploaded grey fallback mips on distant high-gradient terrain.
 
 ## 5. Stuff: grass and rubbish (`Model_Stuff.cpp`)
 

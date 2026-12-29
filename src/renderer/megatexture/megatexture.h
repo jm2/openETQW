@@ -25,6 +25,8 @@ GNU General Public License for more details.
 
 #include <mutex>
 
+#include "MegaTextureMips.h"
+
 class idFile;
 class idImage;
 class idRenderWorldLocal;
@@ -34,11 +36,7 @@ class idMegaTextureTile;
 class idMegaTextureTileLoader;
 class idMegaTextureTileDecompressor;
 
-static const int MEGA_TEXTURE_TILE_SIZE = 128;
-static const int MEGA_TEXTURE_TILES_PER_LEVEL = 16;
-static const int MEGA_TEXTURE_LEVEL_SIZE = MEGA_TEXTURE_TILE_SIZE * MEGA_TEXTURE_TILES_PER_LEVEL;
 static const int MEGA_TEXTURE_TILE_CACHE_SIZE = 288;
-static const int MEGA_TEXTURE_MIN_MIP_SIZE = 4;
 static const int MEGA_TEXTURE_FILE_MAGIC = 1095189837; // little-endian "MEGA"
 static const int MEGA_TEXTURE_VERSION = 9;
 
@@ -47,12 +45,6 @@ enum megaCompressionFormat_t {
 	MEGA_COMPRESSION_RGB = 1,
 	MEGA_COMPRESSION_RGBA = 2,
 	MEGA_COMPRESSION_LUM = 3
-};
-
-enum imageCompressionFormat_t {
-	IMAGE_COMPRESSION_NONE = 0x8058, // GL_RGBA8
-	IMAGE_COMPRESSION_DXT1 = 0x83F0,
-	IMAGE_COMPRESSION_DXT5 = 0x83F3
 };
 
 struct tileData_t {

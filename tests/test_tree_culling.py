@@ -17,9 +17,14 @@ captures r_useCulling 2 (the default), 0 (nothing is left out) and 2 again:
      green pixels stay smoothly shaded (top-10% luma <= 86, std <= 18, mean luma in
      [45, 72]; before #493, N.L per-card shading plus double-drawn back sides pushed p90
      to ~100 and std to ~22)
+  C4 in the same view, the distant valley terrain through the gap between hills is
+     textured rather than flat pale grey (#492; before the fix, unuploaded mips 6-7 of
+     uncompressed MegaTexture atlases filled ~58% of the gap box with neutral pale grey
+     at luma ~175-180, vs 0% and p90 ~134-137 in retail 1.5)
 The screenshots show retail content and are deleted with the test's temporary directory.
 
 Usage: test_tree_culling.py [--client-binary PATH] [--port N] [--log-dir DIR]
+                            [--render-api vulkan|opengl]
 Exit status: 0 pass, 1 fail, 77 skip (no client binary or retail data).
 """
 
@@ -53,6 +58,15 @@ FOLIAGE_MIN_MEAN_LUMA = 45.0
 FOLIAGE_MAX_MEAN_LUMA = 72.0
 FOLIAGE_MAX_P90_LUMA = 86.0
 FOLIAGE_MAX_STD_LUMA = 18.0
+
+# #492: distant valley terrain in the gap between hills in FOLIAGE_VIEW
+DISTANT_TERRAIN_BOX = (285 / 640.0, 36 / 480.0, 335 / 640.0, 62 / 480.0)
+FLAT_GREY_LUMA = 160.0
+FLAT_GREY_MAX_CHROMA = 14
+MAX_FLAT_GREY_SHARE = 0.05
+DISTANT_TERRAIN_MIN_MEAN_LUMA = 40.0
+DISTANT_TERRAIN_MAX_MEAN_LUMA = 130.0
+DISTANT_TERRAIN_MAX_P90_LUMA = 155.0
 
 
 class DevmapClient(VulkanClient):
@@ -102,11 +116,37 @@ def foliage_luma_stats(path: Path) -> tuple[float, float, float, float]:
     return n / box_area, mean, p90, var ** 0.5
 
 
+def distant_terrain_stats(path: Path) -> tuple[float, float, float]:
+    """Flat pale-grey share, mean luma and 90th-percentile luma in DISTANT_TERRAIN_BOX."""
+    width, height, px = read_tga(path)
+    x0 = int(round(DISTANT_TERRAIN_BOX[0] * width))
+    y0 = int(round(DISTANT_TERRAIN_BOX[1] * height))
+    x1 = int(round(DISTANT_TERRAIN_BOX[2] * width))
+    y1 = int(round(DISTANT_TERRAIN_BOX[3] * height))
+    lumas: list[float] = []
+    flat_grey = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            r, g, b = px(x, y)[:3]
+            luma = 0.299 * r + 0.587 * g + 0.114 * b
+            lumas.append(luma)
+            if luma >= FLAT_GREY_LUMA and max(r, g, b) - min(r, g, b) <= FLAT_GREY_MAX_CHROMA:
+                flat_grey += 1
+    if not lumas:
+        return 1.0, 255.0, 255.0
+    lumas.sort()
+    n = len(lumas)
+    mean = sum(lumas) / n
+    p90 = lumas[min(n - 1, int(0.9 * (n - 1)))]
+    return flat_grey / n, mean, p90
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--client-binary")
     ap.add_argument("--port", type=int, default=29951)
     ap.add_argument("--log-dir")
+    ap.add_argument("--render-api", choices=("vulkan", "opengl"), default="vulkan")
     args = ap.parse_args()
     try:
         client = find_client(args.client_binary)
@@ -118,7 +158,7 @@ def main() -> int:
     log = None
     if args.log_dir:
         Path(args.log_dir).mkdir(parents=True, exist_ok=True)
-        log = Path(args.log_dir) / "tree-culling.log"
+        log = Path(args.log_dir) / f"tree-culling-{args.render_api}.log"
 
     failures: list[str] = []
 
@@ -128,9 +168,10 @@ def main() -> int:
             failures.append(what)
 
     gfx = DevmapClient(client, data, args.port, map_name="valley", log_path=log,
-                       cvars={"si_rules": "sdGameRulesObjective", "r_vkValidation": "0", "r_rayTracing": "0",
+                       cvars={"si_rules": "sdGameRulesObjective", "r_renderAPI": args.render_api,
+                              "r_vkValidation": "0", "r_rayTracing": "0",
                               "r_mode": "3", "r_aspectRatio": "0", "com_gpuSpec": "3"})
-    gfx.name = "VulkanClient"
+    gfx.name = "VulkanClient" if args.render_api == "vulkan" else "OpenGLClient"
     with h.PrivateTempDir(prefix="openetqw-tree-culling-") as tmp:
         try:
             gfx.start()
@@ -179,6 +220,14 @@ def main() -> int:
                    f"C3 foliage: top-10% luma not overbright ({p90_luma:.1f}; need <= {FOLIAGE_MAX_P90_LUMA:.0f})")
             expect(std_luma <= FOLIAGE_MAX_STD_LUMA,
                    f"C3 foliage: crown smoothly shaded (std {std_luma:.1f}; need <= {FOLIAGE_MAX_STD_LUMA:.0f})")
+            # C4 (#492): distant valley terrain stays textured (no unuploaded-mip flat grey patches)
+            grey_share, gap_mean, gap_p90 = distant_terrain_stats(foliage_shot)
+            expect(grey_share <= MAX_FLAT_GREY_SHARE,
+                   f"C4 distant terrain: no flat pale-grey patches ({grey_share:.1%}; need <= {MAX_FLAT_GREY_SHARE:.0%})")
+            expect(DISTANT_TERRAIN_MIN_MEAN_LUMA <= gap_mean <= DISTANT_TERRAIN_MAX_MEAN_LUMA,
+                   f"C4 distant terrain: mean luma textured ({gap_mean:.1f}; need [{DISTANT_TERRAIN_MIN_MEAN_LUMA:.0f}, {DISTANT_TERRAIN_MAX_MEAN_LUMA:.0f}])")
+            expect(gap_p90 <= DISTANT_TERRAIN_MAX_P90_LUMA,
+                   f"C4 distant terrain: top-10% luma textured ({gap_p90:.1f}; need <= {DISTANT_TERRAIN_MAX_P90_LUMA:.0f})")
         except Failed as e:
             expect(False, str(e))
         finally:
