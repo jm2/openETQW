@@ -404,6 +404,16 @@ image_match_test = executable(
 )
 test('image-match', image_match_test, suite: 'unit', timeout: 30)
 
+# MegaTexture moving-atlas mip count and byte sizes match the streamed 128..4
+# tile mip chain for both RGBA and DXT formats (#492)
+megatexture_mips_test = executable(
+  'openetqw-megatexture-mips-test',
+  files('MegaTextureMipsTest.cpp'),
+  include_directories: [include_directories('../src/renderer/megatexture')],
+  install: false,
+)
+test('megatexture-mips', megatexture_mips_test, suite: 'unit', timeout: 30)
+
 # The r_mode table's modes the display lists are marked available, so the game's
 # fullscreen mode list is not empty (#383)
 video_mode_availability_test = executable(

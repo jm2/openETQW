@@ -41,16 +41,6 @@ idCVar idMegaTextureTileDecompressor::r_megaTilesPerSecond( "r_megaTilesPerSecon
 idCVar idMegaTextureTileDecompressor::r_megaShowGrid( "r_megaShowGrid", "0", CVAR_RENDERER | CVAR_BOOL, "replace decoded MegaTexture tiles with a diagnostic grid" );
 idCVar idMegaTextureTileDecompressor::r_megaShowTileSize( "r_megaShowTileSize", "0", CVAR_RENDERER | CVAR_BOOL, "color MegaTexture tiles by compressed byte size" );
 
-static int RuntimeTileBytes( imageCompressionFormat_t format ) {
-	int bytes = 0;
-	for ( int size = 128; size >= 4; size >>= 1 ) {
-		if ( format == IMAGE_COMPRESSION_DXT1 ) bytes += 8 * ( ( size + 3 ) / 4 ) * ( ( size + 3 ) / 4 );
-		else if ( format == IMAGE_COMPRESSION_DXT5 ) bytes += 16 * ( ( size + 3 ) / 4 ) * ( ( size + 3 ) / 4 );
-		else bytes += size * size * 4;
-	}
-	return bytes;
-}
-
 idMegaTextureTileDecompressor::idMegaTextureTileDecompressor() :
 	thread( NULL ), dctDecoder( NULL ), dxtEncoder( NULL ), activeMegaTexture( NULL ), workerMegaTexture( NULL ),
 	lastProcessedTime( 0 ), numTilesThisMsec( 0 ), numProcessedTiles( 0 ), terminate( false ), forceUpdate( false ) {
@@ -273,14 +263,14 @@ void idMegaTextureTileDecompressor::DeRecompressTile( idMegaTextureLevel *level,
 
 void idMegaTextureTileDecompressor::RecompressTile( imageCompressionFormat_t format, byte *source, byte *tileData ) {
 	if ( !source || !tileData ) return;
-	idMipMap::CreateMips( source, 6 );
+	idMipMap::CreateMips( source, MegaTextureTileMipLevels() );
 	if ( format == IMAGE_COMPRESSION_NONE ) {
-		if ( source != tileData ) memcpy( tileData, source, RuntimeTileBytes( format ) );
+		if ( source != tileData ) memcpy( tileData, source, MegaTextureTileChainBytes( format ) );
 		return;
 	}
 	byte *in = source;
 	byte *out = tileData;
-	for ( int size = 128; size >= 4; size >>= 1 ) {
+	for ( int size = MEGA_TEXTURE_TILE_SIZE; size >= MEGA_TEXTURE_MIN_MIP_SIZE; size >>= 1 ) {
 		int bytes = 0;
 		if ( format == IMAGE_COMPRESSION_DXT1 ) dxtEncoder->CompressImageDXT1Fast_Generic( in, out, size, size, bytes );
 		else dxtEncoder->CompressImageDXT5Fast_Generic( in, out, size, size, bytes );
@@ -344,7 +334,7 @@ unsigned int idMegaTextureTileDecompressor::Run( void *parameter ) {
 			// expensive portion. They must not hold the per-frame renderer lock.
 			if ( decodeTile ) {
 				if ( r_megaShowGrid.GetBool() ) {
-					memcpy( decoded->pic, mega->GetGridTileData(), RuntimeTileBytes( mega->GetImageCompressionFormat() ) );
+					memcpy( decoded->pic, mega->GetGridTileData(), MegaTextureTileChainBytes( mega->GetImageCompressionFormat() ) );
 				} else if ( r_megaShowTileSize.GetBool() ) {
 					byte *scratch = mega->GetTileRecompressionScratch();
 					const byte color[4] = {
