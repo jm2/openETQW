@@ -942,6 +942,7 @@ struct sdVulkanBackendState {
 	PFN_vkCmdSetScissor				CmdSetScissor;
 	PFN_vkCmdClearAttachments		CmdClearAttachments;
 	PFN_vkCmdSetDepthBias			CmdSetDepthBias;
+	PFN_vkCmdSetCullMode			CmdSetCullMode;
 	PFN_vkCmdBindPipeline				CmdBindPipeline;
 	PFN_vkCmdBindDescriptorSets		CmdBindDescriptorSets;
 	PFN_vkCmdPushConstants				CmdPushConstants;
@@ -1221,6 +1222,8 @@ struct sdVulkanBackendState {
 		CLEAR_VK_FUNCTION( CmdSetViewport );
 		CLEAR_VK_FUNCTION( CmdSetScissor );
 		CLEAR_VK_FUNCTION( CmdClearAttachments );
+		CLEAR_VK_FUNCTION( CmdSetDepthBias );
+		CLEAR_VK_FUNCTION( CmdSetCullMode );
 		CLEAR_VK_FUNCTION( CmdBindPipeline );
 		CLEAR_VK_FUNCTION( CmdBindDescriptorSets );
 		CLEAR_VK_FUNCTION( CmdPushConstants );
@@ -1288,7 +1291,7 @@ bool VulkanStageUsesVertexColor( const materialStage_t* stage ) {
 		return false;
 	}
 	return stage->vertexColor == SVC_MODULATE || ( stage->renderProgram != NULL &&
-		( idStr::Icmpn( stage->renderProgram->GetName(), "interaction/foliage", 19 ) == 0 ||
+		( VulkanProgramIsFoliageInteraction( stage->renderProgram->GetName() ) ||
 		  idStr::Icmpn( stage->renderProgram->GetName(), "stuff/grass", 11 ) == 0 ) );
 }
 
@@ -1520,6 +1523,7 @@ bool LoadDeviceFunctions( sdVulkanBackendState& state ) {
 	LOAD_DEVICE_FUNCTION( CmdSetScissor );
 	LOAD_DEVICE_FUNCTION( CmdClearAttachments );
 	LOAD_DEVICE_FUNCTION( CmdSetDepthBias );
+	LOAD_DEVICE_FUNCTION( CmdSetCullMode );
 	LOAD_DEVICE_FUNCTION( CmdBindPipeline );
 	LOAD_DEVICE_FUNCTION( CmdBindDescriptorSets );
 	LOAD_DEVICE_FUNCTION( CmdPushConstants );
@@ -5166,12 +5170,13 @@ bool CreateInteractionPipeline( sdVulkanBackendState& state ) {
 	const VkDynamicState dynamicStates[] = {
 		VK_DYNAMIC_STATE_VIEWPORT,
 		VK_DYNAMIC_STATE_SCISSOR,
-		VK_DYNAMIC_STATE_DEPTH_BIAS
+		VK_DYNAMIC_STATE_DEPTH_BIAS,
+		VK_DYNAMIC_STATE_CULL_MODE
 	};
 	VkPipelineDynamicStateCreateInfo dynamicState;
 	memset( &dynamicState, 0, sizeof( dynamicState ) );
 	dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-	dynamicState.dynamicStateCount = 3;
+	dynamicState.dynamicStateCount = 4;
 	dynamicState.pDynamicStates = dynamicStates;
 
 	const VkFormat depthFormat = state.depthStencilFormat != VK_FORMAT_UNDEFINED ?
@@ -11682,6 +11687,8 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	pushConstants[ 29 ] = surface->material->TestMaterialFlag( MF_LOWRANGEUVCOMPRESS ) ?
 		ST_TO_FLOAT_LOWRANGE : ST_TO_FLOAT;
 	EncodeModelRotation( surface->space->modelMatrix, pushConstants[ 23 ], pushConstants[ 27 ] );
+	const int surfaceCullType = stage != NULL && stage->cullType != CT_INVALID ?
+		stage->cullType : surface->material->GetCullType();
 	bool notLitTerrain = false;
 	bool notLitShadowSplit = false;
 	idVec3 notLitShadowColor( 1.0f, 1.0f, 1.0f );
@@ -11703,13 +11710,14 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 			// retail scales the specular by the stage's $specularColor (draw_new.cpp
 			// multiplies it by the light colour; one factor here, its mean), and its
 			// foliage programs have none
+			const bool foliageStage = stage != NULL && stage->renderProgram != NULL &&
+				VulkanProgramIsFoliageInteraction( stage->renderProgram->GetName() );
 			float specularFactor = 1.0f;
 			if ( view->renderWorld != NULL && !view->renderWorld->HasMap() ) {
 				// a GUI's world (the limbo and menu models) draws no interaction
 				// specular, as OpenGL since #251 (compat-ledger row 079)
 				specularFactor = 0.0f;
-			} else if ( stage != NULL && stage->renderProgram != NULL &&
-				idStr::Icmpn( stage->renderProgram->GetName(), "interaction/foliage", 19 ) == 0 ) {
+			} else if ( foliageStage ) {
 				specularFactor = 0.0f;
 			} else if ( stage != NULL && surface->materialRegisters != NULL ) {
 				for ( int vectorIndex = 0; vectorIndex < stage->numVectors; ++vectorIndex ) {
@@ -11828,20 +11836,49 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		pushConstants[ 36 ] = fog != NULL ? fog[ 0 ] : lightColor.x;
 		pushConstants[ 37 ] = fog != NULL ? fog[ 1 ] : lightColor.y;
 		pushConstants[ 38 ] = fog != NULL ? fog[ 2 ] : lightColor.z;
-		// w: 1 for the sun, + 2 for a two-sided material (lit from either side;
-		// idMaterial::ParseMaterial turns twoSided interaction materials into
-		// CT_FRONT_SIDED with shouldCreateBackSides, #546), + 4 for notlit_lit
-		// terrain; fog: fogDepths.w
-		const bool twoSidedMaterial = surface->material->GetCullType() == CT_TWO_SIDED ||
-			surface->material->ShouldCreateBackSides();
-		pushConstants[ 39 ] = fog != NULL ? fog[ 4 ] : ( directional ? 1.0f : 0.0f ) +
-			( twoSidedMaterial ? 2.0f : 0.0f ) +
-			( notLitTerrain ? 4.0f : 0.0f );
+		// w: 1 for the sun, + 2 for an unculled two-sided material (shouldCreateBackSides
+		// materials are CT_FRONT_SIDED and cull back faces via CmdSetCullMode as OpenGL's
+		// GL_Cull, using their pre-built back-side triangles), + 4 for notlit_lit terrain,
+		// + 8 for interaction/foliage* (no N.L diffuse attenuation, #493); fog: fogDepths.w
+		const bool twoSidedMaterial = surfaceCullType == CT_TWO_SIDED;
+		const bool foliageInteraction = stage != NULL && stage->renderProgram != NULL &&
+			VulkanProgramIsFoliageInteraction( stage->renderProgram->GetName() );
+		pushConstants[ 39 ] = fog != NULL ? fog[ 4 ] :
+			VulkanInteractionLightFlags( directional, twoSidedMaterial, notLitTerrain, foliageInteraction );
 		if ( ambient != NULL ) {
-			// ambient_cube.frag's flatAmbient: the amblit colour, and 1 to use it
-			pushConstants[ 36 ] = ambient[ 4 ];
-			pushConstants[ 37 ] = ambient[ 5 ];
-			pushConstants[ 38 ] = ambient[ 6 ];
+			// ambient_cube.frag's flatAmbient: the amblit colour, and 1 to use it.
+			// On high-spec foliage (com_gpuSpec >= machineSpec), retail's amblit
+			// shader (foliage_fragment.inc) omits $ambientAvgColor while its fallback
+			// (foliage_fragment_fallback.inc) keeps it (#493); walk the fallback and
+			// amblit alternate chain as RB_ARB2_SelectProgram does, covering both mode 0
+			// (ambient scale) and mode 1 (self-illum restore) while leaving mode 2
+			// (the shadow multiply) alone.
+			const int effectiveGpuSpec = Max( com_gpuSpec.GetInteger(),
+				static_cast< int >( surface->space->minGpuSpec ) );
+			bool dropFoliageAmblit = false;
+			if ( !terrainScale && ambient[ 2 ] < 1.5f && ambient[ 7 ] > 0.5f &&
+				foliageInteraction && !r_skipAtmosInteractions.GetBool() ) {
+				const sdDeclRenderProgram* resolved = stage->renderProgram;
+				for ( int step = 0; step < 20 && resolved != NULL; ++step ) {
+					const sdDeclRenderProgram* next = NULL;
+					if ( resolved->GetFallbackProgram() != NULL &&
+						effectiveGpuSpec < resolved->GetMachineSpec() ) {
+						next = resolved->GetFallbackProgram();
+					} else if ( resolved->GetAmbientLitProgram() != NULL ) {
+						next = resolved->GetAmbientLitProgram();
+					}
+					if ( next == NULL || next == resolved ) {
+						break;
+					}
+					resolved = next;
+				}
+				dropFoliageAmblit = resolved != NULL &&
+					VulkanFoliageAmblitDropsAmbient( resolved->GetName(), effectiveGpuSpec,
+						resolved->GetMachineSpec(), resolved->GetFallbackProgram() != NULL );
+			}
+			pushConstants[ 36 ] = dropFoliageAmblit ? 0.0f : ambient[ 4 ];
+			pushConstants[ 37 ] = dropFoliageAmblit ? 0.0f : ambient[ 5 ];
+			pushConstants[ 38 ] = dropFoliageAmblit ? 0.0f : ambient[ 6 ];
 			pushConstants[ 39 ] = ambient[ 7 ];
 		}
 		if ( terrainScale ) {
@@ -11858,6 +11895,18 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 	state.CmdSetScissor( frame.commandBuffer, 0, 1, &vkScissor );
 	state.CmdSetDepthBias( frame.commandBuffer, 0.0f, 0.0f, 0.0f );
 	state.CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
+	// Pipelines created by CreateInteractionPipeline declare VK_DYNAMIC_STATE_CULL_MODE;
+	// skip the two static-cull world fallback pipelines used on <160-byte devices.
+	if ( pipeline != state.worldMaterialAddPipeline && pipeline != state.worldAddPipeline ) {
+		static_assert( VK_CULL_MODE_NONE == 0u && VK_CULL_MODE_FRONT_BIT == 1u &&
+			VK_CULL_MODE_BACK_BIT == 2u, "VulkanInteractionCullMode bit values must match VkCullModeFlagBits" );
+		// Match OpenGL's GL_Cull( stage->cullType ): twoSided interaction materials
+		// become CT_FRONT_SIDED with pre-built back-side triangles (shouldCreateBackSides),
+		// so drawing with VK_CULL_MODE_NONE ran the additive interaction pass on both
+		// the front and back copies at equal depth, doubling foliage lighting (#493).
+		state.CmdSetCullMode( frame.commandBuffer,
+			static_cast< VkCullModeFlags >( VulkanInteractionCullMode( surfaceCullType, view->isMirror ) ) );
+	}
 	const VkPipelineLayout pipelineLayout = ambient != NULL && !terrainScale ? state.frontEndPipelineLayout :
 		state.guiPipelineLayout;
 	state.CmdBindDescriptorSets( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,

@@ -227,8 +227,18 @@ A new stencil user must pick its baseline and say where it clears.
     MegaTexture terrain (scene albedo);
   - `parameters.x` turns the vertex colour on;
   - `parameters.z` is the alpha reference, or the ambient already applied for notlit;
-  - `lightColorDirectional.w` = 1 for the sun, + 2 for a two-sided material, + 4 for
-    notlit terrain;
+  - `lightColorDirectional.w` = 1 for the sun, + 2 for an unculled two-sided material,
+    + 4 for notlit terrain, + 8 for `interaction/foliage*` (no `N·L` or bump-map diffuse
+    attenuation, matching retail's `foliage_fragment.inc` / `foliage_fragment_fallback.inc`,
+    #493). Under the sun (`r_megaDrawMethod != 0`, `r_skipAtmosInteractions 0`), high-spec
+    foliage (`Max(com_gpuSpec, space->minGpuSpec) >=` the program's `machineSpec`, walking
+    its fallback/amblit chain) also drops the flat `minSpecAmbientColor` scale in the
+    ambient pass (modes 0 and 1, leaving mode 2 shadow multiply intact), matching
+    `foliage_fragment.inc`; lower specs keep it, matching `foliage_fragment_fallback.inc`.
+  - `CreateInteractionPipeline` uses dynamic face culling (`VK_DYNAMIC_STATE_CULL_MODE`),
+    set per draw from the stage's `cullType` and `view->isMirror` (`VulkanInteractionCullMode`)
+    to match OpenGL's `GL_Cull`, so `twoSided` interaction materials with pre-built back
+    sides (`shouldCreateBackSides`, `CT_FRONT_SIDED`) are not lit twice additively (#493).
   - 40–55 are the bump and specular maps' texture matrices, as `textureMatrixS` and `T` are
     the diffuse map's (#510; `VulkanInteractionTextureMatrices`). With them the lit
     interaction needs 224 bytes of push constants, and Vulkan promises only 128, so
