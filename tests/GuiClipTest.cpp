@@ -2,12 +2,14 @@
 /*
 ===========================================================================
 openETQW Asset-Free Test Harness: GuiClipTest.cpp
-GuiClipWindingToBounds (src/renderer/GuiClip.h), which cuts a GUI draw to a
-window's clip rectangle or to its mask's range: a quad inside is kept whole, a
-quad outside is dropped, and a quad that overhangs any combination of sides is
-cut to exactly the overlap, with its texture coordinates interpolated.
-idWinding2D::ClipByBounds, used before, kept nothing that was inside a clip
-rectangle and made a triangle of a quad overhanging two opposite sides.
+GuiClipWindingToBounds and GuiTextClipBounds (src/renderer/GuiClip.h).
+GuiClipWindingToBounds cuts a GUI draw to a window's clip rectangle or to its
+mask's range: a quad inside is kept whole, a quad outside is dropped, and a
+quad that overhangs any combination of sides is cut to exactly the overlap,
+with its texture coordinates interpolated.  idWinding2D::ClipByBounds, used
+before, kept nothing that was inside a clip rectangle and made a triangle of a
+quad overhanging two opposite sides.  GuiTextClipBounds resolves DrawText's
+clipping from the active PushClipRect stack alone (#484).
 ===========================================================================
 */
 
@@ -16,6 +18,7 @@ rectangle and made a triangle of a quad overhanging two opposite sides.
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 // Globals idLib refers to; nothing here calls through them
 idCommon * common = NULL;
@@ -145,10 +148,97 @@ int main() {
 		Expect( !GuiClipWindingToBounds( w, sdBounds2D( 0, 0, 50, 50 ) ), "two points: dropped" );
 	}
 
+	// DrawText clip stack resolution (#484): clips only to active PushClipRect
+	// entries, never to the text's layout rectangle
+	{
+		const unsigned int NO_CLIP = 1u << 6;	// DTF_NOCLIPPING
+		sdBounds2D out( 1.0f, 2.0f, 3.0f, 4.0f );
+
+		// empty clip stack without DTF_NOCLIPPING: unclipped (HUD spare ammo "80" in a 4-unit rect)
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, NULL, 0, out ) == GUI_TEXT_UNCLIPPED &&
+			Near( out.GetMins().x, 0.0f ) && Near( out.GetMins().y, 0.0f ) &&
+			Near( out.GetMaxs().x, 0.0f ) && Near( out.GetMaxs().y, 0.0f ),
+			"empty clip stack leaves DrawText unclipped and zeroes outClip" );
+
+		// single active clip rect
+		const sdBounds2D stack1[ 1 ] = { sdBounds2D( 10.0f, 20.0f, 100.0f, 50.0f ) };
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, stack1, 1, out ) == GUI_TEXT_CLIPPED &&
+			Near( out.GetMins().x, 10.0f ) && Near( out.GetMins().y, 20.0f ) &&
+			Near( out.GetMaxs().x, 110.0f ) && Near( out.GetMaxs().y, 70.0f ),
+			"single clip rect clips DrawText to that rect" );
+
+		// non-NULL pointer with count 0 or -1 (idList::Begin() after SetNum(0, false))
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, stack1, 0, out ) == GUI_TEXT_UNCLIPPED &&
+			Near( out.GetMaxs().x, 0.0f ),
+			"non-NULL clipRects with count 0 leaves DrawText unclipped" );
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, stack1, -1, out ) == GUI_TEXT_UNCLIPPED,
+			"non-NULL clipRects with negative count leaves DrawText unclipped" );
+
+		// single zero-width or inverted clip rect (e.g. sdUIProgress at 0%)
+		const sdBounds2D zeroWidth[ 1 ] = { sdBounds2D( 10.0f, 20.0f, 0.0f, 50.0f ) };
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, zeroWidth, 1, out ) == GUI_TEXT_CULLED &&
+			Near( out.GetMins().x, 0.0f ) && Near( out.GetMaxs().x, 0.0f ),
+			"single zero-width clip rect culls DrawText and zeroes outClip" );
+		sdBounds2D inverted;
+		inverted.GetMins().Set( 50.0f, 20.0f );
+		inverted.GetMaxs().Set( 10.0f, 70.0f );
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, &inverted, 1, out ) == GUI_TEXT_CULLED,
+			"single inverted clip rect culls DrawText" );
+
+		// NaN bound in clip rect is culled rather than passing as clipped
+		const float nan = std::numeric_limits< float >::quiet_NaN();
+		const sdBounds2D nanRect[ 1 ] = { sdBounds2D( nan, 0.0f, 50.0f, 50.0f ) };
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, nanRect, 1, out ) == GUI_TEXT_CULLED,
+			"NaN clip rect culls DrawText" );
+
+		// nested overlapping clip rects
+		const sdBounds2D stack2[ 2 ] = {
+			sdBounds2D( 10.0f, 20.0f, 100.0f, 50.0f ),
+			sdBounds2D( 40.0f, 10.0f, 120.0f, 40.0f )
+		};
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, stack2, 2, out ) == GUI_TEXT_CLIPPED &&
+			Near( out.GetMins().x, 40.0f ) && Near( out.GetMins().y, 20.0f ) &&
+			Near( out.GetMaxs().x, 110.0f ) && Near( out.GetMaxs().y, 50.0f ),
+			"nested clip rects intersect to their overlap" );
+
+		// disjoint nested clip rects: culled cleanly rather than producing inverted bounds
+		const sdBounds2D disjoint[ 2 ] = {
+			sdBounds2D( 0.0f, 0.0f, 20.0f, 20.0f ),
+			sdBounds2D( 30.0f, 0.0f, 20.0f, 20.0f )
+		};
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, disjoint, 2, out ) == GUI_TEXT_CULLED,
+			"disjoint nested clip rects cull DrawText" );
+
+		// three nested clip rects where 0 and 1 are disjoint and 2 overlaps 0: stays culled
+		const sdBounds2D disjoint3[ 3 ] = {
+			sdBounds2D( 0.0f, 0.0f, 20.0f, 20.0f ),
+			sdBounds2D( 30.0f, 0.0f, 20.0f, 20.0f ),
+			sdBounds2D( 5.0f, 5.0f, 10.0f, 10.0f )
+		};
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, disjoint3, 3, out ) == GUI_TEXT_CULLED,
+			"disjoint nested clip stack stays culled after a third overlapping rect" );
+
+		// touching-only clip rects (zero width): culled
+		const sdBounds2D touching[ 2 ] = {
+			sdBounds2D( 0.0f, 0.0f, 20.0f, 20.0f ),
+			sdBounds2D( 20.0f, 0.0f, 20.0f, 20.0f )
+		};
+		Expect( GuiTextClipBounds( true, 0x91u, NO_CLIP, touching, 2, out ) == GUI_TEXT_CULLED,
+			"zero-area clip intersection culls DrawText" );
+
+		// DTF_NOCLIPPING bypasses an active clip stack (IME popups outside edit boxes)
+		Expect( GuiTextClipBounds( true, 0x91u | NO_CLIP, NO_CLIP, stack1, 1, out ) == GUI_TEXT_UNCLIPPED,
+			"DTF_NOCLIPPING bypasses the active clip stack" );
+
+		// EnableClipping(false) bypasses an active clip stack
+		Expect( GuiTextClipBounds( false, 0x91u, NO_CLIP, stack1, 1, out ) == GUI_TEXT_UNCLIPPED,
+			"clippingEnabled=false bypasses the active clip stack" );
+	}
+
 	if ( failures ) {
 		std::printf( "FAIL: %d check(s) failed\n", failures );
 		return 1;
 	}
-	std::printf( "PASS: GUI clipping keeps exactly the overlap\n" );
+	std::printf( "PASS: GUI winding and DrawText clipping keep exactly the overlap\n" );
 	return 0;
 }

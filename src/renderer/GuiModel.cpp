@@ -458,31 +458,19 @@ void sdGuiModel::DrawTextA( const wchar_t* text, const sdBounds2D& rect, unsigne
 	command.color = currentColor;
 	command.font = currentFont;
 	command.pointSize = currentFontSize;
-	// clipped to its rectangle and the clip stack, as it is queued; the
-	// rectangle's top gives way by the face's room above its capitals and its
-	// bottom by the descent, applied once the string is laid out, because retail
-	// 1.5 draws a line's ink whole in a rectangle only as tall as the text (#193:
-	// the main menu's banner)
-	command.clipped = ( flags & DTF_NOCLIPPING ) == 0;
-	command.clip = rect;
-	command.clip.GetMins().y = -1.0e6f;
-	command.clip.GetMaxs().y = 1.0e6f;
-	command.clipTop = rect.GetMins().y;
-	command.clipBottom = rect.GetMaxs().y;
-	if ( rect.GetWidth() <= 0.0f || rect.GetHeight() <= 0.0f ) {
-		// an empty rectangle places the text and does not hide it
-		command.clip.GetMins().Set( -1.0e6f, -1.0e6f );
-		command.clip.GetMaxs().Set( 1.0e6f, 1.0e6f );
-		command.clipTop = -1.0e6f;
-		command.clipBottom = 1.0e6f;
+	command.clip.Zero();
+	// Retail 1.5 clips DrawText only to the active clip stack (PushClipRect),
+	// bypassed by DTF_NOCLIPPING — never to the text's layout rectangle `rect`.
+	// `rect` sets alignment, wrapping and truncation; the main menu's banner
+	// draws ink past `rect`'s top and bottom (#193) and the HUD's spare-ammo
+	// count ("80") draws past a 3-4 unit wide `rect` (#484).  Windows that want
+	// clipping push a clip rect (WF_CLIP_TO_RECT, UIList, UIEdit, UIEditW).
+	const guiTextClipResult_t clipResult = GuiTextClipBounds( clippingEnabled, flags,
+		DTF_NOCLIPPING, clipRects.Begin(), clipRects.Num(), command.clip );
+	if ( clipResult == GUI_TEXT_CULLED ) {
+		return;
 	}
-	if ( command.clipped && clippingEnabled ) {
-		for ( int i = 0; i < clipRects.Num(); i++ ) {
-			sdBounds2D clip;
-			command.clip.IntersectBounds( clipRects[ i ], clip );
-			command.clip = clip;
-		}
-	}
+	command.clipped = clipResult == GUI_TEXT_CLIPPED;
 	texts.Append( command );
 	writePosition += sizeof( int ) * 8;
 }
@@ -518,11 +506,10 @@ void sdGuiModel::BuildTextQuads() {
 			quad.s1 = cell.s1;
 			quad.t1 = cell.t1;
 			if ( command.clipped ) {
-				idVec2 mins = command.clip.GetMins();
-				idVec2 maxs = command.clip.GetMaxs();
-				mins.y = Max( mins.y, command.clipTop - layout.accent );
-				maxs.y = Min( maxs.y, command.clipBottom + layout.descent );
-				if ( quad.x1 <= mins.x || quad.x0 >= maxs.x || quad.y1 <= mins.y || quad.y0 >= maxs.y ) {
+				const idVec2& mins = command.clip.GetMins();
+				const idVec2& maxs = command.clip.GetMaxs();
+				if ( quad.x1 <= quad.x0 || quad.y1 <= quad.y0 ||
+					quad.x1 <= mins.x || quad.x0 >= maxs.x || quad.y1 <= mins.y || quad.y0 >= maxs.y ) {
 					continue;
 				}
 				const float ds = ( quad.s1 - quad.s0 ) / ( quad.x1 - quad.x0 );

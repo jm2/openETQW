@@ -57,9 +57,12 @@ One module, `src/renderer/GuiFont.{h,cpp}`, used by the device context and both 
   demand. Before a frame's GUI is drawn, every queued string is laid out, missing glyphs are
   rasterised and changed atlases are uploaded once, so no image changes while the frame
   records draws that use it.
-- **Clipping.** A string queued with clipping on carries the clip rectangle it was queued
-  under (unless `DTF_NOCLIPPING`); each glyph quad is cut to it with its texture
-  coordinates.
+- **Clipping.** A string queued with clipping on carries the intersection of the active
+  `PushClipRect` clip stack it was queued under (unless `DTF_NOCLIPPING` or clipping is
+  disabled); each glyph quad is cut to it with its texture coordinates. As in retail 1.5,
+  `DrawText` never clips to the layout rectangle `rect` itself (`rect` governs alignment,
+  wrapping and truncation only; #193, #484). Windows that want clipping push a clip rect
+  (`WF_CLIP_TO_RECT`, `UIList`, `UIEdit`, `UIEditW`).
 - **Renderers.** Vulkan batches the glyph quads like other GUI triangles. OpenGL draws the
   same quads textured from the same atlas, on every platform; the GDI and `wgl` code goes.
 - **Dedicated server.** Unchanged: it has no GUI and keeps its headless device context.
