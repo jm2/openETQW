@@ -251,4 +251,57 @@ inline void VulkanInteractionTextureMatrices( const materialStage_t* stage, cons
 	}
 }
 
+// Retail's interaction/foliage* family (foliage_fragment.inc and
+// foliage_fragment_fallback.inc): diffuse light is not attenuated by N.L or a
+// bump map, so leaf cards take smooth crown shading from their vertex colours
+// instead of per-card Lambertian contrast (#493).
+inline bool VulkanProgramIsFoliageInteraction( const char* programName ) {
+	return programName != NULL && idStr::Icmpn( programName, "interaction/foliage", 19 ) == 0;
+}
+
+// Bit flags packed into interaction.frag's lightColorDirectional.w:
+// 1: directional sun, 2: two-sided material, 4: megaTexture/notlit_lit terrain,
+// 8: interaction/foliage* (no N.L diffuse attenuation, #493).
+inline float VulkanInteractionLightFlags( bool directional, bool twoSided, bool notLitTerrain,
+	bool foliage ) {
+	return ( directional ? 1.0f : 0.0f ) +
+		( twoSided ? 2.0f : 0.0f ) +
+		( notLitTerrain ? 4.0f : 0.0f ) +
+		( foliage ? 8.0f : 0.0f );
+}
+
+// Under the sun with r_megaDrawMethod != 0, retail's high-spec foliage program
+// (interaction/foliage[_instance]_amblit -> foliage_fragment.inc, machineSpec 3)
+// omits $ambientAvgColor, whereas its fallback program
+// (interaction/foliage[_instance]_fallback_amblit -> foliage_fragment_fallback.inc)
+// adds $ambientAvgColor.  Match OpenGL's RB_ARB2_SelectProgram threshold so Vulkan
+// matches retail 1.5 and OpenGL at both High (com_gpuSpec >= 3) and Low/Normal
+// (com_gpuSpec < 3) presets (#493).
+inline bool VulkanFoliageAmblitDropsAmbient( const char* programName, int effectiveGpuSpec,
+	int programMachineSpec, bool hasFallback ) {
+	if ( !VulkanProgramIsFoliageInteraction( programName ) ) {
+		return false;
+	}
+	if ( idStr::FindText( programName, "_fallback", false ) >= 0 ) {
+		return false;
+	}
+	return !hasFallback || effectiveGpuSpec >= programMachineSpec;
+}
+
+// Face culling for Vulkan's interaction/ambient/fog passes, matching OpenGL's
+// GL_Cull (tr_backend.cpp): Doom 3 / ETQW front faces wind clockwise (so with
+// VK_FRONT_FACE_COUNTER_CLOCKWISE and the negative-height viewport, CT_FRONT_SIDED
+// culls VK_CULL_MODE_FRONT_BIT, as VulkanBackend.cpp's frontSidedCull).
+// Returns VkCullModeFlags values (0=NONE, 1=FRONT_BIT, 2=BACK_BIT) so the header
+// stays free of <vulkan/vulkan.h> for unit tests (#493).
+inline unsigned int VulkanInteractionCullMode( int cullType, bool isMirror ) {
+	if ( cullType == CT_TWO_SIDED || cullType == CT_INVALID ) {
+		return 0u;	// VK_CULL_MODE_NONE
+	}
+	if ( cullType == CT_BACK_SIDED ) {
+		return isMirror ? 1u : 2u;	// FRONT_BIT : BACK_BIT
+	}
+	return isMirror ? 2u : 1u;	// CT_FRONT_SIDED: BACK_BIT : FRONT_BIT
+}
+
 #endif // !__VULKAN_SURFACE_STAGE_H__

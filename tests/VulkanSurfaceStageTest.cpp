@@ -499,10 +499,61 @@ static void TestTextureMatrices() {
 	Expect( identity, "no stage: every map unmoved" );
 }
 
+// Foliage lighting flags, high-spec amblit ambient drop, and dynamic face culling (#493)
+static void TestFoliageAndCull() {
+	Expect( VulkanProgramIsFoliageInteraction( "interaction/foliage" ), "interaction/foliage is foliage" );
+	Expect( VulkanProgramIsFoliageInteraction( "interaction/foliage_instance" ), "interaction/foliage_instance is foliage" );
+	Expect( VulkanProgramIsFoliageInteraction( "Interaction/Foliage_Fallback" ), "foliage match is case-insensitive" );
+	Expect( !VulkanProgramIsFoliageInteraction( "interaction/basic" ), "interaction/basic is not foliage" );
+	Expect( !VulkanProgramIsFoliageInteraction( "ambient/basic_alphatest" ), "ambient/basic_alphatest is not foliage" );
+	Expect( !VulkanProgramIsFoliageInteraction( NULL ), "NULL program name is not foliage" );
+
+	Expect( VulkanInteractionLightFlags( false, false, false, false ) == 0.0f, "light flags: none" );
+	Expect( VulkanInteractionLightFlags( true, false, false, false ) == 1.0f, "light flags: directional" );
+	Expect( VulkanInteractionLightFlags( false, true, false, false ) == 2.0f, "light flags: twoSided" );
+	Expect( VulkanInteractionLightFlags( false, false, true, false ) == 4.0f, "light flags: notLitTerrain" );
+	Expect( VulkanInteractionLightFlags( false, false, false, true ) == 8.0f, "light flags: foliage" );
+	Expect( VulkanInteractionLightFlags( true, false, false, true ) == 9.0f, "light flags: directional + foliage" );
+	Expect( VulkanInteractionLightFlags( true, true, true, true ) == 15.0f, "light flags: all four bits distinct" );
+
+	// High-spec foliage (machineSpec 3) omits $ambientAvgColor; fallback (spec < 3) keeps it
+	Expect( VulkanFoliageAmblitDropsAmbient( "interaction/foliage", 3, 3, true ),
+		"foliage at gpuSpec 3 drops flat amblit ambient" );
+	Expect( VulkanFoliageAmblitDropsAmbient( "interaction/foliage", 4, 3, true ),
+		"foliage above machineSpec drops flat amblit ambient" );
+	Expect( VulkanFoliageAmblitDropsAmbient( "interaction/foliage_instance", 3, 3, true ),
+		"foliage_instance at gpuSpec 3 drops flat amblit ambient" );
+	Expect( VulkanFoliageAmblitDropsAmbient( "interaction/foliage_amblit", 0, 3, false ),
+		"foliage without fallback drops flat amblit ambient" );
+	Expect( !VulkanFoliageAmblitDropsAmbient( "interaction/foliage", 2, 3, true ),
+		"foliage at gpuSpec 2 uses fallback and keeps flat amblit ambient" );
+	Expect( !VulkanFoliageAmblitDropsAmbient( "interaction/foliage", 0, 3, true ),
+		"foliage at gpuSpec 0 uses fallback and keeps flat amblit ambient" );
+	Expect( !VulkanFoliageAmblitDropsAmbient( "interaction/foliage_fallback", 3, 0, false ),
+		"explicit foliage_fallback keeps flat amblit ambient" );
+	Expect( !VulkanFoliageAmblitDropsAmbient( "interaction/foliage_FALLBACK_amblit", 3, 0, false ),
+		"case-insensitive _FALLBACK keeps flat amblit ambient" );
+	Expect( !VulkanFoliageAmblitDropsAmbient( "interaction/basic", 3, 3, true ),
+		"non-foliage keeps flat amblit ambient" );
+	Expect( !VulkanFoliageAmblitDropsAmbient( NULL, 3, 3, true ),
+		"NULL program keeps flat amblit ambient" );
+
+	// Dynamic cull mode mirrors GL_Cull (CT_FRONT_SIDED -> FRONT_BIT=1, CT_BACK_SIDED -> BACK_BIT=2, CT_TWO_SIDED -> NONE=0)
+	Expect( VulkanInteractionCullMode( CT_FRONT_SIDED, false ) == 1u, "front-sided culls FRONT_BIT" );
+	Expect( VulkanInteractionCullMode( CT_FRONT_SIDED, true ) == 2u, "mirrored front-sided culls BACK_BIT" );
+	Expect( VulkanInteractionCullMode( CT_BACK_SIDED, false ) == 2u, "back-sided culls BACK_BIT" );
+	Expect( VulkanInteractionCullMode( CT_BACK_SIDED, true ) == 1u, "mirrored back-sided culls FRONT_BIT" );
+	Expect( VulkanInteractionCullMode( CT_TWO_SIDED, false ) == 0u, "two-sided culls NONE" );
+	Expect( VulkanInteractionCullMode( CT_TWO_SIDED, true ) == 0u, "mirrored two-sided culls NONE" );
+	Expect( VulkanInteractionCullMode( CT_INVALID, false ) == 0u, "invalid cull type culls NONE" );
+	Expect( VulkanInteractionCullMode( CT_INVALID, true ) == 0u, "mirrored invalid cull type culls NONE" );
+}
+
 int main() {
 	TestStageChoice();
 	TestInteractionFilter();
 	TestTextureMatrices();
+	TestFoliageAndCull();
 
 	if ( failures ) {
 		std::printf( "FAIL: %d check(s) failed\n", failures );
