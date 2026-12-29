@@ -401,6 +401,20 @@ test(
   timeout: 120,
 )
 
+# VK_KHR_portability_subset was removed from Vulkan-Headers in 1.4.370; verify our
+# local ABI-exact struct compiles without VK_ENABLE_BETA_EXTENSIONS and matches the
+# Khronos layout for runtime MoltenVK / portability-subset drivers (#553)
+if build_engine
+  vulkan_portability_subset_test = executable(
+    'openetqw-vulkan-portability-subset-test',
+    files('VulkanPortabilitySubsetTest.cpp'),
+    include_directories: [include_directories('../src/renderer')],
+    dependencies: [vulkan_dep.partial_dependency(compile_args: true, includes: true)],
+    install: false,
+  )
+  test('vulkan-portability-subset', vulkan_portability_subset_test, suite: 'unit', timeout: 30)
+endif
+
 # A material naming a built-in (_white, _black, _flat ...) or a render target gets that
 # image, whatever its filter and clamp keywords; a second, defaulted _white stopped every
 # GUI fill drawing once the menu's Apply had reparsed the materials (#416)

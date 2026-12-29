@@ -27,12 +27,15 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#ifndef VK_ENABLE_BETA_EXTENSIONS
 #define VK_ENABLE_BETA_EXTENSIONS
+#endif
 #define VK_NO_PROTOTYPES
 #if defined( _WIN32 )
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
 #include <vulkan/vulkan.h>
+#include "VulkanPortabilitySubset.h"
 
 #if defined( _WIN32 )
 #include <windows.h>
@@ -1951,10 +1954,9 @@ bool CreateLogicalDevice( sdVulkanBackendState& state,
 		coreFeatures = rayTracingConfiguration.coreFeatures;
 	}
 
-	bool hasPortabilitySubset = DeviceHasExtension( state, state.physicalDevice, "VK_KHR_portability_subset" );
-	VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures;
-	memset( &portabilityFeatures, 0, sizeof( portabilityFeatures ) );
-	portabilityFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR;
+	bool hasPortabilitySubset = DeviceHasExtension( state, state.physicalDevice, kVulkanPortabilitySubsetExtensionName );
+	sdVulkanPortabilitySubsetFeaturesKHR portabilityFeatures;
+	R_InitVulkanPortabilitySubsetFeatures( portabilityFeatures );
 	if ( hasPortabilitySubset ) {
 		VkPhysicalDeviceFeatures2 features2;
 		memset( &features2, 0, sizeof( features2 ) );
@@ -1972,7 +1974,7 @@ bool CreateLogicalDevice( sdVulkanBackendState& state,
 	idList< const char* > extensions;
 	extensions.Append( VK_KHR_SWAPCHAIN_EXTENSION_NAME );
 	if ( hasPortabilitySubset ) {
-		extensions.Append( "VK_KHR_portability_subset" );
+		extensions.Append( kVulkanPortabilitySubsetExtensionName );
 	}
 	if ( rayTracingAvailable ) {
 		for ( unsigned int extensionIndex = 0;
