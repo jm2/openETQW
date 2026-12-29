@@ -152,6 +152,12 @@ def test_validator(tmp: Path) -> None:
     check(failures_of(validate, tree, "linux", "x64", client=False) == [], "--no-client accepts a tree without the client")
 
     windows = tmp / "stage-windows-arm64"
+    (windows / "libz.dll").unlink()
+    check(any("libz.dll" in f for f in failures_of(validate, windows, "windows", "arm64")), "a missing zlib DLL is rejected")
+    (windows / "z.dll").write_bytes(b"dll")
+    check(failures_of(validate, windows, "windows", "arm64") == [], "a legacy z.dll passes the Windows payload check")
+    (windows / "z.dll").unlink()
+    (windows / "libz.dll").write_bytes(b"dll")
     (windows / "SDL3.dll").unlink()
     check(any("SDL3.dll" in f for f in failures_of(validate, windows, "windows", "arm64")), "a missing SDL3.dll is rejected")
     (windows / "openETQW-client_arm64.exe").unlink()

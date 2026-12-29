@@ -51,7 +51,7 @@ MACOS_DEPLOYMENT_TARGET = "11.0"
 DRIVER_DEPLOYMENT_TARGET = "26.0"
 # Bump deliberately: tag and commit together. SDL3 matches the CI's SDL3_TAG.
 SOURCES = {
-    "SDL3": ("https://github.com/libsdl-org/SDL.git", "release-3.4.16", "fa2c02bb6e21974a89ea9824bc53c9932abe5f9c"),
+    "SDL3": ("https://github.com/libsdl-org/SDL.git", "release-3.4.22", "4efb4a0d95e8187a77f2574d197e6843e483c5bf"),
     "Vulkan-Headers": ("https://github.com/KhronosGroup/Vulkan-Headers.git", "v1.4.372", "b32b336a4e540ca06c830c48deee337b6f5bca20"),
     "Vulkan-Loader": ("https://github.com/KhronosGroup/Vulkan-Loader.git", "v1.4.372", "624db06fcf3e47160a13aa9651601dc0f147c0dd"),
     "SPIRV-Headers": ("https://github.com/KhronosGroup/SPIRV-Headers.git", "vulkan-sdk-1.4.370.0", "fb1379425b16e58dcbdda7be0f8604a7f5cdce78"),

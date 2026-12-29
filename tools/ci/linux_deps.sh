@@ -9,7 +9,7 @@
 # as shell exports otherwise.
 #
 # Usage: bash tools/ci/linux_deps.sh [SDL3_TAG [TARGET_ARCH]]
-#   SDL3_TAG      git tag of libsdl-org/SDL (default $SDL3_TAG or release-3.4.16)
+#   SDL3_TAG      git tag of libsdl-org/SDL (default $SDL3_TAG or release-3.4.22)
 #   TARGET_ARCH   native (default) or arm64: cross-compile for Linux ARM64 from an
 #                 x86_64 Ubuntu host (tools/cross/linux-arm64.ini). Enables the
 #                 arm64 multiarch archive, installs the aarch64 GCC toolchain and the
@@ -20,7 +20,7 @@
 
 set -euo pipefail
 
-sdl_tag="${1:-${SDL3_TAG:-release-3.4.16}}"
+sdl_tag="${1:-${SDL3_TAG:-release-3.4.22}}"
 target_arch="${2:-native}"
 prefix="${SDL3_PREFIX:-${RUNNER_TEMP:-/tmp}/sdl3}"
 case "${target_arch}" in

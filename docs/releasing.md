@@ -34,7 +34,7 @@ cache); the six licence texts every package carries; no symlinks or names that
 differ only in case; on Linux the ELF machine, full RELRO, `BIND_NOW`, a
 non-executable stack and a `$ORIGIN` RUNPATH on the engine; on macOS the Mach-O
 architecture and the 11.0 minimum OS of every binary; on Windows `SDL3.dll` and
-`z.dll` next to the engine.
+`libz.dll` (`z.dll` on zlib 1.3) next to the engine.
 
 Options: `--sanitize address,undefined`, `--cross-file tools/cross/linux-arm64.ini
 --arch arm64` (builds and checks, runs nothing), `--buildtype`, `--no-client`,

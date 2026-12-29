@@ -71,7 +71,7 @@ PINNED: dict[tuple[str, str], tuple[str, str, tuple[str, str, str]]] = {
         "tools/build/package_linux_appimage.py", r'\bAPPIMAGETOOL_VERSION\s*=\s*"(\d+(?:\.\d+)+)"',
         ("git", "https://github.com/AppImage/appimagetool.git", r"(\d+\.\d+\.\d+)")),
 }
-# the vcpkg ports whose DLLs tools/build/package_release.py bundles (SDL3.dll, z.dll)
+# the vcpkg ports whose DLLs tools/build/package_release.py bundles (SDL3.dll, libz.dll)
 VCPKG_PORTS = ("sdl3", "zlib")
 VCPKG_RAW = "https://raw.githubusercontent.com/microsoft/vcpkg"
 

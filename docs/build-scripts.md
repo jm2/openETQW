@@ -72,7 +72,7 @@ With no options:
    - An existing build directory is always set up with `--reconfigure`, so game headers
      are staged again; `--clean` wipes both build directories first.
 5. **The game module.** On macOS and Linux it is symlinked next to the binaries; on
-   Windows the engine build copies it, with `SDL3.dll` and `z.dll`.
+   Windows the engine build copies it, with `SDL3.dll` and `libz.dll` (`z.dll` on zlib 1.3).
 6. It prints where the client, the dedicated server and the module are.
 
 Then at most one of:
