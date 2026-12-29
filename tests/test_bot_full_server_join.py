@@ -563,7 +563,7 @@ def main(argv):
     ap.add_argument("--ded-binary")
     ap.add_argument("--slot-reuse", type=int, default=0, metavar="RUNS",
                     help="run #525's check (an addbot right after a connect that kicked a bot) RUNS times, "
-                         "each on a server of its own, instead of J1-J5")
+                         "each on a server of its own, instead of J1-J6")
     ap.add_argument("--map", default="valley")
     ap.add_argument("--port", type=int, default=29961)
     ap.add_argument("--log-dir")
