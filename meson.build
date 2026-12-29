@@ -530,7 +530,7 @@ endif
 # the engine links the SDK idLib and staged SDK headers (docs/provenance.md section 4);
 # and the notices of the third-party code compiled in. SDL3, Vulkan and zlib are
 # dependencies: a package that bundles one (the Windows install stages SDL3.dll
-# and z.dll) adds its notice.
+# and libz.dll) adds its notice.
 # tools/ci/check_install_licenses.py checks this list.
 install_data('LICENSE', install_dir: install_root / 'licenses' / 'openETQW')
 install_data(
@@ -588,10 +588,12 @@ endif
 
 if host_system == 'windows'
   win_runtime_dll_deps = [zlib_dep]
-  win_runtime_dlls = ['z.dll']
+  # zlib 1.4 renamed the MSVC DLL from z.dll to libz.dll; try libz.dll first
+  # and keep z.dll so older local vcpkg installs still stage their runtime DLL.
+  win_runtime_dll_groups = [['libz.dll', 'z.dll']]
   if build_engine
     win_runtime_dll_deps += [sdl3_dep]
-    win_runtime_dlls += ['SDL3.dll']
+    win_runtime_dll_groups += [['SDL3.dll']]
   endif
   # The DLLs sit in <prefix>/bin.  A pkg-config dependency names its libdir; one
   # found through CMake (no PKG_CONFIG set) does not, so the configured prefixes
@@ -609,17 +611,19 @@ if host_system == 'windows'
   foreach pc_dir : get_option('pkg_config_path')
     runtime_dll_dirs += [fs_mod.parent(fs_mod.parent(pc_dir)) / 'bin']
   endforeach
-  foreach dll : win_runtime_dlls
+  foreach candidates : win_runtime_dll_groups
     found_dll = false
-    foreach dir : runtime_dll_dirs
-      if not found_dll and fs_mod.is_file(dir / dll)
-        fs_mod.copyfile(dir / dll, dll)
-        install_data(dir / dll, install_dir: install_root)
-        found_dll = true
-      endif
+    foreach dll : candidates
+      foreach dir : runtime_dll_dirs
+        if not found_dll and fs_mod.is_file(dir / dll)
+          fs_mod.copyfile(dir / dll, dll)
+          install_data(dir / dll, install_dir: install_root)
+          found_dll = true
+        endif
+      endforeach
     endforeach
     if not found_dll
-      warning(dll + ' was not found next to its dependency; copy it next to the binaries, ' +
+      warning(' or '.join(candidates) + ' was not found next to its dependency; copy it next to the binaries, ' +
         'or set PKG_CONFIG / -Dcmake_prefix_path to the prefix that holds it')
     endif
   endforeach

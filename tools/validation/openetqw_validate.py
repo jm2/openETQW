@@ -58,7 +58,8 @@ PROFILES = {
     "pr": {"buildtype": "debugoptimized", "fail_on_dirty": True},
 }
 
-WINDOWS_RUNTIME_DLLS = ["SDL3.dll", "z.dll"]
+WINDOWS_ZLIB_DLLS = ("libz.dll", "z.dll")
+WINDOWS_RUNTIME_DLLS = ["SDL3.dll", WINDOWS_ZLIB_DLLS[0]]
 MACOS_MIN_OS = "11.0"
 
 
@@ -252,11 +253,10 @@ def check_windows_binary(path: Path, arch: str, failures: list[str]) -> None:
 
 
 def check_windows_payload(install: Path, client_expected: bool, failures: list[str]) -> None:
-    for dll in WINDOWS_RUNTIME_DLLS:
-        if dll == "SDL3.dll" and not client_expected:
-            continue
-        if not (install / dll).is_file():
-            failures.append(f"missing runtime DLL {dll} next to the binaries")
+    if client_expected and not (install / "SDL3.dll").is_file():
+        failures.append("missing runtime DLL SDL3.dll next to the binaries")
+    if not any((install / dll).is_file() for dll in WINDOWS_ZLIB_DLLS):
+        failures.append(f"missing runtime DLL {' or '.join(WINDOWS_ZLIB_DLLS)} next to the binaries")
 
 
 def validate_payload(install: Path, arch: str, system: str, client_expected: bool) -> None:

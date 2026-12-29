@@ -171,7 +171,7 @@ runs:
         $packages = @("sdl3[vulkan]", "vulkan-headers", "vulkan-loader", "zlib", "pkgconf")
         if ($env:RELEASE_TOOLS -eq "true") { $packages += "glslang[tools]" }
         & (Join-Path $root "vcpkg.exe") install --triplet $env:VCPKG_TRIPLET --clean-after-build @packages
-        # what the packages bundle from vcpkg (SDL3.dll, z.dll), in the job summary
+        # what the packages bundle from vcpkg (SDL3.dll, libz.dll), in the job summary
         $bundled = & (Join-Path $root "vcpkg.exe") list | Where-Object { $_ -match '^(sdl3|zlib):' }
         @("### vcpkg $($commit.Substring(0, 12)) ($env:VCPKG_TRIPLET)", '```') + $bundled + '```' | Add-Content $env:GITHUB_STEP_SUMMARY
         $bundled | Write-Output

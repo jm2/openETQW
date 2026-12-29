@@ -568,7 +568,7 @@ def make_windows_package(path: Path, arch: str) -> Path:
         f"openETQW-ded_{arch}.exe",
         f"game_{arch}.dll",
         "SDL3.dll",
-        "z.dll",
+        "libz.dll",
         "glslangValidator.exe",
         "README.txt",
         "licenses/openETQW/LICENSE",
@@ -664,11 +664,15 @@ def test_installer(work: Path) -> None:
     result = render_installer(package, output, "arm64", "openetqw-0.1.0-windows-arm64-setup")
     check(result.returncode == 1 and "openETQW-client_arm64.exe" in result.stderr,
           "installer: rejects a package built for another arch", output_of(result))
-    (package / "z.dll").unlink()
+    (package / "libz.dll").unlink()
     result = render_installer(package, output, "x64", "x")
-    check(result.returncode == 1 and "z.dll" in result.stderr, "installer: rejects a package without z.dll",
+    check(result.returncode == 1 and "libz.dll" in result.stderr, "installer: rejects a package without a zlib DLL",
           output_of(result))
     write(package / "z.dll")
+    result = render_installer(package, output, "x64", "x")
+    check(result.returncode == 0, "installer: accepts legacy z.dll as the zlib DLL", output_of(result))
+    (package / "z.dll").unlink()
+    write(package / "libz.dll")
     shutil.rmtree(package / "base" / "vkprogs")
     result = render_installer(package, output, "x64", "x")
     check(result.returncode == 1 and "vkprogs" in result.stderr, "installer: rejects a package without vkprogs",

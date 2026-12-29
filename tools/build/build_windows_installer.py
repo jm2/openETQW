@@ -130,19 +130,22 @@ def validate_package_dir(package_dir: Path, arch: str) -> None:
         package_dir / f"{PRODUCT_NAME}-ded_{arch}.exe",
         package_dir / f"game_{arch}.dll",
         package_dir / "SDL3.dll",
-        package_dir / "z.dll",
         package_dir / "glslangValidator.exe",
         package_dir / "README.txt",
         package_dir / LICENSE_RELATIVE,
     ]
+    zlib_candidates = [package_dir / name for name in ("libz.dll", "z.dll")]
+    present_zlib = [path for path in zlib_candidates if path.is_file() or path.is_symlink()]
     missing = [path for path in required_files if not path.is_file() and not path.is_symlink()]
+    if not present_zlib:
+        missing.append(package_dir / "libz.dll")
     vkprogs = package_dir / "base" / "vkprogs"
     if vkprogs.is_symlink() or not vkprogs.is_dir() or not any(p.is_file() for p in vkprogs.rglob("*")):
         missing.append(vkprogs)
     if missing:
         joined = "\n".join(f"  - {path}" for path in missing)
         raise FileNotFoundError(f"required package payload files are missing:\n{joined}")
-    symlinks = [path for path in required_files if path.is_symlink()]
+    symlinks = [path for path in required_files + present_zlib if path.is_symlink()]
     if symlinks:
         joined = "\n".join(f"  - {path}" for path in symlinks)
         raise FileNotFoundError(f"required package payload files must not be symlinks:\n{joined}")
