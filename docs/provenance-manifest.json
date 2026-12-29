@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "totalFiles": 5674,
+  "totalFiles": 5697,
   "counts": {
     "SDK": 1070,
     "Doom3_GPL": 309,
@@ -9,7 +9,7 @@
     "Reconstruction_original": 394
   },
   "postSplitCounts": {
-    "Reconstruction_original": 391,
+    "Reconstruction_original": 414,
     "ThirdParty": 1,
     "Retail_asset": 4,
     "Doom3_GPL": 2,
@@ -17,7 +17,7 @@
   },
   "postSplitAsOf": {
     "openETQW": "the commit that last changed this manifest",
-    "openETQW-game": "545c354078b78bffc963be074dcda4d0b0c68d7a"
+    "openETQW-game": "c9e789b667a6a4f70812123e5eac581f0262978d"
   },
   "files": [
     {
@@ -47515,9 +47515,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "a3c49cdfef6d1afb83c7c3acae005665e515d9da86d0e97693ed63eb2b9f69d4",
-      "canonicalSha256": "a3c49cdfef6d1afb83c7c3acae005665e515d9da86d0e97693ed63eb2b9f69d4",
-      "bytes": 855,
+      "rawSha256": "ea5b32f952222bf576b54e351a6562100964dfe79b6a338e91893a4735b1d261",
+      "canonicalSha256": "ea5b32f952222bf576b54e351a6562100964dfe79b6a338e91893a4735b1d261",
+      "bytes": 1555,
       "addedAfterSplit": true,
       "addedIn": "b3d8ca5820aa6106ec7bbb3ca5be2586f397c8e9",
       "spdx": "GPL-3.0-or-later"
@@ -47629,9 +47629,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "aad78c9251cf2684e206527ef6356ed65efb83614c83b6433cf0a2982c7cbb6a",
-      "canonicalSha256": "aad78c9251cf2684e206527ef6356ed65efb83614c83b6433cf0a2982c7cbb6a",
-      "bytes": 5954,
+      "rawSha256": "4559d251c1dce6a94d4bf051857e0e54c0ecc3b6fd4625f049e824102f442849",
+      "canonicalSha256": "4559d251c1dce6a94d4bf051857e0e54c0ecc3b6fd4625f049e824102f442849",
+      "bytes": 6325,
       "addedAfterSplit": true,
       "addedIn": "bcba1a665ec1fe2674896af8cffbb62c5a2de127",
       "spdx": "GPL-3.0-or-later"
@@ -47641,9 +47641,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "6e9f954e73ea3e6236e9eb47fcf992ff3cf24716f4cf946e68b343b083694b81",
-      "canonicalSha256": "6e9f954e73ea3e6236e9eb47fcf992ff3cf24716f4cf946e68b343b083694b81",
-      "bytes": 9455,
+      "rawSha256": "07cae2a94686e32e8505d93bd7ba0a758ce824dada0d9d8135318eda823f1ca0",
+      "canonicalSha256": "07cae2a94686e32e8505d93bd7ba0a758ce824dada0d9d8135318eda823f1ca0",
+      "bytes": 10642,
       "addedAfterSplit": true,
       "addedIn": "b3d8ca5820aa6106ec7bbb3ca5be2586f397c8e9",
       "spdx": "GPL-3.0-or-later"
@@ -48085,9 +48085,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "20026d214a9ef3436aa8c35554ec291346e5b9f47f5e376d00caf014f4fb5730",
-      "canonicalSha256": "20026d214a9ef3436aa8c35554ec291346e5b9f47f5e376d00caf014f4fb5730",
-      "bytes": 5102,
+      "rawSha256": "eb9e56f214d3e5363ce5d5d196a49139c340b602d197fb2bf0220066eef9840b",
+      "canonicalSha256": "eb9e56f214d3e5363ce5d5d196a49139c340b602d197fb2bf0220066eef9840b",
+      "bytes": 5312,
       "addedAfterSplit": true,
       "addedIn": "6ff6c71e5d63eea2505106d502650657380e0fb8",
       "spdx": null
@@ -48133,9 +48133,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "dc8da15caee01b4fe78fba22eefaf5a5430c86dfa08d552599cd727e643bf572",
-      "canonicalSha256": "dc8da15caee01b4fe78fba22eefaf5a5430c86dfa08d552599cd727e643bf572",
-      "bytes": 4805,
+      "rawSha256": "6c9a6d0cbd84cdc3fb01372e8df4a00552d9bac53b0cd9ce215d8591f4d482ca",
+      "canonicalSha256": "6c9a6d0cbd84cdc3fb01372e8df4a00552d9bac53b0cd9ce215d8591f4d482ca",
+      "bytes": 5015,
       "addedAfterSplit": true,
       "addedIn": "ab1fe7975605279f222e4ae99ce8aa26206c5a41",
       "spdx": null
@@ -48145,9 +48145,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "63312470140792ec3ffe53ba876d957f1378eab59ac19597e1c019d44f6aaced",
-      "canonicalSha256": "63312470140792ec3ffe53ba876d957f1378eab59ac19597e1c019d44f6aaced",
-      "bytes": 2460,
+      "rawSha256": "2c298de2a1c0ca61747b470ecbc05f8df66d053b76b2953d40f3c5b49c130a37",
+      "canonicalSha256": "2c298de2a1c0ca61747b470ecbc05f8df66d053b76b2953d40f3c5b49c130a37",
+      "bytes": 3889,
       "addedAfterSplit": true,
       "addedIn": "ab1fe7975605279f222e4ae99ce8aa26206c5a41",
       "spdx": null
@@ -48205,9 +48205,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "6b4deacb6e528383440d5919b6b8074ad279d5e86147f2bfa4c758f2c31a2800",
-      "canonicalSha256": "6b4deacb6e528383440d5919b6b8074ad279d5e86147f2bfa4c758f2c31a2800",
-      "bytes": 4091,
+      "rawSha256": "dd9bb6de69764fcc9ba6f2f3bf08a674444bf70d64f1334aea6be67a7b430248",
+      "canonicalSha256": "dd9bb6de69764fcc9ba6f2f3bf08a674444bf70d64f1334aea6be67a7b430248",
+      "bytes": 5027,
       "addedAfterSplit": true,
       "addedIn": "e3055cf1246a40467a7c26c3887d7e4a9c968cee",
       "spdx": null
@@ -48237,13 +48237,25 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "docs/burndown-plan.md",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "05d2821101620947026e31719f03496b9c1fd6b386d1e8219350916b080945bd",
+      "canonicalSha256": "05d2821101620947026e31719f03496b9c1fd6b386d1e8219350916b080945bd",
+      "bytes": 30313,
+      "addedAfterSplit": true,
+      "addedIn": "2bf9881a288b1e10a3fc5b2290fc8db05a366aaf",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "docs/compat-ledger.md",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "423ed87ab20ad711908d92ae7a07cd29cbfe66d6f525f6c00d444e566874436d",
-      "canonicalSha256": "423ed87ab20ad711908d92ae7a07cd29cbfe66d6f525f6c00d444e566874436d",
-      "bytes": 180359,
+      "rawSha256": "51bfa5a4c263819cc65f2e22576361111bfdc63d84ca52569aeee6f5c803231e",
+      "canonicalSha256": "51bfa5a4c263819cc65f2e22576361111bfdc63d84ca52569aeee6f5c803231e",
+      "bytes": 185928,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": null
@@ -48307,6 +48319,18 @@
       "addedAfterSplit": true,
       "addedIn": "03a2fd6a8db5f76c5e920231bec938df3f9049cc",
       "spdx": null
+    },
+    {
+      "path": "docs/decisions/0006-cross-platform-test-waiver.md",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "3a7b50a142f0c54ac28876199eae9e95f0dc4c53abe38fae9486f4ae4cfe14c4",
+      "canonicalSha256": "3a7b50a142f0c54ac28876199eae9e95f0dc4c53abe38fae9486f4ae4cfe14c4",
+      "bytes": 6731,
+      "addedAfterSplit": true,
+      "addedIn": "2bf9881a288b1e10a3fc5b2290fc8db05a366aaf",
+      "spdx": "GPL-3.0-or-later"
     },
     {
       "path": "docs/frame-path.md",
@@ -48469,9 +48493,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "6d6708a675cb610e10a1aaf0763fd609442504f6b7a440f52c2296b094a9a4dc",
-      "canonicalSha256": "6d6708a675cb610e10a1aaf0763fd609442504f6b7a440f52c2296b094a9a4dc",
-      "bytes": 19282,
+      "rawSha256": "4b1465c6ded19e0f7ea4ccb2e9fc9bfd04619ef8839ca1269c64ddfd1727854d",
+      "canonicalSha256": "4b1465c6ded19e0f7ea4ccb2e9fc9bfd04619ef8839ca1269c64ddfd1727854d",
+      "bytes": 31962,
       "addedAfterSplit": true,
       "addedIn": "2b318f0f0744d802d00f3f632c52dde85e2d8e53",
       "spdx": "GPL-3.0-or-later"
@@ -48481,9 +48505,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "b411a1b7920ca5e468f8115d99dfd86b524ecc370c9af9abcc822629b1c51f9a",
-      "canonicalSha256": "b411a1b7920ca5e468f8115d99dfd86b524ecc370c9af9abcc822629b1c51f9a",
-      "bytes": 15285,
+      "rawSha256": "9b2a9ffe6ad1a294e1616a98b3ddebd739268d60e74b9dc5203ca1bf193e3a3a",
+      "canonicalSha256": "9b2a9ffe6ad1a294e1616a98b3ddebd739268d60e74b9dc5203ca1bf193e3a3a",
+      "bytes": 15716,
       "addedAfterSplit": true,
       "addedIn": "0d8baf5d54d9b6d4a51f37a73f1c37cbb65cff15",
       "spdx": null
@@ -48765,6 +48789,30 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "src/framework/async/BotSlot.h",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "c0744edbc7d343a18af94e0dd145bb245659cacd50f2e4bdf12421b675ca6684",
+      "canonicalSha256": "c0744edbc7d343a18af94e0dd145bb245659cacd50f2e4bdf12421b675ca6684",
+      "bytes": 3595,
+      "addedAfterSplit": true,
+      "addedIn": "a7a529c7da11931e0907af0a672345390d9b805f",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "src/framework/async/ConnectGate.h",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "927a0ea0294573929695b20bcd6fb38914412193839f56733d75221c1d41d847",
+      "canonicalSha256": "927a0ea0294573929695b20bcd6fb38914412193839f56733d75221c1d41d847",
+      "bytes": 2927,
+      "addedAfterSplit": true,
+      "addedIn": "768b11c204030bdd6b3903c47305132422247f69",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "src/framework/async/UsercmdCodec.cpp",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -48786,6 +48834,18 @@
       "bytes": 1060,
       "addedAfterSplit": true,
       "addedIn": "007233daf5a5362fecd0b659fc3895762f854d2c",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "src/renderer/AmbientSectors.h",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "29eb10f14edd8d5b0eac4f49aaa1d25da1201fa8870fde06e30c2b359fc011a9",
+      "canonicalSha256": "29eb10f14edd8d5b0eac4f49aaa1d25da1201fa8870fde06e30c2b359fc011a9",
+      "bytes": 4708,
+      "addedAfterSplit": true,
+      "addedIn": "3693f8473c57f3d516418eff3a5298eb908e6204",
       "spdx": "GPL-3.0-or-later"
     },
     {
@@ -48909,6 +48969,18 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "src/renderer/ImageMatch.h",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "c5c01838c62b212366697ce24f5b74f01cc2bf715a5d4fbee05b3b7835788658",
+      "canonicalSha256": "c5c01838c62b212366697ce24f5b74f01cc2bf715a5d4fbee05b3b7835788658",
+      "bytes": 2365,
+      "addedAfterSplit": true,
+      "addedIn": "20874946024d90d7a83ea47daf596e0b72526a8c",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "src/renderer/ImageParse.h",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -48933,13 +49005,25 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "src/renderer/OffViewCasters.h",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "350e5195f915685d50960dee058842b446b5cd35024fbb5d95ac7c4d78d654ee",
+      "canonicalSha256": "350e5195f915685d50960dee058842b446b5cd35024fbb5d95ac7c4d78d654ee",
+      "bytes": 15493,
+      "addedAfterSplit": true,
+      "addedIn": "145eaa0efb7da9ade034ffc7d1f706e66edd0d28",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "src/renderer/PortalFlood.h",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "32a18bae6666f5f996aaad264df70585d6427dc4a2f160f1f70e44282f693184",
-      "canonicalSha256": "32a18bae6666f5f996aaad264df70585d6427dc4a2f160f1f70e44282f693184",
-      "bytes": 11411,
+      "rawSha256": "1ed9407fc51186f8790aeb1efc2e659a60bcd614212fb1f54b4a21820738c9f8",
+      "canonicalSha256": "1ed9407fc51186f8790aeb1efc2e659a60bcd614212fb1f54b4a21820738c9f8",
+      "bytes": 11676,
       "addedAfterSplit": true,
       "addedIn": "901e6dca0cd20c24c7b2af434d5c2ef486588322",
       "spdx": "GPL-3.0-or-later"
@@ -48969,6 +49053,30 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "src/renderer/SurfaceBounds.h",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "230d99db5d724eb0cc2d34b88bf6cc0d985b9ae64ff24791deeb093a75ad35e1",
+      "canonicalSha256": "230d99db5d724eb0cc2d34b88bf6cc0d985b9ae64ff24791deeb093a75ad35e1",
+      "bytes": 2483,
+      "addedAfterSplit": true,
+      "addedIn": "7f8b16e382f4a4aab095e690e6223d8538681115",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "src/renderer/VulkanInteractionVariant.h",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "11b319de12749468f7db1ba148d0080f842f9e0957c361b1db3db44c24818de1",
+      "canonicalSha256": "11b319de12749468f7db1ba148d0080f842f9e0957c361b1db3db44c24818de1",
+      "bytes": 9184,
+      "addedAfterSplit": true,
+      "addedIn": "88d0746724f5e72db1e4afd61e00d5ce8cfc4ed3",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "src/renderer/VulkanSlowCall.h",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -48978,6 +49086,18 @@
       "bytes": 1417,
       "addedAfterSplit": true,
       "addedIn": "292cfbec35e58ee4c43973d07298b417c85ae0cd",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "src/renderer/VulkanSurfaceStage.h",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "05c815c6b79779d0fdb390a0f3503381c1912579863540e0770fc60ab8d692c0",
+      "canonicalSha256": "05c815c6b79779d0fdb390a0f3503381c1912579863540e0770fc60ab8d692c0",
+      "bytes": 11196,
+      "addedAfterSplit": true,
+      "addedIn": "ef3e5e29dafcaed88e5d3e98b9b796da851a6ea8",
       "spdx": "GPL-3.0-or-later"
     },
     {
@@ -49473,6 +49593,30 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "tests/BotSlotTest.cpp",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "104dec7cafe36d08d8a15b3c5f7664a1b81e90033404864c70c8c94b5331b61f",
+      "canonicalSha256": "104dec7cafe36d08d8a15b3c5f7664a1b81e90033404864c70c8c94b5331b61f",
+      "bytes": 5363,
+      "addedAfterSplit": true,
+      "addedIn": "a7a529c7da11931e0907af0a672345390d9b805f",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/ConnectGateTest.cpp",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "02e1152dd6c8450e26cc6fc72047cf77c5971e7a4d8505df332218fb1f1c7bf0",
+      "canonicalSha256": "02e1152dd6c8450e26cc6fc72047cf77c5971e7a4d8505df332218fb1f1c7bf0",
+      "bytes": 3370,
+      "addedAfterSplit": true,
+      "addedIn": "768b11c204030bdd6b3903c47305132422247f69",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "tests/EffectGameClockTest.cpp",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -49530,6 +49674,18 @@
       "bytes": 8358,
       "addedAfterSplit": true,
       "addedIn": "f5e82900b14b38ec4ddddfc0e65c10249a7bb2d8",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/ImageMatchTest.cpp",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "e536bcfab4dd0710b18d08f562054dd50cdf79b5ec0580a184bce4ef7f495523",
+      "canonicalSha256": "e536bcfab4dd0710b18d08f562054dd50cdf79b5ec0580a184bce4ef7f495523",
+      "bytes": 8241,
+      "addedAfterSplit": true,
+      "addedIn": "20874946024d90d7a83ea47daf596e0b72526a8c",
       "spdx": "GPL-3.0-or-later"
     },
     {
@@ -49593,13 +49749,25 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "tests/OffViewCastersTest.cpp",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "84d66df86dff292f8cfc02a0975003349830aab0131b48570541fd19c5f24e1f",
+      "canonicalSha256": "84d66df86dff292f8cfc02a0975003349830aab0131b48570541fd19c5f24e1f",
+      "bytes": 38218,
+      "addedAfterSplit": true,
+      "addedIn": "145eaa0efb7da9ade034ffc7d1f706e66edd0d28",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "tests/PortalFloodTest.cpp",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "937de4032f64cc936aa51eac954cfc94f8ef0b0a9236dc15082e3702b446d2f4",
-      "canonicalSha256": "937de4032f64cc936aa51eac954cfc94f8ef0b0a9236dc15082e3702b446d2f4",
-      "bytes": 10076,
+      "rawSha256": "a3f3a2e63e17c0cda05eae52a2e21cd8f3451c381c76771ffef34a070ed05f80",
+      "canonicalSha256": "a3f3a2e63e17c0cda05eae52a2e21cd8f3451c381c76771ffef34a070ed05f80",
+      "bytes": 17249,
       "addedAfterSplit": true,
       "addedIn": "901e6dca0cd20c24c7b2af434d5c2ef486588322",
       "spdx": "GPL-3.0-or-later"
@@ -49689,6 +49857,18 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "tests/SurfaceBoundsTest.cpp",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "d60f2bb2c22ce6b66206dbc9091f49d0db10c6cb42bbcbbb27edf11c8a4368b1",
+      "canonicalSha256": "d60f2bb2c22ce6b66206dbc9091f49d0db10c6cb42bbcbbb27edf11c8a4368b1",
+      "bytes": 6842,
+      "addedAfterSplit": true,
+      "addedIn": "7f8b16e382f4a4aab095e690e6223d8538681115",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "tests/TextInputCharTest.cpp",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -49734,6 +49914,30 @@
       "bytes": 5046,
       "addedAfterSplit": true,
       "addedIn": "108c2a93059bc064ab4e23d4b1f36b27b32495c9",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/VulkanInteractionVariantTest.cpp",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "b0aacba5cce562837c1a655cc6a0cb1c4a7284d1a63d6ab55e0c6a5611e7f389",
+      "canonicalSha256": "b0aacba5cce562837c1a655cc6a0cb1c4a7284d1a63d6ab55e0c6a5611e7f389",
+      "bytes": 12693,
+      "addedAfterSplit": true,
+      "addedIn": "88d0746724f5e72db1e4afd61e00d5ce8cfc4ed3",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/VulkanSurfaceStageTest.cpp",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "b018dd110dd835b59b000e462ced26a13cf84b5902cbbd2c4d627a30939a4055",
+      "canonicalSha256": "b018dd110dd835b59b000e462ced26a13cf84b5902cbbd2c4d627a30939a4055",
+      "bytes": 23282,
+      "addedAfterSplit": true,
+      "addedIn": "11ce21aa28890d54d8e6eaef9cc6dc9708ae5f08",
       "spdx": "GPL-3.0-or-later"
     },
     {
@@ -49801,9 +50005,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "a1328efc12c5d7d7e8a77e3c7494e559d457cca35502cd90d943785543fe5126",
-      "canonicalSha256": "a1328efc12c5d7d7e8a77e3c7494e559d457cca35502cd90d943785543fe5126",
-      "bytes": 72734,
+      "rawSha256": "cbab44e19cb06cf886063c1dcf8d56c1e6454fd179666b86fd08dbfd8e2928cb",
+      "canonicalSha256": "cbab44e19cb06cf886063c1dcf8d56c1e6454fd179666b86fd08dbfd8e2928cb",
+      "bytes": 81594,
       "addedAfterSplit": true,
       "addedIn": "35abac45526b7b9f11c0e8fda2040e29f443eecd",
       "spdx": "GPL-3.0-or-later"
@@ -49933,9 +50137,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "5216853d5ac9c825e6c15013b7c294308eadff2355ae80b315d157110339b3e2",
-      "canonicalSha256": "5216853d5ac9c825e6c15013b7c294308eadff2355ae80b315d157110339b3e2",
-      "bytes": 8555,
+      "rawSha256": "41c5dd18827527db2f5d3a6042824706b8d32e232e7dfbd5b9f7a5dabf91ff78",
+      "canonicalSha256": "41c5dd18827527db2f5d3a6042824706b8d32e232e7dfbd5b9f7a5dabf91ff78",
+      "bytes": 30909,
       "addedAfterSplit": true,
       "addedIn": "ee5aba84ae694c46989f765b383b798d50fc674f",
       "spdx": "GPL-3.0-or-later"
@@ -49962,6 +50166,18 @@
       "bytes": 3958,
       "addedAfterSplit": true,
       "addedIn": "a61fb91e25fafb3904cb1f684a0c79977e30e3bc",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/test_bot_slot_sites.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "ea699d9e995edd07d0d7024de6693d8f57862d0c969cd8b84e4361cb95ad97e8",
+      "canonicalSha256": "ea699d9e995edd07d0d7024de6693d8f57862d0c969cd8b84e4361cb95ad97e8",
+      "bytes": 5063,
+      "addedAfterSplit": true,
+      "addedIn": "4974dc8f82ba6f0269f8c8df2db28b84c26b861d",
       "spdx": "GPL-3.0-or-later"
     },
     {
@@ -50121,6 +50337,18 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "tests/test_connect_no_map.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "afee010f8da221465d11beb4c5209e81cf54bb4b048a8c387699860a627edb30",
+      "canonicalSha256": "afee010f8da221465d11beb4c5209e81cf54bb4b048a8c387699860a627edb30",
+      "bytes": 5022,
+      "addedAfterSplit": true,
+      "addedIn": "768b11c204030bdd6b3903c47305132422247f69",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "tests/test_cross_os.py",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -50233,11 +50461,23 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "d32a6de4cc8d29602872508b451f95e7f50f622acc0312b9f1257a22690134d7",
-      "canonicalSha256": "d32a6de4cc8d29602872508b451f95e7f50f622acc0312b9f1257a22690134d7",
-      "bytes": 58704,
+      "rawSha256": "09348df970bda55d83849a9f8bcb3b8a172c5eb76df8365a228a99fa96f494c6",
+      "canonicalSha256": "09348df970bda55d83849a9f8bcb3b8a172c5eb76df8365a228a99fa96f494c6",
+      "bytes": 63815,
       "addedAfterSplit": true,
       "addedIn": "c818ae2ed1a958f7bba1a37d7f0bba70d16aaa79",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
+      "path": "tests/test_frame_poses_control.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "d2608bb759f1741dac7169304fd163c3b83de79715eb9da26d411ae4214a1656",
+      "canonicalSha256": "d2608bb759f1741dac7169304fd163c3b83de79715eb9da26d411ae4214a1656",
+      "bytes": 16848,
+      "addedAfterSplit": true,
+      "addedIn": "896f6368f93f63b47e1ad9c66a7ca978114eb008",
       "spdx": "GPL-3.0-or-later"
     },
     {
@@ -50661,6 +50901,18 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "tests/test_offview_caster_sites.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "88fce48f9ab3634a77e59c3a3a3c53927a7dcaab75011a55ef57d41ae1fbcd2d",
+      "canonicalSha256": "88fce48f9ab3634a77e59c3a3a3c53927a7dcaab75011a55ef57d41ae1fbcd2d",
+      "bytes": 46899,
+      "addedAfterSplit": true,
+      "addedIn": "145eaa0efb7da9ade034ffc7d1f706e66edd0d28",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "tests/test_packaging_tools.py",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -51033,6 +51285,18 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "tests/test_surface_bounds_sites.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "a327fbbad5d1663ee269065f46f30386638d42ab1e51c0581da44657369f2107",
+      "canonicalSha256": "a327fbbad5d1663ee269065f46f30386638d42ab1e51c0581da44657369f2107",
+      "bytes": 6349,
+      "addedAfterSplit": true,
+      "addedIn": "7f8b16e382f4a4aab095e690e6223d8538681115",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "tests/test_terrain_picture.py",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -51201,6 +51465,18 @@
       "spdx": "GPL-3.0-or-later"
     },
     {
+      "path": "tests/test_vulkan_interaction_push_layout.py",
+      "tier": "Reconstruction_original",
+      "license": "GPL-3.0-or-later",
+      "targetRepo": "openETQW",
+      "rawSha256": "83ca5bfc0292e425f8ba0fffa2418dc25095d59d7f32c82696a816de4894d61f",
+      "canonicalSha256": "83ca5bfc0292e425f8ba0fffa2418dc25095d59d7f32c82696a816de4894d61f",
+      "bytes": 32110,
+      "addedAfterSplit": true,
+      "addedIn": "88d0746724f5e72db1e4afd61e00d5ce8cfc4ed3",
+      "spdx": "GPL-3.0-or-later"
+    },
+    {
       "path": "tests/test_vulkan_msaa.py",
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
@@ -51265,9 +51541,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "79ae28e397767bf70ce6e06d6fbe562eda463cec6e21fb62e53d858096ce8e01",
-      "canonicalSha256": "79ae28e397767bf70ce6e06d6fbe562eda463cec6e21fb62e53d858096ce8e01",
-      "bytes": 5209,
+      "rawSha256": "f662c13d644acec3c60bc6569677074526d9a34a1c942872b05b4b0c704d6262",
+      "canonicalSha256": "f662c13d644acec3c60bc6569677074526d9a34a1c942872b05b4b0c704d6262",
+      "bytes": 6079,
       "addedAfterSplit": true,
       "addedIn": "ad1431f2c6d66c4321a022c5d8b2f57722be125d",
       "spdx": "GPL-3.0-or-later"
@@ -51457,8 +51733,8 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "c30e97f07caf3c942df9d9e011be3b96d4a2ece6a5f3a10eeb32c9a8adaedb83",
-      "canonicalSha256": "c30e97f07caf3c942df9d9e011be3b96d4a2ece6a5f3a10eeb32c9a8adaedb83",
+      "rawSha256": "336154fb5fd57b54031813dda295b8473251b93a8d497b92c552365db5f9d3b5",
+      "canonicalSha256": "336154fb5fd57b54031813dda295b8473251b93a8d497b92c552365db5f9d3b5",
       "bytes": 13951,
       "addedAfterSplit": true,
       "addedIn": "ad1431f2c6d66c4321a022c5d8b2f57722be125d",
@@ -51601,9 +51877,9 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "a3aa0c69cf9f54b72bdf81eb12fd1157d93ca7d1a99476c0c854c9e502547ff0",
-      "canonicalSha256": "a3aa0c69cf9f54b72bdf81eb12fd1157d93ca7d1a99476c0c854c9e502547ff0",
-      "bytes": 23437,
+      "rawSha256": "52275ee80802b242270df4b569dbbb743fb9d540605ab53ab2b72e7ca892d19b",
+      "canonicalSha256": "52275ee80802b242270df4b569dbbb743fb9d540605ab53ab2b72e7ca892d19b",
+      "bytes": 23473,
       "addedAfterSplit": true,
       "addedIn": "96be8171ffa1e6299cb40d4423a3e10c3a54cd81",
       "spdx": "GPL-3.0-or-later"
@@ -51649,8 +51925,8 @@
       "tier": "Reconstruction_original",
       "license": "GPL-3.0-or-later",
       "targetRepo": "openETQW",
-      "rawSha256": "8ea89c2fe38090c4679363809fcf2143056dc0480540330d089f40e2951ee9a9",
-      "canonicalSha256": "8ea89c2fe38090c4679363809fcf2143056dc0480540330d089f40e2951ee9a9",
+      "rawSha256": "45b16e9d63e57dc823f1af60f40c80a29df5c4c69a62b5c0d234d9cb22c68816",
+      "canonicalSha256": "45b16e9d63e57dc823f1af60f40c80a29df5c4c69a62b5c0d234d9cb22c68816",
       "bytes": 41,
       "addedAfterSplit": true,
       "addedIn": "96be8171ffa1e6299cb40d4423a3e10c3a54cd81",
