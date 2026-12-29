@@ -15,9 +15,17 @@ and a password; raw UDP peers then run the connectionless handshake
   J3 a connect with the right password gets connectResponse, and one bot is
      dropped: 3 bots and 1 human hold the 4 slots;
   J4 a second human, from another port, gets in the same way: 2 bots, 2 humans
-     (half a second after J3: a connect in the same game tick as J3's can kick
-     J3's human, since the kicked bot's player is removed on the next tick,
-     jm2/openETQW-game#75);
+     (half a second after J3, past the game tick that removes the kicked bot's
+     player; J6 tests connects without that gap);
+  J6 two more humans, from two more ports, connect back to back: both
+     challenges first, then both connects without waiting for an answer. Both
+     get connectResponse and a different bot is dropped for each: 0 bots,
+     4 humans. A kicked bot's player stays in its slot until the next game
+     tick, and a second connect before that tick used to find it there and
+     kick the human who had just taken the slot: 1 bot, 3 humans
+     (jm2/openETQW-game#75). The server reads all its queued packets before
+     it ticks, so the two connects usually come before that tick, but back to
+     back does not guarantee it;
   J5 no failure marker and the server exits 0 on quit.
 
 With --listen-host it runs #526's check instead: the Vulkan client hosts
@@ -98,8 +106,8 @@ def answer(sock):
         return cmd, ""
 
 
-def handshake(sock, addr, client_id: int, password: str, timeout: float = 5.0):
-    """getChallenge then connect; the server's answer to connect as (command, text)."""
+def get_challenge(sock, addr, client_id: int, timeout: float = 5.0) -> int:
+    """getChallenge; the challenge from the server's challengeResponse."""
     sock.settimeout(timeout)
     sock.sendto(oob(cstr("getChallenge"), struct.pack("<i", client_id)), addr)
     cmd, pos = "", 0
@@ -108,9 +116,17 @@ def handshake(sock, addr, client_id: int, password: str, timeout: float = 5.0):
         if struct.unpack_from("<h", data)[0] != -1:
             continue
         cmd, pos = read_cstr(data, 2)
-    challenge = struct.unpack_from("<i", data, pos)[0]
+    return struct.unpack_from("<i", data, pos)[0]
+
+
+def send_connect(sock, addr, client_id: int, challenge: int, password: str):
     sock.sendto(oob(cstr("connect"), struct.pack("<ihiihi", OPENETQW_PROTOCOL, 0, 0, challenge, client_id, 25000),
                     cstr("0123456789a"), cstr(password)), addr)
+
+
+def handshake(sock, addr, client_id: int, password: str, timeout: float = 5.0):
+    """getChallenge then connect; the server's answer to connect as (command, text)."""
+    send_connect(sock, addr, client_id, get_challenge(sock, addr, client_id, timeout), password)
     return answer(sock)
 
 
@@ -322,6 +338,38 @@ def join(srv, sock, addr, client_id, label, bots_before, failures):
         failures.append(f"{label}: dropped {gone}, want exactly one of the bots {sorted(before)}")
 
 
+def join_back_to_back(srv, socks, addr, client_ids, label, failures):
+    """Two connects with the right password, back to back: both challenges first,
+    then both connects without waiting for an answer. Both are accepted, and a
+    different bot makes room for each (jm2/openETQW-game#75). It starts from the
+    slots the checks before it left, so a failure of theirs is not repeated here."""
+    before = slots(srv)
+    bots_before, humans_before = kinds(before)
+    if bots_before < 2 or bots_before + humans_before != MAX_PLAYERS:
+        failures.append(f"{label}: needs a full server with two bots to make room, found {kinds(before)} "
+                        f"(bots, humans); see the checks before it")
+        return
+    want = (bots_before - 2, humans_before + 2)
+    start = srv.mark()
+    challenges = [get_challenge(sock, addr, client_id) for sock, client_id in zip(socks, client_ids)]
+    for sock, client_id, challenge in zip(socks, client_ids, challenges):
+        send_connect(sock, addr, client_id, challenge, PASSWORD)
+    answers = [answer(sock) for sock in socks]
+    print(f"{label} back-to-back connects with the password -> {answers}")
+    if any(cmd != "connectResponse" for cmd, _ in answers):
+        failures.append(f"{label}: the connects were answered {answers} on a server that bots fill, "
+                        f"want connectResponse for each")
+        return
+    table = wait_slots(srv, *want, 10.0)
+    gone = dropped(srv, start)
+    print(f"{label} slots {sorted(table.items())}, dropped {gone}")
+    if kinds(table) != want:
+        failures.append(f"{label}: slots {kinds(table)} (bots, humans), want {want}")
+    bots = sorted(slot for slot, (_, kind) in before.items() if kind == "bot")
+    if len(gone) != 2 or len(set(gone)) != 2 or any(slot not in bots for slot in gone):
+        failures.append(f"{label}: dropped {gone}, want two different ones of the bots {bots}")
+
+
 def run(binary, data, port, map_name, log_dir):
     failures = []
     srv = h.DedicatedServer(binary, data, map_name, port,
@@ -341,7 +389,9 @@ def run(binary, data, port, map_name, log_dir):
 
         addr = ("127.0.0.1", port)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as first, \
-                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as second:
+                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as second, \
+                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as third, \
+                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as fourth:
             start = srv.mark()
             cmd, text = handshake(first, addr, 4001, "wrong")
             time.sleep(1.0)
@@ -356,6 +406,8 @@ def run(binary, data, port, map_name, log_dir):
             join(srv, first, addr, 4002, "J3", MAX_PLAYERS, failures)
             time.sleep(0.5)   # past the tick that removes the kicked bot's player (openETQW-game#75)
             join(srv, second, addr, 4003, "J4", MAX_PLAYERS - 1, failures)
+            time.sleep(0.5)   # as above, so only J6's own two connects can share a tick
+            join_back_to_back(srv, (third, fourth), addr, (4004, 4005), "J6", failures)
     finally:
         code = srv.quit()
         run_failed = bool(failures) or code != 0
@@ -543,7 +595,8 @@ def main(argv):
         for f in failures:
             print(f"  - {f}")
         return 1
-    print("\nPASS: humans joined a server that bots filled, a bot leaving for each; a wrong password cost no bot")
+    print("\nPASS: humans joined a server that bots filled, a bot leaving for each, two of them back to back; "
+          "a wrong password cost no bot")
     return 0
 
 
