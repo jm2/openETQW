@@ -325,6 +325,12 @@ A new stencil user must pick its baseline and say where it clears.
 `RunRasterLighting` does nothing with ray tracing on; `lighting.comp` lights the frame
 instead.
 
+- **Multiple views in one frame (#542):** each frame holds `MAX_RAY_TRACING_VIEWS` view
+  slots (`sdRayTracingViewSlot`), each with its own host-mapped instance buffer, build
+  scratch buffer, TLAS, and descriptor set (paired with its own dynamic slice of
+  `frame.viewLighting`), so a second ray-traced view in the same frame (e.g. a GUI render
+  world with a 3D model over the map) never overwrites an earlier view's host instance
+  memory or updates a descriptor set already bound in the frame's command buffer.
 - **Instances:** instanced surfaces reach ray tracing once per surface, through
   `rayTracingSource`. `AppendRayTracingInstances` expands every instance unculled (#248).
 - **Light colour:** the colour clamp of #250 also applies here.
