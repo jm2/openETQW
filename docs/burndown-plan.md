@@ -17,46 +17,53 @@ question is answered from the retail game code (§3.3). §10 lists them.
 
 Revise this file as items land. Every claim about an issue below comes from the issue
 thread or from reading `main` on 2026-12-27. Nothing here was run. §1's first table and
-§10 were revised on 2026-12-28, at engine `main` `fe556c9f` and game `main` `c9e789b6`;
-the table's rows for the engine pin and #526 on 2026-12-29, at engine `main` `22a2bf2b`.
-Where that table differs from the waves below, the table holds.
+§10 were revised on 2026-12-28, at engine `main` `fe556c9f` and game `main` `c9e789b6`,
+and again on 2026-12-29 after the Linux x64 GPU/retail burndown and Phase F leg, at engine
+`main` `7823b0a` and game `main` `c9e789b6`. Where that table differs from the waves below,
+the table holds.
 
 ## 1. Where each item stands
 
-### On 2026-12-28
+### On 2026-12-29 (after Linux x64 burndown and Phase F leg)
 
-Every item that a cloud session (no GPU, no retail data) could do has merged. Everything
-left waits on a host, on retail data or on the owner. The deferred tests of each merged
-PR are on #529, one comment per PR. An issue a PR fixed stays open until its done-test
-or on-screen check has run (the PR said "Refs").
+All Linux x64 / GPU / retail-data bugs in Waves 0–2 and #542 have been resolved on the
+Linux x64 host (AMD Radeon RX 6400 / RADV + radeonsi Mesa 26.3.2, retail 1.5 data) —
+fixed and merged, except #505 (closed unmerged after matching retail 1.5) and #463
+(parked for a real connected display). The Linux x64 Phase F leg is complete at the
+frozen pair `7823b0a` / `c9e789b6` (159/159 runnable tests PASS, 0 FAIL, 1 SKIP
+`cross-os`; Linux x64 release package smoke PASS; 44/44 RT0/RT1 screenshots compared
+against `6e672ee` / `545c354` and visually reviewed, posted on #529). Everything
+remaining waits on other platforms (macOS arm64, Windows x64/arm64, Linux arm64) or on
+the owner.
 
 | Item | Landed | What is left | Waiting on |
 |---|---|---|---|
 | game #75, game #76 | game #76 merged as `c9e789b6`. game #75 is closed | — (the engine pins it: next row) | — |
-| Engine pin and J6 | #523, merged as `22a2bf2b`: `tools/ci/companion.ref` is `c9e789b6`, and `bot-full-server-join` has J6. On the owner's Linux x64 host with retail data, J6 failed 5/5 at game `545c354` and passed 5/5 at `c9e789b6` | J6 on macOS arm64, Windows x64 and an arm64 host. The full retail suite against the new pin, on every platform: every test that loads the game module now runs game #76's code (#529) | Phase F |
-| #416 | #524: a built-in image matches whatever filter a material names | The owner closes it after the ledger's look at retail's Escape menu | The owner, retail |
-| #436, #456, #392 | Closed, their runs in the ledger | Ledger runs | Phase F |
-| #317, #318 | Closed | — | — |
-| #463 | — | Parked, unchanged | A real, connected display |
-| #478 | #527: `AddPoint` at the three `Model.cpp` sites (`SurfaceBounds.h`), so CPU-skinned MD5 surfaces are now culled. The owner chose "Merge 527 as is" (§10) | The on-screen culling check (ledger) | Phase F |
-| #536 (from #527's review) | #541: with the Vulkan renderer, animated models just outside the view cast their shadows into it, with stencil shadows and with ray tracing (`r_offViewAnimatedShadows`, ledger row 074). Ledger note #537 | The screenshot set and a frame-time run (ledger). Follow-ups listed on #536: switched-off lights still pose models under ray tracing, a mask check, and shadow-only meshes, which ray tracing leaves out. OpenGL is out of scope | A GPU, retail |
-| #508 | #530: the interaction takes the stage the base pass drew | The on-screen check (ledger) | Phase F |
-| #510 | #531: the bump and specular maps get their own texture matrices | The on-screen check (ledger) | Phase F |
-| #535 (from #531) | #538: devices with 160-223 bytes of push constants keep the lit interaction, with 40 floats (ledger row 089) | The on-screen check, with `r_vkMaxPushConstantBytes 160` | A GPU |
-| #505 | #532, a draft. The owner chose "Hold 532 for retail" (§10) | Someone checks retail 1.5 on ark; the check is described on #532 | A retail host |
-| #484 | — | Not started: it needs retail's HUD `.gui` | Retail data |
+| Engine pin and J6 | #523 (`22a2bf2b`): `tools/ci/companion.ref` is `c9e789b6`, and `bot-full-server-join` has J6. Verified on Linux x64 (5/5 fail at `545c354`, 5/5 pass at `c9e789b6`, and Phase F full suite pass at `7823b0a`) | J6 and full retail suite on macOS arm64, Windows x64/arm64, and Linux arm64 (#529) | Phase F (other platforms) |
+| #416 | #524; verified against retail 1.5 Escape menu on Linux x64 and closed (#529) | Phase F runs on other platforms | Phase F (other platforms) |
+| #436, #456, #392 | Closed, their waived runs in the ledger | Machine-specific checks (#436 listener, #456 4K@200% GNOME, #392 real Xorg/non-US XKB) and arm64 audio runs | Phase F / owner |
+| #317, #318 | Closed; `feat/render-portal-culling` and all four §3.6 stale branches deleted | — | — |
+| #463 | — | Parked, unchanged (`acquire-ahead`, `abandon-acquired-image`, `failed-frame-uploads` passed under offscreen in Phase F Linux x64; still needs a real connected display) | A real, connected display |
+| #478 | #527; culling check verified on Linux x64 and closed (#529) | Phase F runs on other platforms | Phase F (other platforms) |
+| #536 (from #527's review) | #541 (`r_offViewAnimatedShadows`, ledger row 074). Linux x64 32-player Canyon timing, RT shadow-only check, and determinism suite posted on #529 and #536; Phase F Linux x64 screenshots clean | Owner decisions on the 3 defaults (RT shadow-only meshes, off-view render callback, `r_offViewAnimatedShadows` default); follow-ups listed on #536; Phase F screenshots on other platforms | The owner, Phase F (other platforms) |
+| #508 | #530; verified on Linux x64 and closed (#529) | Phase F runs on other platforms | Phase F (other platforms) |
+| #510 | #531; verified on Linux x64 and closed (#529) | Phase F runs on other platforms | Phase F (other platforms) |
+| #535 (from #531) | #538 (ledger row 089); verified on Linux x64 with `r_vkMaxPushConstantBytes 160` + `r_vkValidation 1` and closed (#529) | Phase F runs on other platforms | Phase F (other platforms) |
+| #505 | Empirical retail 1.5 check on `ark` and `sewer` confirmed flat ambient only (matches OpenETQW OpenGL and Vulkan `main`). Draft #532 and #505 closed; recorded in `docs/compat-ledger.md` row 090 | — | — |
+| #546 | #547 (`059f35e`): Vulkan parses `renderProgram` decls without an OpenGL shader backend. Verified and closed | Phase F runs on other platforms | Phase F (other platforms) |
+| #484 | #549 (`7397bad`): `DrawText` clips only to the active clip stack, not the layout rect; HUD spare ammo reads `40 / 80` on Vulkan and OpenGL (`hud-minimap-mask` M4). Closed | Phase F runs on other platforms | Phase F (other platforms) |
 | #418 | — | The re-test on macOS (§4) | The macOS host |
-| #482 | #528: the outdoor ambient stays out of the map's indoor areas | The hangar capture against retail's 43.9 (ledger) | Retail, a GPU |
-| #493 | — | Not started. Its dependency, #510, has merged | A GPU, retail |
-| #492 | — | Not started | A GPU, retail |
+| #482 | #528; verified on Linux x64 against retail 1.5 (`canyon` hangar and `valley` road tunnel) and Phase F screenshots; closed (#529) | Phase F runs on other platforms | Phase F (other platforms) |
+| #493 | #548 (`f69ded2`): Vulkan foliage lighting and dynamic interaction face culling match retail (`tree-culling` C3). Closed | Phase F runs on other platforms | Phase F (other platforms) |
+| #492 | #550 (`ab8048e`): MegaTexture moving-atlas mip count matches streamed 128..4 tiles (6 levels) and OpenGL `SetImageFilterAndRepeat` clamps `GL_TEXTURE_MAX_LEVEL` (`megatexture-mips`, `tree-culling` C4 Vulkan & OpenGL). Closed | Phase F runs on other platforms | Phase F (other platforms) |
 | #475 | — | Wave 3 (§6). The battle's length is still owed (§10) | The macOS host, the owner |
-| #469 | #522: glslang 16.7.0; for the macOS app, Vulkan-Loader 1.4.372 and SPIRV-Tools 1.4.370.0 | SDL3 3.4.22: a ready patch on #469 for the owner to push, because it changes six workflows and a cloud session can't push a workflow change. Mesa 26.3.3, after the macOS measurement (§7). SDL3 3.5 on Windows and zlib 1.4: the owner (§10) | The owner, the macOS host |
-| #495 | #533: A10's negative control is measured over three tick phases (the owner's "Yes, redesign it", §10) | Its Phase F run | Phase F |
-| #451 | — | Watch | — |
-| #525 (from game #76's review) | #539: a bot takes a slot only once the game has removed its last client | The done-test `bot-slot-reuse` (retail data). `src/framework/async/BotSlot.h` lists what the rule leaves uncovered | Retail data |
-| #526 (from game #76's review) | #540: no new client while no map is spawned ("Server is spawning", or "Server has no map" when a load failed) | The done-test `bot-listen-host-load` (the Vulkan client, a GPU, retail data). The window where two connects at the very end of a listen host's load could kick the wrong bot closed when #523 moved the pin | Retail, a GPU |
-| #542 (found reading #541's code) | — | Not started: ray-traced views in one frame share one TLAS, instance buffer and descriptor set. Not seen on screen | A GPU |
-| #529 | The ledger: one comment per merged PR | Phase F | — |
+| #469 | #522 (glslang `16.7.0`, macOS Vulkan-Loader `1.4.372`, SPIRV-Tools `1.4.370.0`) and #545 (`a1e62f6`: SDL3 `3.4.22` Linux/macOS; Windows vcpkg SDL3 `3.5.2#1` + zlib `1.4` / `libz.dll` support). Linux x64 release package (`glslang 16.7.0` + `SDL3 3.4.22`) built and smoke-tested on retail data at `7823b0a` | Mesa `26.3.3` on macOS after the battle measurement (§7); macOS/Windows/Linux-arm64 package smokes | The macOS host, Phase F (other platforms) |
+| #495 | #533; verified passing (`frame-poses-join` PASS in Linux x64 Phase F) and closed | Phase F runs on other platforms | Phase F (other platforms) |
+| #451 | Passed all three `seat-poses-*` tests in Linux x64 Phase F | Watch on other platforms | Phase F (other platforms) |
+| #525 (from game #76's review) | #539; `bot-slot-reuse` verified on Linux x64 and closed (#529) | Phase F runs on other platforms | Phase F (other platforms) |
+| #526 (from game #76's review) | #540; `bot-listen-host-load` verified on Linux x64 (and #523 closed the pin window) and closed (#529) | Phase F runs on other platforms | Phase F (other platforms) |
+| #542 (found reading #541's code) | #551 (`7823b0a`): per-view `sdRayTracingViewSlot` isolation in `draw_raytracing.cpp` (`rt-multiview-isolation`, `rt-build-prewarm`, live RT validation). Closed | Phase F RT runs on Windows x64 | Phase F (other platforms) |
+| #529 | The ledger: Linux x64 Phase F leg complete (`7823b0a` / `c9e789b6`) | Phase F on macOS arm64, Windows x64/arm64, Linux arm64, and `cross-os` | Other platforms |
 
 ### On 2026-12-27 (when this plan was written)
 
@@ -339,12 +346,14 @@ question, the option the owner chose and that option's text.
 
 **Made (owner, 2026-12-27 and 2026-12-28)**, in the same session, during the burndown:
 - **Stale branches:** "Watch PR #521 for CI and review comments, and delete the four stale
-  branches?", chose "Watch and delete". The deletes were refused (still owed, item 1).
+  branches?", chose "Watch and delete". The cloud session's deletes were refused; all five
+  branches (with `feat/render-portal-culling`) were deleted on 2026-12-29.
 - **#527 (#478):** "Should #527 merge as it is, or keep CPU-skinned surfaces unculled under
   ray tracing for now?", chose "Merge 527 as is". Its loss of off-view shadows became #536
   (ledger row 074, #537), which #541 fixed.
 - **#532 (#505):** "For #532: hold it until someone checks retail on ark, or merge it as is
-  with a compat-ledger note?", chose "Hold 532 for retail". #532 is a draft.
+  with a compat-ledger note?", chose "Hold 532 for retail". Checked against retail 1.5 on
+  2026-12-29 (flat ambient only); #532 and #505 closed unmerged (ledger row 090).
 - **#531 (#510):** "Should #531 merge now with #535 to follow, or should I build #535's
   40-float shaders first?", chose "Merge 531 now".
 - **#535:** "Should I start #535's 40-float lit shaders now, without a GPU to test them on?",
@@ -353,20 +362,23 @@ question, the option the owner chose and that option's text.
   difference to #538 before merging?", chose "Add the ledger row" (row 089).
 - **#536:** "Start #536 (missing shadows from animated models just outside the view)
   next?", answered "Yes continue through to completion unless a blocking decision arises".
-  #541 ships `r_offViewAnimatedShadows` on by default; nothing has timed it (ledger).
+  #541 ships `r_offViewAnimatedShadows` on by default; Linux x64 32-player Canyon timing
+  and RT shadow-only measurements were posted on #529 and #536 on 2026-12-29.
 - **#542:** "Should I file an issue for the shared ray-tracing scene bug?", chose "File the
-  TLAS issue".
+  TLAS issue". Fixed by #551 (`7823b0a`).
 
-**Still owed:**
-1. Delete `feat/render-portal-culling` and the four stale branches in §3.6. A cloud session
-   can push only its own branch.
-2. #469: whether SDL3 3.5 on Windows and zlib 1.4 go in now. Also push the SDL3 3.4.22
-   patch posted on #469 (§1).
-3. #475: the battle's length for the exit criterion (§6).
-4. #541's open points, none blocking: whether ray tracing should take shadow-only meshes
-   (retail's players and vehicles may cast through them, #480), whether the game's render
-   callback should run for animated models outside the view (as Doom 3 does), and whether
-   `r_offViewAnimatedShadows` stays on by default before it is timed.
+**Still owed (owner decisions):**
+1. #475: the battle's length for the exit criterion (§6).
+2. #541's open points, none blocking: whether ray tracing should take shadow-only meshes
+   (confirmed on Linux x64 that retail vehicles/players cast little or no shadow under RT
+   without them, #536), whether the game's render callback should run for animated models
+   outside the view (determinism suite passed on Linux x64), and whether
+   `r_offViewAnimatedShadows` stays on by default (32-player Canyon cost measured at
+   +0.30 ms p50 / +0.58 ms p95 on Linux x64 RX 6400).
+
+*(Completed on 2026-12-29: all five stale branches deleted; #469 SDL3 3.4.22 and Windows
+vcpkg SDL3 3.5.2#1 / zlib 1.4 landed in #545. Remaining #469 work — Mesa 26.3.3 battle
+measurement on macOS and non-Linux-x64 package smokes — is host/Phase F execution.)*
 
 ## 11. Risks
 
