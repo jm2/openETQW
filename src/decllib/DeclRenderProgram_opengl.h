@@ -167,8 +167,10 @@ private:
 };
 
 sdRenderShader* SD_AllocRenderShader( const char* type );
-// False on the dedicated server, which has no render-shader backend: no
-// render-program decl there ever owns a program or shader object.
+// False on the dedicated server and under Vulkan, which have no OpenGL
+// render-shader backend: no render-program decl there ever owns an ARB/Cg/GLSL
+// program or shader object, and the decl still parses its flags (interaction,
+// lowrangeuv, state, alternate versions) without failing shader upload (#546).
 bool SD_HasRenderShaderBackend();
 // OpenGL only: our ARB port of a retail Cg program, from glprogs/<name>.vp or .fp
 // (#219). False under Vulkan, on the dedicated server, or when there is none.
