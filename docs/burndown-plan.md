@@ -51,7 +51,7 @@ re-checks of #558/#559, unlocked-display `#475` measurements, a real connected d
 | #317, #318 | Closed; `feat/render-portal-culling` and all four §3.6 stale branches deleted | — | — |
 | #463 | — | Parked, unchanged (`acquire-ahead`, `abandon-acquired-image`, `failed-frame-uploads` passed under offscreen in Phase F Linux x64; still needs a real connected display) | A real, connected display |
 | #478 | #527; verified on Linux x64 and macOS arm64 Phase F; closed (#529) | Phase F runs on remaining platforms | Phase F (other platforms) |
-| #536 (from #527's review) | #541 (`r_offViewAnimatedShadows`, ledger row 074). Linux x64 32-player Canyon timing, RT shadow-only check, and determinism suite posted on #529 and #536; Phase F Linux x64 & macOS arm64 screenshots clean | Owner decisions on the 3 defaults (RT shadow-only meshes, off-view render callback, `r_offViewAnimatedShadows` default); follow-ups listed on #536; Phase F screenshots on remaining platforms | The owner, Phase F (other platforms) |
+| #536 (from #527's review) | #541 (`r_offViewAnimatedShadows`, ledger row 074) plus the #536 follow-ups PR (in-view & off-view RT shadow-only meshes, in-view RT entity shadow limits via 4-bit instance masks, dark-light filtering, mask-expression evaluation in `offview-caster-sites`, and `rt-shadows` GPU test). Owner approved all 3 defaults on 2026-12-30; Linux x64 RX 6400 verified `rt-shadows`, `rt-build-prewarm`, `sun-shadows`, and 32-slot Canyon RT ABBA timing (`+0.10 ms` p50) | Phase F screenshots & RT check on Windows x64 (#529) | Phase F (other platforms) |
 | #508 | #530; verified on Linux x64 and macOS arm64 Phase F; closed (#529) | Phase F runs on remaining platforms | Phase F (other platforms) |
 | #510 | #531; verified on Linux x64 and macOS arm64 Phase F; closed (#529) | Phase F runs on remaining platforms | Phase F (other platforms) |
 | #535 (from #531) | #538 (ledger row 089); verified on Linux x64 and macOS arm64 (`r_vkMaxPushConstantBytes 160` & `128` + `r_vkValidation 1`); closed (#529) | Phase F runs on remaining platforms | Phase F (other platforms) |
@@ -371,18 +371,15 @@ question, the option the owner chose and that option's text.
 - **#536:** "Start #536 (missing shadows from animated models just outside the view)
   next?", answered "Yes continue through to completion unless a blocking decision arises".
   #541 ships `r_offViewAnimatedShadows` on by default; Linux x64 32-player Canyon timing
-  and RT shadow-only measurements were posted on #529 and #536 on 2026-12-29.
+  and RT shadow-only measurements were posted on #529 and #536 on 2026-12-29. On
+  2026-12-30 the owner approved adding shadow-only meshes to ray tracing (in view and off
+  view), keeping `r_offViewAnimatedShadows` default `1` and the off-view render callback
+  on, and landing all four #536 follow-ups.
 - **#542:** "Should I file an issue for the shared ray-tracing scene bug?", chose "File the
   TLAS issue". Fixed by #551 (`7823b0a`).
 
 **Still owed (owner decisions):**
 1. #475: the battle's length for the exit criterion (§6).
-2. #541's open points, none blocking: whether ray tracing should take shadow-only meshes
-   (confirmed on Linux x64 that retail vehicles/players cast little or no shadow under RT
-   without them, #536), whether the game's render callback should run for animated models
-   outside the view (determinism suite passed on Linux x64), and whether
-   `r_offViewAnimatedShadows` stays on by default (32-player Canyon cost measured at
-   +0.30 ms p50 / +0.58 ms p95 on Linux x64 RX 6400).
 
 *(Completed on 2026-12-29/30: all five stale branches deleted; #469 SDL3 3.4.22 and Windows
 vcpkg SDL3 3.5.2#1 / zlib 1.4 landed in #545; macOS Mesa 26.3.3 locked-display ABBA battle

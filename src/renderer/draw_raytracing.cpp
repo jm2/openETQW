@@ -36,9 +36,11 @@ const unsigned int MAX_RAY_TRACING_VIEWS = 8;
 const unsigned int RAY_TRACING_WATER_INSTANCE_BIT = 0x00800000u;
 const unsigned int RAY_TRACING_SOLID_INSTANCE_MASK = 0x01u;
 const unsigned int RAY_TRACING_WATER_INSTANCE_MASK = 0x02u;
-// casters the view does not draw (#536): lighting.comp's shadow rays take them, its camera
-// and reflection rays do not
+// shadow casters (#536): point-light shadow rays take SHADOW_CASTER, sun shadow rays
+// take SUN_SHADOW_CASTER. Drawn surfaces that cast shadows carry SOLID plus their shadow
+// bits; shadow-only meshes and off-view casters carry only their shadow bits.
 const unsigned int RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK = 0x04u;
+const unsigned int RAY_TRACING_SUN_SHADOW_CASTER_INSTANCE_MASK = 0x08u;
 // how far lighting.comp traces the sun's shadow rays (its traceVisibility)
 const float RAY_TRACING_SUN_SHADOW_DISTANCE = 100000.0f;
 const VkDeviceSize RAY_TRACING_VIEW_STRIDE = 64 * 1024;
@@ -688,6 +690,20 @@ float RayTracingLightRadius( const viewLight_s& light, const viewDef_s& view ) {
 	return radius > 1.0f ? radius : 0.0f;
 }
 
+// Shared active-light filter for WriteViewLighting and R_RayTracingShadowLightRadius (#536):
+// returns the radius (> 0) and resolved colour when lighting.comp lights this point light,
+// or 0 when culled, non-point, or switched off (unresolved or colour <= 1e-6).
+float RayTracingActiveLight( const viewLight_s& light, const viewDef_s& view, idVec3& color ) {
+	const float radius = RayTracingLightRadius( light, view );
+	if ( radius <= 0.0f ) {
+		return 0.0f;
+	}
+	if ( !ResolveLightColor( light, color ) || color.LengthSqr() <= 0.000001f ) {
+		return 0.0f;
+	}
+	return radius;
+}
+
 bool WriteViewLighting( sdRayTracingFrame& frame,
 	const viewDef_s& view, const sdRayTracingViewContext& context,
 	VkDeviceSize offset ) {
@@ -757,12 +773,9 @@ bool WriteViewLighting( sdRayTracingFrame& frame,
 	for ( const viewLight_s* light = view.viewLights;
 		light != NULL && lightCount < MAX_RAY_TRACING_LIGHTS;
 		light = light->next ) {
-		const float radius = RayTracingLightRadius( *light, view );
-		if ( radius <= 0.0f ) {
-			continue;
-		}
 		idVec3 color;
-		if ( !ResolveLightColor( *light, color ) || color.LengthSqr() <= 0.000001f ) {
+		const float radius = RayTracingActiveLight( *light, view, color );
+		if ( radius <= 0.0f ) {
 			continue;
 		}
 		sdRayTracingLightData& output = outputLights[ lightCount++ ];
@@ -809,7 +822,8 @@ float R_RayTracingShadowLightRadius( const viewLight_s& light, const viewDef_s& 
 	if ( light.lightDef != NULL && light.lightDef->flags.noShadows ) {
 		return 0.0f;
 	}
-	return RayTracingLightRadius( light, view );
+	idVec3 color;
+	return RayTracingActiveLight( light, view, color );
 }
 
 bool R_RayTracingRequested() {
@@ -1274,7 +1288,15 @@ struct sdRayTracingInstanceBuildInput {
 	int cacheIndex;
 	bool water;
 	unsigned int waterIndex;
+	unsigned int mask;
 };
+
+unsigned int RayTracingInstanceMask( const sdRayTracingGeometry& geometry, bool water ) {
+	return water ? RAY_TRACING_WATER_INSTANCE_MASK :
+		( ( geometry.shadowOnly ? 0u : RAY_TRACING_SOLID_INSTANCE_MASK ) |
+		  ( geometry.castsShadow ? RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK : 0u ) |
+		  ( geometry.castsSunShadow ? RAY_TRACING_SUN_SHADOW_CASTER_INSTANCE_MASK : 0u ) );
+}
 
 bool BlasGeometryMatches( const sdRayTracingBlasCacheEntry& entry,
 	const sdRayTracingGeometry& geometry ) {
@@ -1729,13 +1751,19 @@ bool BuildAccelerationStructures( sdRayTracingState& state,
 				input.indexCount < 3 ) {
 				continue;
 			}
+			const bool isWater = geometryClass == 1;
+			const unsigned int mask = RayTracingInstanceMask( input, isWater );
+			if ( mask == 0u ) {
+				continue;
+			}
 			sdRayTracingInstanceBuildInput instanceInput;
 			instanceInput.geometry = &input;
 			instanceInput.cacheIndex = AcquireBlasCacheEntry( state, input,
 				frameIndex );
-			instanceInput.water = geometryClass == 1;
+			instanceInput.water = isWater;
 			instanceInput.waterIndex = instanceInput.water ?
 				validWaterGeometryCount++ : 0;
+			instanceInput.mask = mask;
 			instanceInputs.Append( instanceInput );
 			sdRayTracingBlasCacheEntry& entry =
 				( *state.blasCache )[ instanceInput.cacheIndex ];
@@ -1816,9 +1844,7 @@ bool BuildAccelerationStructures( sdRayTracingState& state,
 		instance.instanceCustomIndex = input.water ?
 			( RAY_TRACING_WATER_INSTANCE_BIT | input.waterIndex ) :
 			solidInstanceIndex++;
-		instance.mask = input.water ? RAY_TRACING_WATER_INSTANCE_MASK :
-			input.geometry->shadowOnly ? RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK :
-			RAY_TRACING_SOLID_INSTANCE_MASK;
+		instance.mask = input.mask;
 		instance.flags =
 			VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
 		VkAccelerationStructureDeviceAddressInfoKHR addressInfo;

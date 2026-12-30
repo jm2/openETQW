@@ -334,52 +334,68 @@ instead.
 - **Instances:** instanced surfaces reach ray tracing once per surface, through
   `rayTracingSource`. `AppendRayTracingInstances` expands every instance unculled (#248).
 - **Light colour:** the colour clamp of #250 also applies here.
-- **Casters the view culled (#536):** the scene holds what the view draws, so a model
-  outside it threw no shadow in. `AddRayTracingOffViewCasters` (`tr_light.cpp`, from
-  `R_AddLightSurfaces`) takes the animated models the view culled whole, and those it
-  made a space for that its scissor culled whole, which have nothing in the scene either
-  (`R_OffViewEntityInView`), as `R_OffViewCasterKind` decides (§2, "Shadow casters the
-  view culled"). The entity's limits that don't depend on the light hold as with stencil
-  shadows: `suppressShadowInViewID`, `shadowSpec` and the shadow distance
-  (`EntityShadowInViewRange`; a `shadowVisDistMult` of 0, the game's default, sets no
-  distance). The per-light ones only leave a light out of the reach test below: the
-  entity's `suppressShadowInLightID` light, and the sun with `dontCastFromAtmosLight`.
-  Once another light gets the model posed, its instance stops every light's shadow rays,
-  that light's included, as in view: the scene has one instance of it for all the
-  lights. So a vehicle whose own light doesn't shadow it (the game's vehicle lights set
-  `suppressShadowInLightID` for `noSelfShadow`) stops that light's shadow rays, if it
-  casts any, whenever the sun or a lamp has the vehicle posed. Only the game's
-  `sdLODEntity` sets `dontCastFromAtmosLight`, on render entities with no callback, so
-  that term does nothing here unless a map gives one a dynamic model. The stencil pass's
-  area test isn't applied: a shadow ray runs straight to the sun or the light through
-  any window, with no portal clipping, and in view every drawn surface is in the scene
-  whatever its area. One casts when it may stop a shadow ray traced from the view
+- **Instance masks and entity shadow limits (#536):** `lighting.comp` and
+  `draw_raytracing.cpp` use four disjoint instance mask bits: `SCENE_MASK` /
+  `RAY_TRACING_SOLID_INSTANCE_MASK` (`0x01`, drawn opaque surfaces for camera self-hit
+  and water reflections), `WATER_MASK` / `RAY_TRACING_WATER_INSTANCE_MASK` (`0x02`, water
+  visibility rays), `SHADOW_CASTER_MASK` / `RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK`
+  (`0x04`, point-light shadow rays), and `SUN_SHADOW_CASTER_MASK` /
+  `RAY_TRACING_SUN_SHADOW_CASTER_INSTANCE_MASK` (`0x08`, sun shadow rays).
+  `R_RayTracedSpaceShadows` (`R_RayTracedEntityShadowTraits` and
+  `R_RayTracedEntityShadows`, `OffViewCasters.h`) applies per-entity shadow limits to
+  both in-view drawn surfaces and `view->rayTracingShadowCasters`:
+  - `weaponDepthHack` and `modelDepthHack` exclude the space from the TLAS completely;
+  - `noShadow`, `suppressShadowInViewID`, `shadowSpec` and the shadow distance
+    (`R_EntityShadowInViewRange`, and `R_InstanceShadowInViewRange` per instance in
+    `AppendRayTracingInstances` for instanced entities) drop both shadow bits while
+    keeping `SCENE_MASK` on drawn surfaces (so they still resolve camera self-hit and
+    water reflections);
+  - `dontCastFromAtmosLight` and `suppressShadowInLightID == sunLightId` drop
+    `SUN_SHADOW_CASTER_MASK` while keeping `SHADOW_CASTER_MASK`;
+  - `MF_ONLYATMOSPHEREINTERACTION` drops `SHADOW_CASTER_MASK` while keeping
+    `SUN_SHADOW_CASTER_MASK`.
+  `RayTracingInstanceMask` combines these flags, and `BuildAccelerationStructures` skips
+  zero-mask instances before BLAS acquisition. Non-sun point lights still share one
+  `SHADOW_CASTER_MASK`, so `suppressShadowInLightID` for a non-sun light only removes
+  that light from the off-view reach test.
+- **Shadow-only meshes (#480, #536):** retail props, vehicles and players cast shadows
+  through shadow-only meshes (`forceShadows` with no draw stages, whose `Coverage()`
+  defaults to `MC_TRANSLUCENT` in `idMaterial::Parse`). `R_RayTracedShadowSurface`
+  applies the translucency filter only to drawn surfaces, so shadow-only meshes are
+  accepted both in view (`AddRayTracingInViewShadowOnlyCasters`, reading
+  `frontEndShadowSurfaces` and committing their caches regardless of
+  `r_offViewAnimatedShadows`) and off view (`AddRayTracingOffViewCasters`). They enter
+  the TLAS as `shadowOnly` geometry (shadow bits only, never `SCENE_MASK`), so camera,
+  water and reflection rays never see them; static shadow-only meshes cache their static
+  BLAS (`geometryOwner = geo`), while posed `_MD5_Snapshot_` meshes use deforming BLASes.
+- **Casters the view culled (#536):** the scene holds what the view draws (and its
+  in-view shadow-only meshes), so a model outside it threw no shadow in.
+  `AddRayTracingOffViewCasters` (`tr_light.cpp`, from `R_AddLightSurfaces`) takes the
+  animated models the view culled whole, and those it made a space for that its scissor
+  culled whole, which have nothing in the scene either (`R_OffViewEntityInView`), as
+  `R_OffViewCasterKind` decides (§2, "Shadow casters the view culled"). Entity limits
+  hold as above (`suppressShadowInViewID`, `shadowSpec`, `EntityShadowInViewRange`,
+  `dontCastFromAtmosLight`, `suppressShadowInLightID`). The stencil pass's area test
+  isn't applied: a shadow ray runs straight to the sun or the light through any window,
+  with no portal clipping, and in view every drawn surface is in the scene whatever its
+  area. A model casts when it may stop a shadow ray traced from the view
   (`R_RayTracedShadowMayReachView`, `OffViewCasters.h`): the sun's rays,
   `RAY_TRACING_SUN_SHADOW_DISTANCE` (100000) units towards `R_RayTracingSunDirection`
-  (none when `r_rayTracingShadowStrength` is 0), carry its shadow into the view, or it's
-  inside a point light's sphere and that light's shadow of it may reach the view. The
-  lights are the ones `lighting.comp` traces shadow rays to:
-  `R_RayTracingShadowLightRadius` gives each light `RayTracingLightRadius`, the radius
-  `WriteViewLighting` lights it to, and 0 for a `noShadows` light, whose shadow flag
-  `WriteViewLighting` sets to 0. The entity's `suppressShadowInLightID` light is left
-  out of this test (above). It's posed once a view, its render callback first
+  (none when `r_rayTracingShadowStrength` is 0 or sun-suppressed), carry its shadow into
+  the view, or it's inside a point light's sphere and that light's shadow of it may reach
+  the view. `WriteViewLighting` and `R_RayTracingShadowLightRadius` share
+  `RayTracingActiveLight` (`RayTracingLightRadius` plus `ResolveLightColor` with
+  `LengthSqr() > 1e-6`), and `R_RayTracingShadowLightRadius` also returns 0 for
+  `noShadows` lights, so switched-off point lights never cause off-view models to be
+  posed. Each off-view model is posed once a view, its render callback first
   (`PoseOffViewModel`, as with stencil shadows, and not again for what the view did),
-  and only when it has a surface ray tracing would take of it in view: drawn, casting a
-  shadow, not translucent (`R_RayTracedShadowSurface`). Its surfaces reach the back end
-  in `viewDef_s::rayTracingShadowCasters`. `DrawView` adds them to the scene as
-  `shadowOnly` geometry, which gets its own instance mask
-  (`RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK`, 0x04). `lighting.comp`'s shadow rays
-  (`traceVisibility`) take it; its camera, water and reflection rays don't, so nothing
-  draws or reflects it. `r_offViewAnimatedShadows 0` turns it off.
-- **In view, not the entity's shadow limits:** the world pass puts every drawn surface
-  that casts a shadow in the scene and ignores `noShadow`, `suppressShadowInViewID` and
-  `InLightID`, `shadowSpec`, the shadow distance, `dontCastFromAtmosLight` and the depth
-  hacks. That's older than #536. The off-view casters keep retail's limits, so a
-  `noShadow` model casts in view but not just outside it.
+  and only when it has a surface `R_RayTracedShadowSurface` accepts (drawn shadow-casting
+  opaque/perforated or shadow-only). Its surfaces reach the back end in
+  `viewDef_s::rayTracingShadowCasters` as `shadowOnly` geometry.
+  `r_offViewAnimatedShadows 0` turns off the off-view pass while leaving in-view
+  shadow-only meshes on.
 - **Not cast from outside the view:** static models and the world (ray tracing has no
   off-view casters of those), and the surfaces the view culls of a model it sees.
-  Shadow-only meshes (`forceShadows` and no stages, #480) aren't in the scene in view
-  either, so a model whose shadow comes only from one casts no ray-traced shadow.
 
 ## 4. MegaTexture
 

@@ -4182,32 +4182,75 @@ namespace {
 	surfaces the view culls of what it sees are not here: ray tracing has no off-view
 	casters of those.
 
-	The entity's limits that do not depend on the light hold as AddOffViewShadows applies
-	them: suppressShadowInViewID, shadowSpec and the shadow distance
-	(EntityShadowInViewRange); one outside them is not posed.  The per-light ones only
-	take a light out of the reach test: suppressShadowInLightID's light, and the sun for
-	dontCastFromAtmosLight.  So a model whose shadow only that light could bring into the
-	view is not posed, but once another light's shadow of it may reach the view, its
-	instance (RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK) stops every light's shadow rays,
-	that light's included, as ray tracing does in view, where it applies no entity
-	limits.  The scene has no per-light masks to do better.  A vehicle whose own light
-	does not shadow it (the game's sdVehicleLightSystem sets its suppressShadowInLightID
-	to that light, for noSelfShadow) still stops that light's shadow rays, if it casts
-	any, once the sun or a lamp has it posed; in view it always does.  The shadow
-	distance limits nothing for an entity whose shadowVisDistMult is 0, the game's
-	default.  The stencil pass's area test
-	(SurfaceSharesLightArea: the light's areas, SpaceInSun for the sun) is left out: it
-	is not conservative for a shadow ray.  A ray from a point the view sees runs straight
-	to the sun or the light, through any window or doorway it meets, with no portal
-	clipping, so an entity in an area the sun does not reach can stop a sun ray that
-	comes in through a window; and in view, ray tracing puts every drawn surface in the
-	scene, whatever its area, so testing areas here would make a model cast differently
-	just outside the view than just inside it.
+	The entity's limits hold in view and off view (R_RayTracedSpaceShadows): noShadow,
+	weaponDepthHack/modelDepthHack (excluded from the TLAS), suppressShadowInViewID,
+	shadowSpec and the shadow distance (EntityShadowInViewRange; per instance in
+	AppendRayTracingInstances for instanced spaces).  For the atmosphere light,
+	dontCastFromAtmosLight and suppressShadowInLightID == sunLightId drop
+	SUN_SHADOW_CASTER_MASK while keeping SHADOW_CASTER_MASK; MF_ONLYATMOSPHEREINTERACTION
+	drops SHADOW_CASTER_MASK while keeping SUN_SHADOW_CASTER_MASK.  For a non-sun point
+	light, suppressShadowInLightID only removes that light from the off-view reach test:
+	non-sun point lights share SHADOW_CASTER_MASK, so once posed for another light an
+	entity still stops that light's point-light shadow rays.  The shadow distance limits
+	nothing for an entity whose shadowVisDistMult is 0, the game's default.  The stencil
+	pass's area test (SurfaceSharesLightArea: the light's areas, SpaceInSun for the sun)
+	is left out: it is not conservative for a shadow ray.  A ray from a point the view
+	sees runs straight to the sun or the light, through any window or doorway it meets,
+	with no portal clipping, so an entity in an area the sun does not reach can stop a sun
+	ray that comes in through a window; and in view, ray tracing puts every drawn surface
+	in the scene, whatever its area, so testing areas here would make a model cast
+	differently just outside the view than just inside it.
 	*/
+	// In-view shadow-only meshes (#480, #536): surfaces with forceShadows and no draw
+	// stages that R_CommitAmbientDrawsurf placed in frontEndShadowSurfaces.  Each is
+	// filtered by the entity's shadow limits and R_RayTracedShadowSurface, its GPU
+	// caches committed, and appended to frontEndRayTracingShadowCasters regardless of
+	// r_offViewAnimatedShadows.
+	void AddRayTracingInViewShadowOnlyCasters( viewDef_s* view ) {
+		for ( int surfaceIndex = 0; surfaceIndex < frontEndShadowSurfaces.Num(); ++surfaceIndex ) {
+			drawSurf_s* surface = frontEndShadowSurfaces[ surfaceIndex ];
+			if ( surface == NULL || surface->geo == NULL || surface->space == NULL ||
+				surface->material == NULL ) {
+				continue;
+			}
+			const srfTriangles_t* geometry = surface->geo;
+			if ( geometry->verts == NULL || geometry->indexes == NULL ||
+				geometry->numVerts < 3 || geometry->numIndexes < 3 ) {
+				continue;
+			}
+			const rayTracedShadowCasting_t shadowCasting =
+				R_RayTracedSpaceShadows( surface->space, view );
+			const bool onlyAtmos = surface->material->TestMaterialFlag( MF_ONLYATMOSPHEREINTERACTION );
+			if ( shadowCasting.excludeFromScene ||
+				( !( !onlyAtmos && shadowCasting.castsPointShadow ) && !shadowCasting.castsSunShadow ) ) {
+				continue;
+			}
+			offViewRaySurface_t traits;
+			traits.drawn = surface->material->IsDrawn();
+			traits.castsShadow = surface->material->SurfaceCastsShadow();
+			traits.translucent = surface->material->Coverage() == MC_TRANSLUCENT;
+			traits.hardwareSkinned = geometry->hardwareSkinnedSurface;
+			traits.frameAlloced = geometry->frameAlloced;
+			if ( !R_RayTracedShadowSurface( traits ) ) {
+				continue;
+			}
+			const bool streamDynamicVertices = surface->space->model != NULL &&
+				idStr::Icmp( surface->space->model->Name(), "_MD5_Snapshot_" ) == 0;
+			R_CommitSurfaceCaches( const_cast< viewEntity_s* >( surface->space ),
+				const_cast< srfTriangles_t* >( geometry ), streamDynamicVertices );
+			if ( geometry->ambientCache == NULL || geometry->indexCache == NULL ) {
+				continue;
+			}
+			frontEndRayTracingShadowCasters.Append( surface );
+		}
+	}
+
 	void AddRayTracingOffViewCasters( viewDef_s* view, idRenderWorldLocal* world ) {
-		view->rayTracingShadowCasters = NULL;
-		view->numRayTracingShadowCasters = 0;
-		if ( !r_offViewAnimatedShadows.GetBool() || world == NULL ) return;
+		if ( !r_offViewAnimatedShadows.GetBool() || world == NULL ) {
+			view->rayTracingShadowCasters = frontEndRayTracingShadowCasters.Begin();
+			view->numRayTracingShadowCasters = frontEndRayTracingShadowCasters.Num();
+			return;
+		}
 		idList< offViewRayLight_t > lights;
 		for ( const viewLight_s* light = view->viewLights; light != NULL; light = light->next ) {
 			offViewRayLight_t rayLight;
@@ -4273,6 +4316,40 @@ namespace {
 	}
 }
 
+bool R_EntityShadowInViewRange( const renderEntity_t* entity, const float modelMatrix[ 16 ], const viewDef_s* view ) {
+	return EntityShadowInViewRange( entity, modelMatrix, view );
+}
+
+bool R_InstanceShadowInViewRange( const renderEntity_t* entity, const sdInstInfo& instance, const viewDef_s* view ) {
+	if ( entity == NULL || view == NULL ) return true;
+	if ( entity->shadowSpec > com_gpuSpec.GetInteger() ) return false;
+	const float override = r_useShadowVisDistMult.GetFloat();
+	const float mult = override < 1.0f ? override : entity->shadowVisDistMult;
+	if ( mult <= 0.0f ) return true;
+	const int scaled = instance.maxVisDist > 0.0f ? Max( 1, idMath::Ftoi( instance.maxVisDist * mult ) ) : 0;
+	const int maxDist = r_useMaxVisDist.GetInteger() > 1 ? r_useMaxVisDist.GetInteger() : scaled;
+	return R_DistanceVisibility( instance.fadeOrigin, maxDist, idMath::Ftoi( instance.minVisDist ), view );
+}
+
+rayTracedShadowCasting_t R_RayTracedSpaceShadows( const viewEntity_s* space, const viewDef_s* view ) {
+	const renderEntity_t* entity = space != NULL ? space->entityDef : NULL;
+	// Instanced entities (sdInstStatic) carry per-instance bounds/maxVisDist on space->insts,
+	// so skip the container-bounds distance check here and apply R_InstanceShadowInViewRange
+	// per instance in AppendRayTracingInstances.
+	const bool inShadowRange = entity == NULL || view == NULL ||
+		( space->numInsts > 0 && space->insts != NULL ?
+			entity->shadowSpec <= com_gpuSpec.GetInteger() :
+			R_EntityShadowInViewRange( entity, space->modelMatrix, view ) );
+	const int viewID = view != NULL ? view->renderView.viewID : 0;
+	const int sunLightId = view != NULL && view->atmosphereLight != NULL &&
+		view->atmosphereLight->lightDef != NULL ? view->atmosphereLight->lightDef->lightId : 0;
+	const bool weaponDepthHack = space != NULL && space->weaponDepthHack;
+	const float modelDepthHack = space != NULL ? space->modelDepthHack : 0.0f;
+	const rayTracedShadowEntity_t traits = R_RayTracedEntityShadowTraits(
+		entity, weaponDepthHack, modelDepthHack, inShadowRange, viewID, sunLightId );
+	return R_RayTracedEntityShadows( traits );
+}
+
 void R_AddLightSurfaces() {
 	viewDef_s* view = RB_GetViewDef();
 	if ( view == NULL ) return;
@@ -4280,7 +4357,9 @@ void R_AddLightSurfaces() {
 	// than legacy per-light interaction chains. When Vulkan raster shadows and
 	// interactions are enabled (!R_RayTracingIsInitialized()), build the chains.
 	if ( R_UseVulkanBackend() && R_RayTracingIsInitialized() ) {
-		RENDER_METRIC_SCOPE( "Gather off-view shadow casters" );
+		RENDER_METRIC_SCOPE( "Gather ray-tracing shadow casters" );
+		frontEndRayTracingShadowCasters.SetNum( 0, false );
+		AddRayTracingInViewShadowOnlyCasters( view );
 		AddRayTracingOffViewCasters( view, RB_GetDrawWorld() );
 		return;
 	}

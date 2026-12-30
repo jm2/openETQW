@@ -2268,6 +2268,25 @@ if build_engine
     timeout: 600,
     is_parallel: false,
   )
+
+  # Ray-traced shadow-only meshes (in view and off view) and in-view entity shadow limits
+  # (#480, #536): canyon GATE, MCP, r_useShadowVisDistMult clamp, and off-view Trojan shadow
+  # with Khronos validation active. Skips without retail data or ray tracing.
+  test(
+    'rt-shadows',
+    py,
+    args: [
+      meson.project_source_root() / 'tests' / 'test_rt_shadows.py',
+      '--client-binary', campaign_client,
+      '--port', '29976',
+      '--log-dir', meson.project_build_root() / 'meson-logs' / 'rt-shadows',
+    ],
+    workdir: meson.project_source_root(),
+    suite: ['client', 'integration'],
+    protocol: 'exitcode',
+    timeout: 360,
+    is_parallel: false,
+  )
 endif
 
 # 12d. A Vulkan frame that fails after its swapchain image was acquired (#337): the cheat

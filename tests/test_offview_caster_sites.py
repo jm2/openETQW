@@ -29,13 +29,22 @@ src/renderer/tr_light.cpp, stencil shadows:
                         R_ParallelShadowMayReachView, at R_FarthestBoundsPoint and
                         R_ParallelShadowExtrusion
 tr_light.cpp, ray tracing:
-  R_AddLightSurfaces           with ray tracing, calls AddRayTracingOffViewCasters
+  R_AddLightSurfaces           with ray tracing, calls AddRayTracingInViewShadowOnlyCasters
+                               and AddRayTracingOffViewCasters
+  AddRayTracingInViewShadowOnlyCasters
+                               takes in-view shadow-only meshes (frontEndShadowSurfaces,
+                               #480) through R_RayTracedSpaceShadows and
+                               R_RayTracedShadowSurface, commits their caches, and appends
+                               them to frontEndRayTracingShadowCasters regardless of
+                               r_offViewAnimatedShadows
   AddRayTracingOffViewCasters  takes the animated models the view culled (or made a space
                                its scissor culled whole) whose shadow
                                R_RayTracedShadowMayReachView lets reach it, within the
                                entity's shadow limits (EntityShadowInViewRange,
                                dontCastFromAtmosLight), poses each once and hands their
                                surfaces to the back end (viewDef_s::rayTracingShadowCasters)
+  R_RayTracedSpaceShadows      computes in-view and off-view entity shadow limits from
+                               R_RayTracedEntityShadowTraits and R_RayTracedEntityShadows
   RayTracedShadowSurface       takes a surface as R_RayTracedShadowSurface says
 Nowhere in tr_light.cpp or OffViewCasters.h is one of those decisions called and its
 answer dropped (a call standing as a statement of its own). Where a swap of arguments
@@ -46,16 +55,18 @@ R_OffViewPoseWork, and does only what that answer means (POSE_WORK): none return
 false, reuse takes the view's snapshot and returns true, and neither poses the model
 again. MarkViewedEntities marks a space its scissor culled whole OVV_CULLED_WHOLE and a
 drawn one OVV_DRAWN, the greater, so a drawn space wins.
-src/renderer/VulkanBackend.cpp: puts view->rayTracingShadowCasters in the scene as
-  shadowOnly geometry, before R_RayTracingDrawView.
-src/renderer/draw_raytracing.cpp: gives shadowOnly instances their own mask, and
-  WriteViewLighting takes its lights by the rules the front end tests them by
-  (RayTracingLightRadius, R_RayTracingSunDirection).
-base/vkprogs/raytracing/lighting.comp: the instance masks are draw_raytracing.cpp's;
-  traceVisibility (the shadow rays) takes the shadow casters, and no other ray does, so
-  the camera, the water and its reflections never see them. Its sun shadow ray is as
-  long as draw_raytracing.cpp's RAY_TRACING_SUN_SHADOW_DISTANCE, which the front end
-  tests the sun's reach by (R_RayTracingSunShadowDistance).
+src/renderer/VulkanBackend.cpp: applies R_RayTracedSpaceShadows to both in-view drawn
+  opaque surfaces and view->rayTracingShadowCasters, putting shadow-only/off-view casters
+  in the scene as shadowOnly geometry before R_RayTracingDrawView.
+src/renderer/draw_raytracing.cpp: computes TLAS instance masks via RayTracingInstanceMask
+  (evaluated across all flag combinations), skips zero-mask instances before BLAS
+  acquisition, and shares RayTracingActiveLight between WriteViewLighting and
+  R_RayTracingShadowLightRadius so dark/switched-off lights do not pose off-view models.
+base/vkprogs/raytracing/lighting.comp: the four instance masks are draw_raytracing.cpp's;
+  every mask expression passed to traceVisibility and traceFilteredGeometry is parsed and
+  evaluated so sun shadow rays take strictly SUN_SHADOW_CASTER_MASK, point-light shadow
+  rays take strictly SHADOW_CASTER_MASK, and camera/water/reflection rays take strictly
+  SCENE_MASK or WATER_MASK.
 
 With --compile, lighting.comp is compiled by glslangValidator (the tool the engine's
 runtime compiler runs); without it on PATH that run exits 77 (skip).
@@ -122,9 +133,15 @@ SITES = (
      (),
      "testing the shadow with OffViewCasters.h"),
     ("src/renderer/tr_light.cpp", "R_AddLightSurfaces",
-     (r"R_RayTracingIsInitialized\s*\(\s*\)\s*\)\s*\{[^{}]*\bAddRayTracingOffViewCasters\s*\(",),
+     (r"R_RayTracingIsInitialized\s*\(\s*\)\s*\)\s*\{[^{}]*\bAddRayTracingInViewShadowOnlyCasters\s*\([^{}]*\bAddRayTracingOffViewCasters\s*\(",),
      (),
-     "gathering ray tracing's off-view casters"),
+     "gathering ray tracing's in-view shadow-only and off-view casters"),
+    ("src/renderer/tr_light.cpp", "AddRayTracingInViewShadowOnlyCasters",
+     (r"\bfrontEndShadowSurfaces\b", r"\bR_RayTracedSpaceShadows\s*\(",
+      r"\bR_RayTracedShadowSurface\s*\(", r"\bR_CommitSurfaceCaches\s*\(",
+      r"\bfrontEndRayTracingShadowCasters\s*\.\s*Append\s*\("),
+     (r"\br_offViewAnimatedShadows\b",),
+     "gathering in-view shadow-only meshes for ray tracing regardless of r_offViewAnimatedShadows"),
     ("src/renderer/tr_light.cpp", "AddRayTracingOffViewCasters",
      (r"\bOffViewEntityKind\s*\(", r"\bOVC_ANIMATED\b", r"\bR_RayTracedShadowMayReachView\s*\(",
       r"\bR_OffViewLightStep\s*\(", r"\bPoseOffViewModel\s*\(", r"\bRayTracedShadowSurface\s*\(",
@@ -134,14 +151,28 @@ SITES = (
       r"\bflags\s*\.\s*dontCastFromAtmosLight\b"),
      (r"offViewEntityViewed\s*\[",),
      "posing the animated models whose ray-traced shadow may reach the view"),
+    ("src/renderer/tr_light.cpp", "R_RayTracedSpaceShadows",
+     (r"\bR_EntityShadowInViewRange\s*\(", r"\bR_RayTracedEntityShadowTraits\s*\(",
+      r"\bR_RayTracedEntityShadows\s*\("),
+     (),
+     "applying per-entity ray-tracing shadow limits from OffViewCasters.h"),
     ("src/renderer/tr_light.cpp", "RayTracedShadowSurface",
      (r"\bR_RayTracedShadowSurface\s*\(",),
      (),
      "taking the surfaces as OffViewCasters.h says"),
-    ("src/renderer/draw_raytracing.cpp", "WriteViewLighting",
-     (r"\bRayTracingLightRadius\s*\(", r"\bR_RayTracingSunDirection\s*\("),
+    ("src/renderer/draw_raytracing.cpp", "RayTracingActiveLight",
+     (r"\bRayTracingLightRadius\s*\(", r"\bResolveLightColor\s*\(",
+      r"\bLengthSqr\s*\(\s*\)\s*<=\s*0*\.000001f?\b"),
      (),
-     "lighting by the rules the front end tests the shadows by"),
+     "filtering active ray-traced point lights (radius and non-zero resolved colour)"),
+    ("src/renderer/draw_raytracing.cpp", "WriteViewLighting",
+     (r"\bRayTracingActiveLight\s*\(", r"\bR_RayTracingSunDirection\s*\("),
+     (),
+     "lighting by the shared active-light and sun rules"),
+    ("src/renderer/draw_raytracing.cpp", "R_RayTracingShadowLightRadius",
+     (r"flags\s*\.\s*noShadows", r"\bRayTracingActiveLight\s*\("),
+     (),
+     "filtering shadow-casting point lights with the shared active-light check"),
 )
 
 # the decisions whose answer must be used where they are called: OffViewCasters.h's, and
@@ -150,9 +181,10 @@ DECISIONS = (
     "R_OffViewEntityInView", "R_OffViewEntityTraits", "R_OffViewCasterKind", "R_OffViewLightStep",
     "R_OffViewPoseWork", "R_PointShadowMayReachView", "R_ParallelShadowMayReachView", "R_ParallelShadowExtrusion",
     "R_FarthestBoundsPoint", "R_RayTracedShadowMayReachView", "R_RayTracedShadowSurface",
+    "R_RayTracedEntityShadowTraits", "R_RayTracedEntityShadows", "R_RayTracedSpaceShadows",
     "OffViewEntityKind", "OffViewEntityInView", "ShadowMayReachView", "PoseOffViewGroup", "PoseOffViewModel",
-    "RayTracedShadowSurface", "ModelHasRayTracedShadowSurface", "EntityShadowInViewRange", "EntityShadowInRange",
-    "SurfaceSharesLightArea",
+    "RayTracedShadowSurface", "ModelHasRayTracedShadowSurface", "EntityShadowInViewRange",
+    "R_EntityShadowInViewRange", "R_InstanceShadowInViewRange", "EntityShadowInRange", "SurfaceSharesLightArea",
 )
 
 # (function, the pattern that must come first, the one that must follow, what it means)
@@ -216,6 +248,15 @@ ARGUMENTS = (
         ("suppressedLightId", r"entity\s*->\s*suppressShadowInLightID"),
         ("planes", r"view\s*->\s*frustum"),
         ("numPlanes", r"view\s*->\s*numPlanes"))),
+    ("R_RayTracedSpaceShadows", "R_RayTracedEntityShadowTraits", (
+        ("entity", r"entity"),
+        ("spaceWeaponDepthHack", r"weaponDepthHack"),
+        ("spaceModelDepthHack", r"modelDepthHack"),
+        ("inShadowRange", r"inShadowRange"),
+        ("viewID", r"viewID"),
+        ("sunLightId", r"sunLightId"))),
+    ("R_RayTracedSpaceShadows", "R_RayTracedEntityShadows", (
+        ("entity", r"traits"),)),
 )
 
 # What PoseOffViewModel must do for each answer of R_OffViewPoseWork, walked through its
@@ -246,7 +287,113 @@ MASKS = {
     "SCENE_MASK": "RAY_TRACING_SOLID_INSTANCE_MASK",
     "WATER_MASK": "RAY_TRACING_WATER_INSTANCE_MASK",
     "SHADOW_CASTER_MASK": "RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK",
+    "SUN_SHADOW_CASTER_MASK": "RAY_TRACING_SUN_SHADOW_CASTER_INSTANCE_MASK",
 }
+
+MASK_TOKEN = re.compile(
+    r"\s*(?:(0[xX][0-9A-Fa-f]+[uU]?|[0-9]+[uU]?)|"
+    r"([A-Za-z_]\w*(?:\s*(?:\.|->)\s*[A-Za-z_]\w*)*)|"
+    r"([()?:|&^~!]))"
+)
+
+
+def eval_mask_expr(expr, env):
+    """Parse and evaluate a C/GLSL bitwise/ternary mask expression against env (32-bit unsigned)."""
+    tokens = []
+    pos = 0
+    while pos < len(expr):
+        if expr[pos].isspace():
+            pos += 1
+            continue
+        m = MASK_TOKEN.match(expr, pos)
+        if m is None:
+            raise ValueError(f"unexpected token in mask expression at {expr[pos:]!r}")
+        if m.group(1) is not None:
+            tokens.append(("NUM", int(m.group(1).rstrip("uU"), 0) & 0xFFFFFFFF))
+        elif m.group(2) is not None:
+            name = re.sub(r"\s+", "", m.group(2))
+            tokens.append(("ID", name))
+        else:
+            tokens.append(("OP", m.group(3)))
+        pos = m.end()
+
+    idx = 0
+
+    def peek():
+        return tokens[idx] if idx < len(tokens) else None
+
+    def take(expected=None):
+        nonlocal idx
+        tok = peek()
+        if tok is None or (expected is not None and tok != expected):
+            raise ValueError(f"expected {expected}, got {tok} in {expr!r}")
+        idx += 1
+        return tok
+
+    def parse_ternary():
+        cond = parse_bitor()
+        if peek() == ("OP", "?"):
+            take(("OP", "?"))
+            yes = parse_ternary()
+            take(("OP", ":"))
+            no = parse_ternary()
+            return yes if cond != 0 else no
+        return cond
+
+    def parse_bitor():
+        val = parse_bitxor()
+        while peek() == ("OP", "|"):
+            take(("OP", "|"))
+            val = (val | parse_bitxor()) & 0xFFFFFFFF
+        return val
+
+    def parse_bitxor():
+        val = parse_bitand()
+        while peek() == ("OP", "^"):
+            take(("OP", "^"))
+            val = (val ^ parse_bitand()) & 0xFFFFFFFF
+        return val
+
+    def parse_bitand():
+        val = parse_unary()
+        while peek() == ("OP", "&"):
+            take(("OP", "&"))
+            val = (val & parse_unary()) & 0xFFFFFFFF
+        return val
+
+    def parse_unary():
+        tok = peek()
+        if tok == ("OP", "~"):
+            take()
+            return (~parse_unary()) & 0xFFFFFFFF
+        if tok == ("OP", "!"):
+            take()
+            return 0 if parse_unary() != 0 else 1
+        if tok == ("OP", "("):
+            take(("OP", "("))
+            val = parse_ternary()
+            take(("OP", ")"))
+            return val
+        if tok is not None and tok[0] == "NUM":
+            take()
+            return tok[1]
+        if tok is not None and tok[0] == "ID":
+            take()
+            name = tok[1]
+            if name == "true":
+                return 1
+            if name == "false":
+                return 0
+            if name in env:
+                v = env[name]
+                return (1 if v else 0) if isinstance(v, bool) else (int(v) & 0xFFFFFFFF)
+            raise ValueError(f"unknown identifier {name!r} in {expr!r}")
+        raise ValueError(f"unexpected {tok} in {expr!r}")
+
+    value = parse_ternary()
+    if idx != len(tokens):
+        raise ValueError(f"trailing tokens {tokens[idx:]} in {expr!r}")
+    return value
 
 
 def strip_if0(text):
@@ -766,22 +913,61 @@ class Checker:
         text = self.read("src/renderer/VulkanBackend.cpp")[1]
         if text is None:
             return
+        # 1. In-view drawn opaque surfaces: check R_RayTracedSpaceShadows, skip excludeFromScene,
+        #    and populate castsShadow / castsSunShadow before AppendRayTracingInstances.
+        inview = re.search(r"rayTracingSurface\s*!=\s*NULL\s*&&[^{]*\{", text)
+        if inview is None:
+            self.fail("VulkanBackend", "VulkanBackend.cpp: no in-view rayTracingSurface block")
+        else:
+            inview_block = matching_block(text, inview.end() - 1) or ""
+            inview_checks = (
+                (r"\bR_RayTracedSpaceShadows\s*\(", "R_RayTracedSpaceShadows"),
+                (r"!\s*shadowCasting\s*\.\s*excludeFromScene\b", "excludeFromScene check"),
+                (r"\bMF_ONLYATMOSPHEREINTERACTION\b", "MF_ONLYATMOSPHEREINTERACTION"),
+                (r"\.\s*castsShadow\s*=\s*!\s*onlyAtmos\s*&&\s*shadowCasting\s*\.\s*castsPointShadow\b",
+                 "castsShadow from shadowCasting.castsPointShadow & !onlyAtmos"),
+                (r"\.\s*castsSunShadow\s*=\s*shadowCasting\s*\.\s*castsSunShadow\b",
+                 "castsSunShadow from shadowCasting.castsSunShadow"),
+                (r"\bAppendRayTracingInstances\s*\(", "AppendRayTracingInstances"),
+            )
+            missing = [label for pat, label in inview_checks if not re.search(pat, inview_block)]
+            if missing:
+                self.fail("VulkanBackend", "VulkanBackend.cpp: in-view ray-tracing surface path lacks "
+                          + ", ".join(missing))
+            else:
+                self.ok("VulkanBackend.cpp applies R_RayTracedSpaceShadows (excludeFromScene, castsShadow, "
+                        "castsSunShadow) on in-view ray-traced surfaces")
+
+        # 2. Shadow-only / off-view casters loop before R_RayTracingDrawView.
         use = re.search(r"view\s*->\s*rayTracingShadowCasters\s*\[", text)
         if use is None:
             self.fail("VulkanBackend", "VulkanBackend.cpp: nothing reads view->rayTracingShadowCasters")
             return
         block = enclosing_block(text, use.start()) or ""
         later_draws = [m for m in re.finditer(r"\bR_RayTracingDrawView\s*\(", text) if m.start() > use.start()]
-        if not re.search(r"\.\s*shadowOnly\s*=\s*true\b", block) or \
-                not re.search(r"\bAppendRayTracingInstances\s*\(", block):
-            self.fail("VulkanBackend", "VulkanBackend.cpp: view->rayTracingShadowCasters are not put in the"
-                      " scene as shadowOnly geometry")
+        caster_checks = (
+            (r"\bR_RayTracedSpaceShadows\s*\(", "R_RayTracedSpaceShadows"),
+            (r"\bMF_ONLYATMOSPHEREINTERACTION\b", "MF_ONLYATMOSPHEREINTERACTION"),
+            (r"\bcastsPointShadow\s*=\s*!\s*onlyAtmos\s*&&\s*shadowCasting\s*\.\s*castsPointShadow\b",
+             "castsPointShadow from shadowCasting & !onlyAtmos"),
+            (r"\bcastsSunShadow\s*=\s*shadowCasting\s*\.\s*castsSunShadow\b",
+             "castsSunShadow from shadowCasting"),
+            (r"\bshadowCasting\s*\.\s*excludeFromScene\b", "excludeFromScene"),
+            (r"\.\s*shadowOnly\s*=\s*true\b", "shadowOnly = true"),
+            (r"\.\s*castsShadow\s*=\s*castsPointShadow\b", "castsShadow"),
+            (r"\.\s*castsSunShadow\s*=\s*castsSunShadow\b", "castsSunShadow"),
+            (r"\bAppendRayTracingInstances\s*\(", "AppendRayTracingInstances"),
+        )
+        missing_caster = [label for pat, label in caster_checks if not re.search(pat, block)]
+        if missing_caster:
+            self.fail("VulkanBackend", "VulkanBackend.cpp: view->rayTracingShadowCasters loop lacks "
+                      + ", ".join(missing_caster))
         elif not later_draws:
             self.fail("VulkanBackend", "VulkanBackend.cpp: view->rayTracingShadowCasters are read after"
                       " R_RayTracingDrawView")
         else:
-            self.ok("VulkanBackend.cpp puts view->rayTracingShadowCasters in the scene as shadowOnly geometry,"
-                    " before R_RayTracingDrawView")
+            self.ok("VulkanBackend.cpp puts view->rayTracingShadowCasters in the scene as shadowOnly geometry"
+                    " with R_RayTracedSpaceShadows limits, before R_RayTracingDrawView")
 
     def masks(self):
         cpp = self.read("src/renderer/draw_raytracing.cpp")[1]
@@ -797,25 +983,129 @@ class Checker:
             elif cpp_masks[cpp_name] != comp_masks[shader_name]:
                 self.fail("masks", f"{cpp_name} {cpp_masks[cpp_name]:#x} is not lighting.comp's {shader_name}"
                           f" {comp_masks[shader_name]:#x}")
+            elif cpp_masks[cpp_name] == 0 or cpp_masks[cpp_name] > 0xFF:
+                self.fail("masks", f"{cpp_name} ({cpp_masks[cpp_name]:#x}) is outside 8-bit Vulkan instance mask")
             else:
                 self.ok(f"{cpp_name} is lighting.comp's {shader_name} ({cpp_masks[cpp_name]:#x})")
         values = [cpp_masks[name] for name in MASKS.values() if name in cpp_masks]
         if any(a & b for i, a in enumerate(values) for b in values[i + 1:]):
             self.fail("masks", "the instance masks share bits")
-        mask = re.search(r"\binstance\s*\.\s*mask\s*=([^;]*);", cpp)
-        if mask is None or "shadowOnly" not in mask.group(1) or \
-                "RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK" not in mask.group(1):
-            self.fail("masks", "draw_raytracing.cpp: a shadowOnly instance does not get"
-                      " RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK")
-        else:
-            self.ok("draw_raytracing.cpp gives a shadowOnly instance RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK")
 
-        # every ray lighting.comp traces, by the mask it passes
+        # Evaluate draw_raytracing.cpp's RayTracingInstanceMask expression across all 16 flag combinations.
+        mask_fn = function_body(cpp, "RayTracingInstanceMask")
+        mask_params = parameter_names(cpp, "RayTracingInstanceMask")
+        if mask_fn is None or mask_params != ["geometry", "water"]:
+            self.fail("masks", "draw_raytracing.cpp: no RayTracingInstanceMask(geometry, water) definition")
+        else:
+            ret = re.fullmatch(r"\{\s*return\s+([^;]+);\s*\}", mask_fn[1].strip())
+            if ret is None:
+                self.fail("masks", "draw_raytracing.cpp: RayTracingInstanceMask body is not a single return expression")
+            else:
+                expr = ret.group(1)
+                solid = cpp_masks.get("RAY_TRACING_SOLID_INSTANCE_MASK", 0)
+                water_bit = cpp_masks.get("RAY_TRACING_WATER_INSTANCE_MASK", 0)
+                pt_bit = cpp_masks.get("RAY_TRACING_SHADOW_CASTER_INSTANCE_MASK", 0)
+                sun_bit = cpp_masks.get("RAY_TRACING_SUN_SHADOW_CASTER_INSTANCE_MASK", 0)
+                expr_ok = True
+                for water in (False, True):
+                    for shadow_only in (False, True):
+                        for casts_shadow in (False, True):
+                            for casts_sun in (False, True):
+                                env = dict(cpp_masks)
+                                env.update({
+                                    "water": water,
+                                    "geometry.shadowOnly": shadow_only,
+                                    "geometry.castsShadow": casts_shadow,
+                                    "geometry.castsSunShadow": casts_sun,
+                                })
+                                expected = water_bit if water else (
+                                    (0 if shadow_only else solid) |
+                                    (pt_bit if casts_shadow else 0) |
+                                    (sun_bit if casts_sun else 0)
+                                )
+                                try:
+                                    got = eval_mask_expr(expr, env)
+                                except ValueError as exc:
+                                    self.fail("masks", f"draw_raytracing.cpp RayTracingInstanceMask: {exc}")
+                                    expr_ok = False
+                                    break
+                                if got != expected:
+                                    self.fail("masks", f"draw_raytracing.cpp RayTracingInstanceMask"
+                                              f"(water={water}, shadowOnly={shadow_only}, "
+                                              f"castsShadow={casts_shadow}, castsSunShadow={casts_sun}) "
+                                              f"evaluated to {got:#x}, expected {expected:#x}")
+                                    expr_ok = False
+                                    break
+                            if not expr_ok:
+                                break
+                        if not expr_ok:
+                            break
+                    if not expr_ok:
+                        break
+                if expr_ok:
+                    self.ok("draw_raytracing.cpp RayTracingInstanceMask evaluates cleanly across all 16 flag combinations")
+
+        build_fn = function_body(cpp, "BuildAccelerationStructures")
+        if build_fn is None:
+            self.fail("masks", "draw_raytracing.cpp: no BuildAccelerationStructures definition")
+        else:
+            bbody = build_fn[1]
+            call_mask = re.search(r"\bRayTracingInstanceMask\s*\(", bbody)
+            skip_zero = re.search(r"\bif\s*\(\s*mask\s*==\s*0u?\s*\)\s*\{\s*continue\s*;\s*\}", bbody)
+            acq_blas = re.search(r"\bAcquireBlasCacheEntry\s*\(", bbody)
+            store_mask = re.search(r"\binstanceInput\s*\.\s*mask\s*=\s*mask\s*;", bbody)
+            assign_mask = re.search(r"\binstance\s*\.\s*mask\s*=\s*input\s*\.\s*mask\s*;", bbody)
+            if call_mask is None or skip_zero is None or acq_blas is None or store_mask is None or \
+                    not (call_mask.start() < skip_zero.start() < acq_blas.start() < store_mask.start()) or \
+                    assign_mask is None:
+                self.fail("masks", "draw_raytracing.cpp BuildAccelerationStructures: does not compute mask with"
+                          " RayTracingInstanceMask, skip mask == 0 before AcquireBlasCacheEntry, store"
+                          " instanceInput.mask = mask, and set instance.mask = input.mask")
+            else:
+                self.ok("draw_raytracing.cpp BuildAccelerationStructures skips zero-mask instances before BLAS"
+                        " acquisition and wires instanceInput.mask -> instance.mask")
+
+        # Every ray lighting.comp traces, evaluating its mask expression rather than substring matching.
         definition = function_body(comp, "traceFilteredGeometry")
-        if definition is None or not re.search(r"rayQueryInitializeEXT\s*\([^;]*\binstanceMask\b", definition[1]):
-            self.fail("shader", "lighting.comp: traceFilteredGeometry does not trace with the mask it is given")
+        tfg_params = parameter_names(comp, "traceFilteredGeometry")
+        if definition is None or tfg_params is None or len(tfg_params) < 5:
+            self.fail("shader", "lighting.comp: no traceFilteredGeometry(..., instanceMask, ...) definition")
+            return
+        tfg_mask_param = tfg_params[4]
+        rq_in_tfg = 0
+        for rq in re.finditer(r"\brayQueryInitializeEXT\s*\(", comp):
+            line = comp.count("\n", 0, rq.start()) + 1
+            in_tfg = definition[0] <= rq.start() < definition[0] + len(definition[1])
+            if not in_tfg:
+                self.fail("shader", f"lighting.comp:{line}: rayQueryInitializeEXT called outside traceFilteredGeometry")
+                continue
+            rq_in_tfg += 1
+            rq_args = call_arguments(comp, rq.end() - 1)
+            if len(rq_args) < 4:
+                self.fail("shader", f"lighting.comp:{line}: rayQueryInitializeEXT with {len(rq_args)} arguments")
+                continue
+            rq_mask = " ".join(rq_args[3].split())
+            for sentinel in (0x5A, 0xA5):
+                env = dict(comp_masks)
+                env[tfg_mask_param] = sentinel
+                try:
+                    val = eval_mask_expr(rq_mask, env)
+                except ValueError as exc:
+                    self.fail("shader", f"lighting.comp:{line}: rayQueryInitializeEXT mask `{rq_mask}`: {exc}")
+                    break
+                if val != sentinel:
+                    self.fail("shader", f"lighting.comp:{line}: traceFilteredGeometry alters its instanceMask"
+                              f" (`{rq_mask}` evaluated to {val:#x} for {sentinel:#x})")
+                    break
+        if rq_in_tfg == 0:
+            self.fail("shader", "lighting.comp: traceFilteredGeometry does not call rayQueryInitializeEXT")
             return
         visibility = function_body(comp, "traceVisibility")
+        vis_params = parameter_names(comp, "traceVisibility")
+        if visibility is None or vis_params is None or len(vis_params) < 4:
+            self.fail("shader", "lighting.comp: traceVisibility must take shadowMask as its 4th parameter")
+            return
+        shadow_param = vis_params[3]
         shadow_rays = other_rays = 0
         for call in re.finditer(r"\btraceFilteredGeometry\s*\(", comp):
             if is_definition(comp, call):
@@ -825,23 +1115,69 @@ class Checker:
             if len(args) < 5:
                 self.fail("shader", f"lighting.comp:{line}: traceFilteredGeometry with {len(args)} arguments")
                 continue
-            mask = " ".join(args[4].split())
-            in_visibility = visibility is not None and \
-                visibility[0] <= call.start() < visibility[0] + len(visibility[1])
+            mask_expr = " ".join(args[4].split())
+            in_visibility = visibility[0] <= call.start() < visibility[0] + len(visibility[1])
             if in_visibility:
                 shadow_rays += 1
-                if "SHADOW_CASTER_MASK" not in mask or "SCENE_MASK" not in mask:
-                    self.fail("shader", f"lighting.comp:{line}: the shadow rays (traceVisibility) take {mask},"
-                              " not the scene and the shadow casters")
+                for sentinel in (0x5A, 0xA5):
+                    env = dict(comp_masks)
+                    env[shadow_param] = sentinel
+                    try:
+                        val = eval_mask_expr(mask_expr, env)
+                    except ValueError as exc:
+                        self.fail("shader", f"lighting.comp:{line}: traceVisibility mask `{mask_expr}`: {exc}")
+                        break
+                    if val != sentinel:
+                        self.fail("shader", f"lighting.comp:{line}: traceVisibility alters its shadowMask"
+                                  f" (`{mask_expr}` evaluated to {val:#x} for {sentinel:#x})")
+                        break
             else:
                 other_rays += 1
-                if not re.fullmatch(r"SCENE_MASK|WATER_MASK", mask):
-                    self.fail("shader", f"lighting.comp:{line}: a ray that is not a shadow ray takes {mask}")
+                try:
+                    val = eval_mask_expr(mask_expr, comp_masks)
+                except ValueError as exc:
+                    self.fail("shader", f"lighting.comp:{line}: non-shadow ray mask `{mask_expr}`: {exc}")
+                    continue
+                allowed = (comp_masks.get("SCENE_MASK"), comp_masks.get("WATER_MASK"))
+                if val not in allowed:
+                    self.fail("shader", f"lighting.comp:{line}: non-shadow ray mask `{mask_expr}` evaluated to"
+                              f" {val:#x}, not SCENE_MASK or WATER_MASK")
         if shadow_rays == 0:
             self.fail("shader", "lighting.comp: traceVisibility traces no ray")
+
+        sun_rays = point_rays = 0
+        for call in re.finditer(r"\btraceVisibility\s*\(", comp):
+            if is_definition(comp, call):
+                continue
+            args = call_arguments(comp, call.end() - 1)
+            line = comp.count("\n", 0, call.start()) + 1
+            if len(args) < 4:
+                self.fail("shader", f"lighting.comp:{line}: traceVisibility with {len(args)} arguments")
+                continue
+            direction = " ".join(args[1].split())
+            mask_expr = " ".join(args[3].split())
+            try:
+                val = eval_mask_expr(mask_expr, comp_masks)
+            except ValueError as exc:
+                self.fail("shader", f"lighting.comp:{line}: traceVisibility mask `{mask_expr}`: {exc}")
+                continue
+            if direction == "sunDirection":
+                sun_rays += 1
+                if val != comp_masks.get("SUN_SHADOW_CASTER_MASK"):
+                    self.fail("shader", f"lighting.comp:{line}: sun shadow ray mask `{mask_expr}` evaluated to"
+                              f" {val:#x}, not SUN_SHADOW_CASTER_MASK ({comp_masks.get('SUN_SHADOW_CASTER_MASK', 0):#x})")
+            else:
+                point_rays += 1
+                if val != comp_masks.get("SHADOW_CASTER_MASK"):
+                    self.fail("shader", f"lighting.comp:{line}: point-light shadow ray mask `{mask_expr}` evaluated"
+                              f" to {val:#x}, not SHADOW_CASTER_MASK ({comp_masks.get('SHADOW_CASTER_MASK', 0):#x})")
+        if sun_rays != 1 or point_rays < 1:
+            self.fail("shader", f"lighting.comp: expected 1 sun and >=1 point shadow ray, found {sun_rays} sun,"
+                      f" {point_rays} point")
         if len(self.failures) == before:
-            self.ok(f"lighting.comp: the shadow rays take the shadow casters; its {other_rays} other rays"
-                    " (camera, water, reflection) do not")
+            self.ok(f"lighting.comp: mask expressions evaluated — {sun_rays} sun ray (SUN_SHADOW_CASTER_MASK),"
+                    f" {point_rays} point ray(s) (SHADOW_CASTER_MASK), {other_rays} non-shadow rays"
+                    " (strictly SCENE_MASK or WATER_MASK)")
 
     def sun_distance(self):
         """lighting.comp's sun shadow ray is RAY_TRACING_SUN_SHADOW_DISTANCE long."""

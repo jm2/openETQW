@@ -12,6 +12,7 @@
 #include "ScreenRect.h"
 #include "Material.h"
 #include "Model.h"
+#include "OffViewCasters.h"
 
 struct viewEntity_s {
 	viewEntity_s* next;
@@ -105,8 +106,8 @@ struct viewDef_s {
 	idScreenRect scissor;
 	drawSurf_s** drawSurfs;
 	int numDrawSurfs;
-	// With ray tracing, surfaces of animated models the view culled whose shadow may reach
-	// it, posed for the shadow rays (#536). Never drawn.
+	// With ray tracing, shadow-only meshes in view (#480) and animated models the view
+	// culled whose shadow may reach it (#536). Never drawn; shadow rays only.
 	drawSurf_s** rayTracingShadowCasters;
 	int numRayTracingShadowCasters;
 	viewLight_s* viewLights;
@@ -133,6 +134,9 @@ void R_AddDrawSurf( const srfTriangles_t* triangles, const viewEntity_s* space, 
 void R_AddAmbientDrawsurfs( viewEntity_s* space );
 void R_AddModelSurfaces();
 void R_AddLightSurfaces();
+bool R_EntityShadowInViewRange( const renderEntity_t* entity, const float modelMatrix[ 16 ], const viewDef_s* view );
+bool R_InstanceShadowInViewRange( const renderEntity_t* entity, const sdInstInfo& instance, const viewDef_s* view );
+rayTracedShadowCasting_t R_RayTracedSpaceShadows( const viewEntity_s* space, const viewDef_s* view );
 void R_RemoveUnecessaryViewLights();
 void R_SetupViewFrustum( viewDef_s* viewDef );
 bool R_CullLocalBox( const idBounds& bounds, const float modelMatrix[ 16 ], int numPlanes, const idPlane* planes );
