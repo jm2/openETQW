@@ -38,6 +38,20 @@ inline std::uint64_t GuiAlignVertexOffset( std::uint64_t offset, std::uint64_t v
 	return rem != 0 ? offset + ( vertexStride - rem ) : offset;
 }
 
+// Returns the largest whole-triangle prefix (a multiple of 3 vertices) that fits
+// in [vertexOffset, maxBytes] at vertexStride. Used when a batched GUI draw
+// hits the per-frame vertex stream cap so earlier primitives still draw.
+inline int GuiFittingTriangleVertices( std::uint64_t vertexOffset,
+	std::uint64_t maxBytes, std::uint64_t vertexStride, int requestedVertices ) {
+	if ( requestedVertices < 3 || vertexStride == 0 || vertexOffset >= maxBytes ) {
+		return 0;
+	}
+	const std::uint64_t availableVerts = ( maxBytes - vertexOffset ) / vertexStride;
+	const int clamped = availableVerts < static_cast< std::uint64_t >( requestedVertices ) ?
+		static_cast< int >( availableVerts ) : requestedVertices;
+	return ( clamped / 3 ) * 3;
+}
+
 // Consecutive GUI primitives and text quads with the same key batch into one
 // triangle-list draw call (per-vertex colour lives in the vertex struct).
 struct sdVulkanGuiBatchKey {

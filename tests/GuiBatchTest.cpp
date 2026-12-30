@@ -41,6 +41,20 @@ int main() {
 		"LCM 160 stays unchanged for both 32B and 40B strides" );
 	Expect( GuiAlignVertexOffset( 123, 0 ) == 123, "stride 0 guard returns offset unchanged" );
 
+	// Partial-batch overflow prefix (whole triangles that fit before stream cap)
+	Expect( GuiFittingTriangleVertices( 0, 1024, 32, 12 ) == 12,
+		"batch fitting entirely returns full vertex count" );
+	Expect( GuiFittingTriangleVertices( 800, 1024, 32, 12 ) == 6,
+		"224 bytes left at 32B stride fits 7 verts -> clamps to 6 (2 whole triangles)" );
+	Expect( GuiFittingTriangleVertices( 800, 1024, 40, 12 ) == 3,
+		"224 bytes left at 40B stride fits 5 verts -> clamps to 3 (1 whole triangle)" );
+	Expect( GuiFittingTriangleVertices( 960, 1024, 32, 12 ) == 0,
+		"64 bytes left at 32B stride fits only 2 verts -> returns 0" );
+	Expect( GuiFittingTriangleVertices( 1024, 1024, 32, 12 ) == 0,
+		"offset at cap returns 0" );
+	Expect( GuiFittingTriangleVertices( 0, 1024, 0, 12 ) == 0,
+		"stride 0 returns 0" );
+
 	// Batch keys: same (image, mask, blendIndex, makeAlpha) batch together; any difference splits
 	int imgA = 0, imgB = 0, maskA = 0, maskB = 0;
 	const sdVulkanGuiBatchKey kAlpha( &imgA, NULL, GuiBlendIndex( 0x65 ), false );

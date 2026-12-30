@@ -879,6 +879,12 @@ void sdGuiModel::SubmitFrameVulkan() {
 				return;
 			}
 		}
+		// ResolveGuiImage uploads cinematic frames into the shared cinematicImage;
+		// flush any pending batch before replacing it so an earlier cinematic
+		// primitive draws with its own frame rather than the next emitter's.
+		if ( primitive.referenceSound != NULL ) {
+			flushBatch();
+		}
 		idImage* overrideImage = primitive.referenceSound != NULL ?
 			ResolveGuiImage( primitive.material, primitive.referenceSound ) : NULL;
 		evaluatedScratch.SetNum( primitive.material->GetNumRegisters(), false );
@@ -1000,6 +1006,9 @@ void sdGuiModel::SubmitFrameVulkan() {
 					batchedGuiVertices.Append( vertices[ fanIndexes[ corner ] ] );
 				}
 			}
+		}
+		if ( primitive.referenceSound != NULL ) {
+			flushBatch();
 		}
 	};
 

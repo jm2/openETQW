@@ -13952,7 +13952,8 @@ bool DrawGuiTriangleList( sdVulkanBackendState& state, VkPipeline pipeline,
 	const void* vertices, size_t vertexSize, int vertexCount, bool makeAlpha,
 	bool hasMakeAlpha ) {
 	sdVulkanFrame& frame = state.frames[ state.frameIndex ];
-	const VkDeviceSize vertexBytes = static_cast< VkDeviceSize >( vertexCount ) * vertexSize;
+	int drawVertexCount = vertexCount;
+	VkDeviceSize vertexBytes = static_cast< VkDeviceSize >( drawVertexCount ) * vertexSize;
 	const VkDeviceSize vertexOffset = static_cast< VkDeviceSize >(
 		GuiAlignVertexOffset( static_cast< std::uint64_t >( frame.guiVertexOffset ),
 			static_cast< std::uint64_t >( vertexSize ) ) );
@@ -13962,7 +13963,15 @@ bool DrawGuiTriangleList( sdVulkanBackendState& state, VkPipeline pipeline,
 				static_cast< unsigned int >( VULKAN_GUI_VERTEX_BYTES / ( 1024 * 1024 ) ) );
 			frame.guiVertexOverflowWarned = true;
 		}
-		return false;
+		drawVertexCount = GuiFittingTriangleVertices(
+			static_cast< std::uint64_t >( vertexOffset ),
+			static_cast< std::uint64_t >( VULKAN_GUI_VERTEX_BYTES ),
+			static_cast< std::uint64_t >( vertexSize ),
+			vertexCount );
+		if ( drawVertexCount < 3 ) {
+			return false;
+		}
+		vertexBytes = static_cast< VkDeviceSize >( drawVertexCount ) * vertexSize;
 	}
 	memcpy( static_cast< byte* >( frame.guiVertexMapped ) + vertexOffset,
 		vertices, static_cast< size_t >( vertexBytes ) );
@@ -14037,7 +14046,7 @@ bool DrawGuiTriangleList( sdVulkanBackendState& state, VkPipeline pipeline,
 			&frame.guiVertexBuffer, &zeroOffset );
 	}
 	const uint32_t firstVertex = static_cast< uint32_t >( vertexOffset / vertexSize );
-	state.CmdDraw( frame.commandBuffer, static_cast< uint32_t >( vertexCount ),
+	state.CmdDraw( frame.commandBuffer, static_cast< uint32_t >( drawVertexCount ),
 		1, firstVertex, 0 );
 	state.guiDrawCalls++;
 	return true;
