@@ -57,11 +57,14 @@ vec3 reconstructPosition( ivec2 pixel, float depth ) {
 	return world.xyz / max( abs( world.w ), 0.000001 ) * sign( world.w );
 }
 
-// The scene's instance masks (draw_raytracing.cpp): what the view draws, its water, and
-// the casters it does not draw (#536), which only the shadow rays take.
+// The scene's instance masks (draw_raytracing.cpp): visible drawn surfaces (camera
+// self-hit and water reflections), water, point-light shadow casters, and sun shadow
+// casters (#536). Drawn surfaces that cast shadows carry SCENE_MASK plus their shadow
+// bits; shadow-only meshes and off-view casters carry only their shadow bits.
 const uint SCENE_MASK = 0x01u;
 const uint WATER_MASK = 0x02u;
 const uint SHADOW_CASTER_MASK = 0x04u;
+const uint SUN_SHADOW_CASTER_MASK = 0x08u;
 
 bool traceFilteredGeometry( vec3 origin, vec3 direction,
 	float minimumDistance, float maximumDistance, uint instanceMask,
@@ -107,15 +110,14 @@ bool traceFilteredGeometry( vec3 origin, vec3 direction,
 }
 
 float traceVisibility( vec3 origin, vec3 direction, float maximumDistance,
-	uint sourceInstanceIndex, uint sourceGeometryIndex,
+	uint shadowMask, uint sourceInstanceIndex, uint sourceGeometryIndex,
 	uint sourcePrimitiveIndex ) {
 	float hitDistance;
 	uint hitInstanceIndex;
 	uint hitGeometryIndex;
 	uint hitPrimitiveIndex;
-	// what the view draws and what casts into it from outside it
 	return traceFilteredGeometry( origin, direction, 0.5, maximumDistance,
-		SCENE_MASK | SHADOW_CASTER_MASK, sourceInstanceIndex,
+		shadowMask, sourceInstanceIndex,
 		sourceGeometryIndex, sourcePrimitiveIndex,
 		hitDistance, hitInstanceIndex, hitGeometryIndex,
 		hitPrimitiveIndex ) ? 0.0 : 1.0;
@@ -422,7 +424,8 @@ void shadeLighting( ivec2 pixel ) {
 	float sunDiffuse = max( dot( normal, sunDirection ), 0.0 );
 	float sunVisibility = sunDiffuse > 0.0 ? traceVisibility(
 		offsetShadowOrigin( worldPosition, normal, sunDirection ),
-		sunDirection, 100000.0, sourceInstanceIndex, sourceGeometryIndex,
+		sunDirection, 100000.0, SUN_SHADOW_CASTER_MASK,
+		sourceInstanceIndex, sourceGeometryIndex,
 		sourcePrimitiveIndex ) : 0.0;
 	vec3 directLighting = lighting.sunColorShadow.rgb * sunDiffuse *
 		mix( 1.0, sunVisibility, lighting.sunColorShadow.a );
@@ -444,8 +447,9 @@ void shadeLighting( ivec2 pixel ) {
 		float visibility = light.colorShadow.a > 0.5 ? traceVisibility(
 			offsetShadowOrigin( worldPosition, normal, lightDirection ),
 			lightDirection,
-			max( distanceToLight - 1.0, 0.001 ), sourceInstanceIndex,
-			sourceGeometryIndex, sourcePrimitiveIndex ) : 1.0;
+			max( distanceToLight - 1.0, 0.001 ), SHADOW_CASTER_MASK,
+			sourceInstanceIndex, sourceGeometryIndex,
+			sourcePrimitiveIndex ) : 1.0;
 		directLighting += light.colorShadow.rgb * diffuse * attenuation * visibility;
 	}
 

@@ -58,6 +58,9 @@ struct sdRayTracingGeometry {
 	float			normal[ 4 ];
 	// a caster the view does not draw (#536): only the shadow rays see it
 	bool			shadowOnly;
+	// whether point-light shadow rays and sun shadow rays test this instance (#536)
+	bool			castsShadow;
+	bool			castsSunShadow;
 };
 
 struct sdRayTracingViewContext {

@@ -37,6 +37,7 @@ Since the #536 review:
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 // Globals idLib refers to; nothing here calls through them
 idCommon * common = NULL;
@@ -434,7 +435,7 @@ int main() {
 		Expect( rayStep == OVL_POSE_AND_CAST, "ray tracing: an animated player just off screen is posed for the shadow rays" );
 	}
 
-	// Which surfaces of a posed model ray tracing takes for the shadow rays: what it takes in view
+	// Which surfaces of a posed or in-view model ray tracing takes for shadow rays (#480, #536)
 	{
 		struct surfaceCase_t {
 			offViewRaySurface_t surface;
@@ -443,16 +444,148 @@ int main() {
 		};
 		const surfaceCase_t cases[] = {
 			{ { true, true, false, false, false }, true, "drawn, casts a shadow" },
-			{ { false, true, false, false, false }, false, "shadow-only mesh (no stages), left out in view too" },
+			{ { false, true, false, false, false }, true, "shadow-only mesh (no stages), taken in view and off view (#480, #536)" },
 			{ { true, false, false, false, false }, false, "drawn, casts no shadow" },
-			{ { true, true, true, false, false }, false, "translucent" },
-			{ { true, true, false, true, false }, false, "skinned on the GPU: its vertices are the bind pose" },
-			{ { true, true, false, false, true }, false, "built for one frame" },
+			{ { false, false, false, false, false }, false, "not drawn, casts no shadow" },
+			{ { true, true, true, false, false }, false, "drawn, translucent" },
+			{ { false, true, true, false, false }, true, "shadow-only mesh, default MC_TRANSLUCENT (numStages == 0, #480, #536)" },
+			{ { true, true, false, true, false }, false, "drawn, skinned on the GPU: its vertices are the bind pose" },
+			{ { false, true, false, true, false }, false, "shadow-only mesh, skinned on the GPU" },
+			{ { true, true, false, false, true }, false, "drawn, built for one frame" },
+			{ { false, true, false, false, true }, false, "shadow-only mesh, built for one frame" },
 		};
 		for ( size_t i = 0; i < sizeof( cases ) / sizeof( cases[ 0 ] ); ++i ) {
 			const bool taken = R_RayTracedShadowSurface( cases[ i ].surface );
-			std::printf( "ray tracing, surface %-54s %s\n", cases[ i ].name, taken ? "taken" : "left out" );
+			std::printf( "ray tracing, surface %-68s %s\n", cases[ i ].name, taken ? "taken" : "left out" );
 			Expect( taken == cases[ i ].expected, cases[ i ].name );
+		}
+	}
+
+	// Per-entity ray-tracing shadow limits (in view and off view, #536): each renderEntity_t
+	// and viewEntity_s field flips only its own trait, and R_RayTracedEntityShadows maps each
+	// limit to TLAS exclusion vs dropping point/sun shadow masks.
+	{
+		static const struct rtTraitField_t {
+			const char* name;
+			bool rayTracedShadowEntity_t::*flag;
+		} rtFields[] = {
+			{ "hasEntity", &rayTracedShadowEntity_t::hasEntity },
+			{ "noShadow", &rayTracedShadowEntity_t::noShadow },
+			{ "weaponDepthHack", &rayTracedShadowEntity_t::weaponDepthHack },
+			{ "modelDepthHack", &rayTracedShadowEntity_t::modelDepthHack },
+			{ "suppressedInView", &rayTracedShadowEntity_t::suppressedInView },
+			{ "outOfShadowRange", &rayTracedShadowEntity_t::outOfShadowRange },
+			{ "dontCastFromAtmosLight", &rayTracedShadowEntity_t::dontCastFromAtmosLight },
+			{ "suppressedInSunLight", &rayTracedShadowEntity_t::suppressedInSunLight },
+		};
+		auto changedRtTraits = []( const rayTracedShadowEntity_t& a, const rayTracedShadowEntity_t& b ) -> std::string {
+			std::string changed;
+			for ( size_t i = 0; i < sizeof( rtFields ) / sizeof( rtFields[ 0 ] ); ++i ) {
+				if ( a.*rtFields[ i ].flag != b.*rtFields[ i ].flag ) {
+					if ( !changed.empty() ) {
+						changed += " ";
+					}
+					changed += rtFields[ i ].name;
+				}
+			}
+			return changed;
+		};
+
+		const int viewID = 7;
+		const int sunLightId = 19;
+		const rayTracedShadowEntity_t worldTraits = R_RayTracedEntityShadowTraits( NULL, true, 0.5f, false, viewID, sunLightId );
+		Expect( !worldTraits.hasEntity && !worldTraits.noShadow && !worldTraits.weaponDepthHack &&
+			!worldTraits.modelDepthHack && !worldTraits.suppressedInView && !worldTraits.outOfShadowRange &&
+			!worldTraits.dontCastFromAtmosLight && !worldTraits.suppressedInSunLight,
+			"ray tracing shadow traits: world space (NULL entity) has no entity limits" );
+
+		renderEntity_t entity;
+		memset( static_cast< void* >( &entity ), 0, sizeof( entity ) );
+		const rayTracedShadowEntity_t base = R_RayTracedEntityShadowTraits( &entity, false, 0.0f, true, viewID, sunLightId );
+		Expect( base.hasEntity && changedRtTraits( base, base ) == "",
+			"ray tracing shadow traits: plain entity has only hasEntity" );
+
+		struct rtFieldCase_t {
+			const char* name;
+			const char* expected;
+		};
+		const rtFieldCase_t fieldCases[] = {
+			{ "flags.noShadow", "noShadow" },
+			{ "flags.weaponDepthHack", "weaponDepthHack" },
+			{ "space->weaponDepthHack", "weaponDepthHack" },
+			{ "entity.modelDepthHack 0.5", "modelDepthHack" },
+			{ "space->modelDepthHack 0.5", "modelDepthHack" },
+			{ "suppressShadowInViewID this view's", "suppressedInView" },
+			{ "suppressShadowInViewID another view's", "" },
+			{ "inShadowRange false (shadowSpec / shadowVisDistMult)", "outOfShadowRange" },
+			{ "flags.dontCastFromAtmosLight", "dontCastFromAtmosLight" },
+			{ "suppressShadowInLightID is sunLightId", "suppressedInSunLight" },
+			{ "suppressShadowInLightID is another light", "" },
+			{ "suppressShadowInLightID set when sunLightId is 0", "" },
+		};
+		for ( size_t i = 0; i < sizeof( fieldCases ) / sizeof( fieldCases[ 0 ] ); ++i ) {
+			renderEntity_t changed = entity;
+			bool spaceWeaponHack = false;
+			float spaceModelHack = 0.0f;
+			bool inShadowRange = true;
+			int testSunId = sunLightId;
+			switch ( i ) {
+				case 0: changed.flags.noShadow = true; break;
+				case 1: changed.flags.weaponDepthHack = true; break;
+				case 2: spaceWeaponHack = true; break;
+				case 3: changed.modelDepthHack = 0.5f; break;
+				case 4: spaceModelHack = 0.5f; break;
+				case 5: changed.suppressShadowInViewID = viewID; break;
+				case 6: changed.suppressShadowInViewID = viewID + 1; break;
+				case 7: inShadowRange = false; break;
+				case 8: changed.flags.dontCastFromAtmosLight = true; break;
+				case 9: changed.suppressShadowInLightID = sunLightId; break;
+				case 10: changed.suppressShadowInLightID = sunLightId + 1; break;
+				case 11: changed.suppressShadowInLightID = 5; testSunId = 0; break;
+			}
+			const rayTracedShadowEntity_t got = R_RayTracedEntityShadowTraits(
+				&changed, spaceWeaponHack, spaceModelHack, inShadowRange, viewID, testSunId );
+			const std::string diff = changedRtTraits( base, got );
+			std::printf( "ray tracing shadow trait, %-54s -> %s\n", fieldCases[ i ].name,
+				!diff.empty() ? diff.c_str() : "(none)" );
+			Expect( diff == fieldCases[ i ].expected, fieldCases[ i ].name );
+		}
+
+		struct rtCastingCase_t {
+			rayTracedShadowEntity_t traits;
+			bool excludeFromScene;
+			bool castsPointShadow;
+			bool castsSunShadow;
+			const char* name;
+		};
+		const rtCastingCase_t castingCases[] = {
+			{ { false, true, true, true, true, true, true, true }, false, true, true,
+				"world space (hasEntity false): always in scene, casts point and sun shadows" },
+			{ { true, false, false, false, false, false, false, false }, false, true, true,
+				"plain entity: in scene, casts point and sun shadows" },
+			{ { true, false, true, false, false, false, false, false }, true, false, false,
+				"weaponDepthHack: excluded from TLAS completely" },
+			{ { true, false, false, true, false, false, false, false }, true, false, false,
+				"modelDepthHack: excluded from TLAS completely" },
+			{ { true, true, false, false, false, false, false, false }, false, false, false,
+				"noShadow: kept in SCENE_MASK, casts neither point nor sun shadows" },
+			{ { true, false, false, false, true, false, false, false }, false, false, false,
+				"suppressShadowInViewID: kept in SCENE_MASK, casts neither point nor sun shadows" },
+			{ { true, false, false, false, false, true, false, false }, false, false, false,
+				"outOfShadowRange: kept in SCENE_MASK, casts neither point nor sun shadows" },
+			{ { true, false, false, false, false, false, true, false }, false, true, false,
+				"dontCastFromAtmosLight: casts point shadows, not sun shadows" },
+			{ { true, false, false, false, false, false, false, true }, false, true, false,
+				"suppressShadowInLightID == sunLightId: casts point shadows, not sun shadows" },
+		};
+		for ( size_t i = 0; i < sizeof( castingCases ) / sizeof( castingCases[ 0 ] ); ++i ) {
+			const rayTracedShadowCasting_t got = R_RayTracedEntityShadows( castingCases[ i ].traits );
+			std::printf( "ray tracing casting, %-60s -> excl=%d pt=%d sun=%d\n", castingCases[ i ].name,
+				got.excludeFromScene ? 1 : 0, got.castsPointShadow ? 1 : 0, got.castsSunShadow ? 1 : 0 );
+			Expect( got.excludeFromScene == castingCases[ i ].excludeFromScene &&
+				got.castsPointShadow == castingCases[ i ].castsPointShadow &&
+				got.castsSunShadow == castingCases[ i ].castsSunShadow,
+				castingCases[ i ].name );
 		}
 	}
 

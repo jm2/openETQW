@@ -517,6 +517,15 @@ void AppendRayTracingInstances( idList< sdRayTracingGeometry >& destination,
 			continue;
 		}
 		sdRayTracingGeometry geometry = source;
+		if ( ( geometry.castsShadow || geometry.castsSunShadow ) &&
+			space->entityDef != NULL &&
+			!R_InstanceShadowInViewRange( space->entityDef, instance, view ) ) {
+			if ( geometry.shadowOnly ) {
+				continue;
+			}
+			geometry.castsShadow = false;
+			geometry.castsSunShadow = false;
+		}
 		geometry.transform[ 0 ] = instance.inst.axis[ 0 ].x;
 		geometry.transform[ 1 ] = instance.inst.axis[ 1 ].x;
 		geometry.transform[ 2 ] = instance.inst.axis[ 2 ].x;
@@ -12998,46 +13007,55 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 		if ( rayTracingSurface != NULL && !hardwareSkinned && !selectedWaterStage &&
 			surface->material->Coverage() != MC_TRANSLUCENT &&
 			surface->material->SurfaceCastsShadow() && !surface->geo->frameAlloced ) {
-			// frameAlloced geometry exists for one frame only: the imposter cards
-			// (#315) are billboards with no scene identity, and retail had no ray
-			// tracing for them, so they stay out of the BLAS.
-			sdRayTracingGeometry geometry;
-			memset( &geometry, 0, sizeof( geometry ) );
-			// Streamed surfaces (streamVertexCache) sit at a new frame-arena offset
-			// every frame, so their acceleration structures cannot be cached.
-			geometry.deforming = surface->geo->deformedSurface ||
-				surface->geo->streamVertexCache ||
-				surface->geo->deformedSurfaceInstance ||
-				surface->geo->hardwareSkinnedSurface ||
-				surface->geo->frameAlloced || surface->geo->weightCache != NULL ||
-				( rayTracingSurface->space->model != NULL && idStr::Icmp(
-					rayTracingSurface->space->model->Name(), "_MD5_Snapshot_" ) == 0 );
-			geometry.geometryOwner = geometry.deforming &&
-				rayTracingSurface->space->entityDef != NULL ?
-				static_cast< const void* >( rayTracingSurface->space->entityDef ) :
-				static_cast< const void* >( surface->geo );
-			geometry.surfaceId = surface->surfID;
-			geometry.vertexBuffer = vertexResource->buffer;
-			geometry.vertexOffset = vertexCacheBlock->offset;
-			geometry.vertexCount = surface->geo->numVerts;
-			geometry.indexBuffer = indexResource->buffer;
-			geometry.indexOffset = indexCacheBlock->offset;
-			geometry.indexCount = surface->geo->numIndexes;
-			const float* modelMatrix = rayTracingSurface->space->modelMatrix;
-			geometry.transform[ 0 ] = modelMatrix[ 0 ];
-			geometry.transform[ 1 ] = modelMatrix[ 4 ];
-			geometry.transform[ 2 ] = modelMatrix[ 8 ];
-			geometry.transform[ 3 ] = modelMatrix[ 12 ];
-			geometry.transform[ 4 ] = modelMatrix[ 1 ];
-			geometry.transform[ 5 ] = modelMatrix[ 5 ];
-			geometry.transform[ 6 ] = modelMatrix[ 9 ];
-			geometry.transform[ 7 ] = modelMatrix[ 13 ];
-			geometry.transform[ 8 ] = modelMatrix[ 2 ];
-			geometry.transform[ 9 ] = modelMatrix[ 6 ];
-			geometry.transform[ 10 ] = modelMatrix[ 10 ];
-			geometry.transform[ 11 ] = modelMatrix[ 14 ];
-			AppendRayTracingInstances( rayTracingGeometries, geometry,
-				rayTracingSurface->space, view );
+			const rayTracedShadowCasting_t shadowCasting =
+				R_RayTracedSpaceShadows( rayTracingSurface->space, view );
+			if ( !shadowCasting.excludeFromScene ) {
+				const bool onlyAtmos =
+					surface->material->TestMaterialFlag( MF_ONLYATMOSPHEREINTERACTION );
+				// frameAlloced geometry exists for one frame only: the imposter cards
+				// (#315) are billboards with no scene identity, and retail had no ray
+				// tracing for them, so they stay out of the BLAS.
+				sdRayTracingGeometry geometry;
+				memset( &geometry, 0, sizeof( geometry ) );
+				geometry.castsShadow = !onlyAtmos && shadowCasting.castsPointShadow;
+				geometry.castsSunShadow = shadowCasting.castsSunShadow;
+				// Streamed surfaces (streamVertexCache / TAG_TEMP) sit at a new frame-arena
+				// offset every frame, so their acceleration structures cannot be cached.
+				geometry.deforming = surface->geo->deformedSurface ||
+					surface->geo->streamVertexCache ||
+					surface->geo->deformedSurfaceInstance ||
+					surface->geo->hardwareSkinnedSurface ||
+					surface->geo->frameAlloced || surface->geo->weightCache != NULL ||
+					vertexCacheBlock->tag == TAG_TEMP || indexCacheBlock->tag == TAG_TEMP ||
+					( rayTracingSurface->space->model != NULL && idStr::Icmp(
+						rayTracingSurface->space->model->Name(), "_MD5_Snapshot_" ) == 0 );
+				geometry.geometryOwner = geometry.deforming &&
+					rayTracingSurface->space->entityDef != NULL ?
+					static_cast< const void* >( rayTracingSurface->space->entityDef ) :
+					static_cast< const void* >( surface->geo );
+				geometry.surfaceId = surface->surfID;
+				geometry.vertexBuffer = vertexResource->buffer;
+				geometry.vertexOffset = vertexCacheBlock->offset;
+				geometry.vertexCount = surface->geo->numVerts;
+				geometry.indexBuffer = indexResource->buffer;
+				geometry.indexOffset = indexCacheBlock->offset;
+				geometry.indexCount = surface->geo->numIndexes;
+				const float* modelMatrix = rayTracingSurface->space->modelMatrix;
+				geometry.transform[ 0 ] = modelMatrix[ 0 ];
+				geometry.transform[ 1 ] = modelMatrix[ 4 ];
+				geometry.transform[ 2 ] = modelMatrix[ 8 ];
+				geometry.transform[ 3 ] = modelMatrix[ 12 ];
+				geometry.transform[ 4 ] = modelMatrix[ 1 ];
+				geometry.transform[ 5 ] = modelMatrix[ 5 ];
+				geometry.transform[ 6 ] = modelMatrix[ 9 ];
+				geometry.transform[ 7 ] = modelMatrix[ 13 ];
+				geometry.transform[ 8 ] = modelMatrix[ 2 ];
+				geometry.transform[ 9 ] = modelMatrix[ 6 ];
+				geometry.transform[ 10 ] = modelMatrix[ 10 ];
+				geometry.transform[ 11 ] = modelMatrix[ 14 ];
+				AppendRayTracingInstances( rayTracingGeometries, geometry,
+					rayTracingSurface->space, view );
+			}
 		}
 		state->worldResourceReady++;
 		VkDescriptorSet materialDescriptorSet = VK_NULL_HANDLE;
@@ -13867,11 +13885,20 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 	}
 	}
 
-	// Animated models the view culled whose shadow may reach it (#536): posed by the
-	// front end, never drawn, and only the shadow rays see them (shadowOnly).
+	// In-view shadow-only meshes (#480) and animated models the view culled whose shadow
+	// may reach it (#536): never drawn, and only the shadow rays see them (shadowOnly).
 	const int rayTracingShadowCasters = R_RayTracingIsInitialized() ? view->numRayTracingShadowCasters : 0;
 	for ( int casterIndex = 0; casterIndex < rayTracingShadowCasters; ++casterIndex ) {
 		const drawSurf_s* caster = view->rayTracingShadowCasters[ casterIndex ];
+		const rayTracedShadowCasting_t shadowCasting =
+			R_RayTracedSpaceShadows( caster->space, view );
+		const bool onlyAtmos = caster->material != NULL &&
+			caster->material->TestMaterialFlag( MF_ONLYATMOSPHEREINTERACTION );
+		const bool castsPointShadow = !onlyAtmos && shadowCasting.castsPointShadow;
+		const bool castsSunShadow = shadowCasting.castsSunShadow;
+		if ( shadowCasting.excludeFromScene || ( !castsPointShadow && !castsSunShadow ) ) {
+			continue;
+		}
 		const vertCache_t* vertexCacheBlock = caster->geo->ambientCache;
 		const vertCache_t* indexCacheBlock = caster->geo->indexCache;
 		if ( vertexCacheBlock == NULL || indexCacheBlock == NULL ) {
@@ -13886,10 +13913,17 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 		}
 		sdRayTracingGeometry geometry;
 		memset( &geometry, 0, sizeof( geometry ) );
-		// posed this view, as an animated model in view is (_MD5_Snapshot_)
-		geometry.deforming = true;
-		geometry.geometryOwner = caster->space->entityDef != NULL ?
-			static_cast< const void* >( caster->space->entityDef ) : static_cast< const void* >( caster->geo );
+		geometry.deforming = caster->geo->deformedSurface ||
+			caster->geo->streamVertexCache ||
+			caster->geo->deformedSurfaceInstance ||
+			caster->geo->hardwareSkinnedSurface ||
+			caster->geo->frameAlloced || caster->geo->weightCache != NULL ||
+			vertexCacheBlock->tag == TAG_TEMP || indexCacheBlock->tag == TAG_TEMP ||
+			( caster->space->model != NULL && idStr::Icmp(
+				caster->space->model->Name(), "_MD5_Snapshot_" ) == 0 );
+		geometry.geometryOwner = geometry.deforming && caster->space->entityDef != NULL ?
+			static_cast< const void* >( caster->space->entityDef ) :
+			static_cast< const void* >( caster->geo );
 		geometry.surfaceId = caster->surfID;
 		geometry.vertexBuffer = vertexResource->buffer;
 		geometry.vertexOffset = vertexCacheBlock->offset;
@@ -13904,6 +13938,8 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 			}
 		}
 		geometry.shadowOnly = true;
+		geometry.castsShadow = castsPointShadow;
+		geometry.castsSunShadow = castsSunShadow;
 		AppendRayTracingInstances( rayTracingGeometries, geometry, caster->space, view );
 	}
 

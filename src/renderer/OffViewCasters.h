@@ -308,11 +308,12 @@ the view sees (#536). lighting.comp traces each lit point's ray towards the sun,
 sunDistance long (0: the sun casts no shadow), and towards each point light it is within
 the sphere of, up to the light. So the box shadows the view if the sun's rays carry its
 shadow there (R_ParallelShadowMayReachView, against the rays), or if it is inside a
-light's sphere and that light's shadow of it, which ends at the sphere, may reach the
-view (R_PointShadowMayReachView). suppressedLightId: the entity's
-suppressShadowInLightID; that light needs no shadow of it, so it alone does not get the
-model posed. Once posed for another light, the model stops that light's shadow rays too:
-the scene has one instance of it for every light. Conservative, as the tests it takes.
+light's sphere and that light's shadow of it, which ends at the sphere, may reach the view
+(R_PointShadowMayReachView). suppressedLightId: the entity's suppressShadowInLightID;
+for the sun (atmosphere light), SUN_SHADOW_CASTER_MASK is dropped on the instance itself;
+for a non-sun point light, it leaves that light out of the reach test (once posed for
+another light, the model still stops non-sun point-light rays under SHADOW_CASTER_MASK,
+which is shared across point lights). Conservative, as the tests it takes.
 ====================
 */
 inline bool R_RayTracedShadowMayReachView( const idVec3 corners[ 8 ], const idBounds& worldBox,
@@ -350,16 +351,89 @@ struct offViewRaySurface_t {
 ====================
 R_RayTracedShadowSurface
 
-Whether ray tracing takes a surface of an animated model the view culled into the
-shadow rays' scene (#536): what it takes of one in view (VulkanBackend.cpp's world
-pass), a drawn surface that casts a shadow and is not translucent. A shadow-only mesh
-(forceShadows and no stages, #480) is left out there, so here too: a model then casts
-the same shadow in view and out of it.
+Whether ray tracing takes a surface into its shadow rays' scene (#536): any CPU-accessible
+surface whose material casts a shadow, excluding translucent drawn surfaces and frame-temp
+imposters.  Shadow-only meshes (!drawn: forceShadows with no draw stages, #480) default to
+MC_TRANSLUCENT in idMaterial::Parse (numStages == 0) unless forceOpaque is set, so
+!surface.drawn bypasses the drawn-surface translucency filter.
 ====================
 */
 inline bool R_RayTracedShadowSurface( const offViewRaySurface_t& surface ) {
-	return surface.drawn && surface.castsShadow && !surface.translucent && !surface.hardwareSkinned &&
-		!surface.frameAlloced;
+	return surface.castsShadow && ( !surface.drawn || !surface.translucent ) &&
+		!surface.hardwareSkinned && !surface.frameAlloced;
+}
+
+// An entity's shadow-casting traits for a view (ray tracing, in view and off view, #536)
+struct rayTracedShadowEntity_t {
+	bool	hasEntity;				// space->entityDef != NULL (world space has none: casts everywhere)
+	bool	noShadow;				// entity->flags.noShadow
+	bool	weaponDepthHack;		// space->weaponDepthHack || entity->flags.weaponDepthHack
+	bool	modelDepthHack;			// space->modelDepthHack != 0 || entity->modelDepthHack != 0
+	bool	suppressedInView;		// entity->suppressShadowInViewID != 0 && == viewID
+	bool	outOfShadowRange;		// !R_EntityShadowInViewRange (shadowSpec or shadowVisDistMult)
+	bool	dontCastFromAtmosLight;	// entity->flags.dontCastFromAtmosLight
+	bool	suppressedInSunLight;	// entity->suppressShadowInLightID != 0 && == sunLightId
+};
+
+// What ray-traced roles a space's geometry may take in the TLAS (#536)
+struct rayTracedShadowCasting_t {
+	bool	excludeFromScene;		// depth-hacked (weaponDepthHack / modelDepthHack): leave out of TLAS whole
+	bool	castsPointShadow;		// SHADOW_CASTER_MASK (point-light shadow rays)
+	bool	castsSunShadow;			// SUN_SHADOW_CASTER_MASK (sun shadow rays)
+};
+
+/*
+====================
+R_RayTracedEntityShadowTraits
+
+An entity's ray-traced shadow limits from its renderEntity_t and viewEntity_s depth
+hacks, matching the stencil pass's per-view limits (noShadow, depth hacks,
+suppressShadowInViewID, shadowSpec/shadowVisDistMult, dontCastFromAtmosLight, and
+suppressShadowInLightID against the atmosphere light).
+====================
+*/
+inline rayTracedShadowEntity_t R_RayTracedEntityShadowTraits( const renderEntity_t* entity,
+		bool spaceWeaponDepthHack, float spaceModelDepthHack, bool inShadowRange,
+		int viewID, int sunLightId ) {
+	rayTracedShadowEntity_t traits;
+	memset( &traits, 0, sizeof( traits ) );
+	if ( entity == NULL ) {
+		return traits;
+	}
+	traits.hasEntity = true;
+	traits.noShadow = entity->flags.noShadow;
+	traits.weaponDepthHack = spaceWeaponDepthHack || entity->flags.weaponDepthHack;
+	traits.modelDepthHack = spaceModelDepthHack != 0.0f || entity->modelDepthHack != 0.0f;
+	traits.suppressedInView = entity->suppressShadowInViewID != 0 && entity->suppressShadowInViewID == viewID;
+	traits.outOfShadowRange = !inShadowRange;
+	traits.dontCastFromAtmosLight = entity->flags.dontCastFromAtmosLight;
+	traits.suppressedInSunLight = sunLightId != 0 && entity->suppressShadowInLightID != 0 &&
+		entity->suppressShadowInLightID == sunLightId;
+	return traits;
+}
+
+/*
+====================
+R_RayTracedEntityShadows
+
+Whether ray tracing excludes a space from the TLAS (depth-hacked viewmodels/models),
+and whether its geometry casts point-light shadows and sun shadows (#536). Drawn
+surfaces of a noShadow/suppressed/out-of-range entity keep SCENE_MASK (for camera
+self-hit and water reflections) while dropping both shadow masks.
+====================
+*/
+inline rayTracedShadowCasting_t R_RayTracedEntityShadows( const rayTracedShadowEntity_t& entity ) {
+	rayTracedShadowCasting_t casting;
+	casting.excludeFromScene = entity.hasEntity && ( entity.weaponDepthHack || entity.modelDepthHack );
+	if ( casting.excludeFromScene ||
+			( entity.hasEntity && ( entity.noShadow || entity.suppressedInView || entity.outOfShadowRange ) ) ) {
+		casting.castsPointShadow = false;
+		casting.castsSunShadow = false;
+		return casting;
+	}
+	casting.castsPointShadow = true;
+	casting.castsSunShadow = !( entity.hasEntity && ( entity.dontCastFromAtmosLight || entity.suppressedInSunLight ) );
+	return casting;
 }
 
 #endif /* !__RENDERER_OFFVIEWCASTERS_H__ */
