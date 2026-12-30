@@ -540,6 +540,24 @@ def main(argv):
             time.sleep(1.5)
         return False
 
+    def reset_badger():
+        """Return the badger to its marked spawn pose. While the player is away in
+        the trojan and husky checks (~80 s), the abandoned badger can decay and
+        respawn on its pad with a new spawnId (#555): resetVehicle then answers
+        'no mark' and would silently leave every subsequent drive phase un-reset
+        until the badger wedges against a barrier. Re-mark a freshly spawned
+        badger at its pad so later drive phases reset cleanly."""
+        mark = srv.mark()
+        srv.send(f"resetVehicle {BADGER}")
+        hit = srv.wait_for(lambda t: "RESET_VEHICLE:" in t, 3.0, mark)
+        if hit and "no mark" in hit[1].text:
+            print(f"[seat] {BADGER} lost its resetVehicle mark (respawned); re-marking at pad", flush=True)
+            srv.send(f"resetVehicle {BADGER} mark")
+            rehit = srv.wait_for(lambda t: "RESET_VEHICLE:" in t, 3.0, hit[0] + 1)
+            if not rehit or "marked at" not in rehit[1].text:
+                raise Failed(f"could not re-mark {BADGER} after respawn ({rehit[1].text if rehit else 'timeout'})")
+        time.sleep(1.5)
+
     def phase(name, cap, drive, check_launch=True, mode=0, stalled=None, reseat=None, rerun=None):
         """One drive phase's draws, from the driver's seat in view mode `mode` (None: whatever
         seat the caller set up, unchecked). A disturbed phase is driven again once the badger
@@ -559,9 +577,7 @@ def main(argv):
                 # the badger back where the test marked it, at rest: the drive legs leave it further
                 # out every phase (it reverses slower than it drives), onto ground that can
                 # throw it (#84); resetVehicle is a cheat the test servers allow
-                # (a badger that replaced a destroyed one has no mark and stays where it is)
-                srv.send(f"resetVehicle {BADGER}")
-                time.sleep(1.5)
+                reset_badger()
             if mode is not None and not seat_in_mode(mode):
                 raise Failed(f"phase {name} at cap {cap}: could not seat the player in the driver's seat, view mode {mode}")
             begin = obs.mark()
