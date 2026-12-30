@@ -49,7 +49,8 @@ from test_remote_client_map_change import READY  # noqa: E402
 from test_sun_shadows import DevmapClient, FRAME, GATE, MCP, MAX_MOVED, MIN_SHADOW, share  # noqa: E402
 
 RT_ACTIVE = "Ray tracing: Vulkan ray-query lighting active"
-RT_UNAVAILABLE_RE = re.compile(r"Vulkan ray tracing (unavailable|initialization failed).*")
+RT_INIT_FAILED = "Vulkan ray tracing initialization failed"
+RT_UNAVAILABLE_RE = re.compile(r"Vulkan ray tracing unavailable.*")
 
 CANYON_BASE_VIEW = "-9710 -9379 2257 315 35 0"
 CANYON_OFFVIEW_TROJAN_VIEW = "-9150 -10100 1780 155 24 0"
@@ -115,6 +116,9 @@ def main() -> int:
                 raise Failed("the client never loaded canyon")
             lines = [ln.text for ln in gfx.snapshot()]
             if not any(RT_ACTIVE in s for s in lines):
+                init_failed = [s.strip() for s in lines if RT_INIT_FAILED in s]
+                if init_failed:
+                    raise Failed(f"ray tracing initialization failed on an RT-capable host: {init_failed[0]}")
                 reason = next(
                     (m.group(0) for s in lines if (m := RT_UNAVAILABLE_RE.search(s))),
                     "no ray-tracing line",
