@@ -6,6 +6,8 @@
 #ifndef __GUI_MODEL_H__
 #define __GUI_MODEL_H__
 
+#include "VulkanBackend.h"
+
 class idMaterial;
 class idSoundEmitter;
 class idImage;
@@ -112,6 +114,9 @@ private:
 	idList< sdBounds2D >		clipRects;
 	idList< guiTextQuad_t >		textQuads;
 	idList< int >				textQuadStart;	// per string its first quad, then one past the last
+	idList< float >				evaluatedScratch;
+	idList< sdVulkanGuiVertex >	batchedGuiVertices;
+	idList< sdVulkanGuiMaskVertex >	batchedMaskVertices;
 	unsigned int				currentColor;
 	float						materialParms[ MAX_ENTITY_SHADER_PARMS ];
 	bool						clippingEnabled;

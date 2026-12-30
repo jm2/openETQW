@@ -7,12 +7,6 @@
 layout( set = 0, binding = 0 ) uniform sampler2D guiTexture;
 layout( set = 1, binding = 0 ) uniform sampler2D guiMask;
 
-layout( push_constant ) uniform GuiPushConstants {
-	vec4 transform;
-	vec4 color;
-	vec4 mode;
-} pc;
-
 layout( location = 0 ) in vec2 fragmentTexCoord;
 layout( location = 1 ) in vec4 fragmentColor;
 layout( location = 2 ) in vec2 fragmentMaskCoord;

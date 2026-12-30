@@ -13,10 +13,12 @@
 #include "GuiClip.h"
 #include "GuiScreen.h"
 #include "GuiStageColor.h"
+#include "GuiBatch.h"
 #include "DeviceContext.h"
 #include "Material.h"
 #include "Image.h"
 #include "tr_render.h"
+#include "draw_local.h"
 #include "VulkanBackend.h"
 #include "renderbindings.h"
 #include "../decllib/declRenderProgram.h"
@@ -127,6 +129,8 @@ sdGuiModel::sdGuiModel() :
 	primitives.SetGranularity( 256 );
 	texts.SetGranularity( 128 );
 	clipRects.SetGranularity( 8 );
+	batchedGuiVertices.SetGranularity( 1024 );
+	batchedMaskVertices.SetGranularity( 256 );
 }
 
 void sdGuiModel::BeginFrame() {
@@ -828,23 +832,41 @@ void sdGuiModel::SubmitFrame( int windowWidth, int windowHeight ) {
 void sdGuiModel::SubmitFrameVulkan() {
 	// laid out and uploaded before any draw of this frame uses an atlas
 	BuildTextQuads();
-	const float xToClip = 2.0f / GuiScreenWidth();
-	idList< float > evaluated;
-	idList< sdVulkanToolVertex > batchedVertices;
-	batchedVertices.SetGranularity( 1024 );
-	idImage* batchedImage = NULL;
+	vulkanBackend.BeginGuiSubmission();
+	// Snapshot the frame clock once for all GUI material register evaluations
+	// instead of calling Sys_Milliseconds() on every primitive (#475).
+	viewDef_s guiView;
+	memset( &guiView, 0, sizeof( guiView ) );
+	guiView.floatTime = Sys_Milliseconds() * 0.001f;
+
+	batchedGuiVertices.SetNum( 0, false );
+	batchedMaskVertices.SetNum( 0, false );
+	sdVulkanGuiBatchKey batchKey;
 	auto flushBatch = [&]() {
-		if ( batchedImage != NULL && batchedVertices.Num() > 0 ) {
-			vulkanBackend.DrawGuiTriangles( batchedImage, batchedVertices.Begin(),
-				batchedVertices.Num() );
+		if ( !batchKey.IsValid() ) {
+			return;
 		}
-		batchedVertices.SetNum( 0, false );
-		batchedImage = NULL;
+		if ( batchKey.IsMasked() ) {
+			if ( batchedMaskVertices.Num() > 0 ) {
+				vulkanBackend.DrawGuiMaskedTriangles( batchKey.image, batchKey.mask,
+					batchedMaskVertices.Begin(), batchedMaskVertices.Num(),
+					batchKey.blendIndex );
+			}
+			batchedMaskVertices.SetNum( 0, false );
+		} else {
+			if ( batchedGuiVertices.Num() > 0 ) {
+				vulkanBackend.DrawGuiTriangles( batchKey.image,
+					batchedGuiVertices.Begin(), batchedGuiVertices.Num(),
+					batchKey.blendIndex, batchKey.makeAlpha );
+			}
+			batchedGuiVertices.SetNum( 0, false );
+		}
+		batchKey = sdVulkanGuiBatchKey();
 	};
-	auto selectBatchImage = [&]( idImage* image ) {
-		if ( batchedImage != image ) {
+	auto selectBatch = [&]( const sdVulkanGuiBatchKey& key ) {
+		if ( batchKey != key ) {
 			flushBatch();
-			batchedImage = image;
+			batchKey = key;
 		}
 	};
 	auto submitPrimitive = [&]( const guiPrimitive_t& primitive ) {
@@ -863,13 +885,13 @@ void sdGuiModel::SubmitFrameVulkan() {
 		}
 		idImage* overrideImage = primitive.referenceSound != NULL ?
 			ResolveGuiImage( primitive.material, primitive.referenceSound ) : NULL;
-		evaluated.SetNum( primitive.material->GetNumRegisters(), false );
-		primitive.material->EvaluateRegisters( evaluated.Begin(),
-			primitive.materialParms, NULL, primitive.referenceSound, 0 );
+		evaluatedScratch.SetNum( primitive.material->GetNumRegisters(), false );
+		primitive.material->EvaluateRegisters( evaluatedScratch.Begin(),
+			primitive.materialParms, &guiView, primitive.referenceSound, 0 );
 		for ( int stageIndex = 0; stageIndex < primitive.material->GetNumStages();
 			++stageIndex ) {
 			const materialStage_t* stage = primitive.material->GetStage( stageIndex );
-			if ( evaluated[ stage->conditionRegister ] == 0.0f ) {
+			if ( evaluatedScratch[ stage->conditionRegister ] == 0.0f ) {
 				continue;
 			}
 			idImage* image = ResolveVulkanStageImage( stage, overrideImage );
@@ -896,10 +918,10 @@ void sdGuiModel::SubmitFrameVulkan() {
 			idVec4 stageColor( 1.0f, 1.0f, 1.0f, 1.0f );
 			if ( stage->colorVector != NULL ) {
 				stageColor.Set(
-					evaluated[ stage->colorVector->registers[ 0 ] ],
-					evaluated[ stage->colorVector->registers[ 1 ] ],
-					evaluated[ stage->colorVector->registers[ 2 ] ],
-					evaluated[ stage->colorVector->registers[ 3 ] ] );
+					evaluatedScratch[ stage->colorVector->registers[ 0 ] ],
+					evaluatedScratch[ stage->colorVector->registers[ 1 ] ],
+					evaluatedScratch[ stage->colorVector->registers[ 2 ] ],
+					evaluatedScratch[ stage->colorVector->registers[ 3 ] ] );
 			}
 			const byte* rgba = reinterpret_cast< const byte* >( &primitive.color );
 			const idVec4 vertexColor( rgba[ 0 ] / 255.0f, rgba[ 1 ] / 255.0f,
@@ -914,18 +936,23 @@ void sdGuiModel::SubmitFrameVulkan() {
 				vertices[ vertexIndex ].y = source.xy.y;
 				vertices[ vertexIndex ].s = source.st.x;
 				vertices[ vertexIndex ].t = source.st.y;
+				vertices[ vertexIndex ].r = stageColor.x;
+				vertices[ vertexIndex ].g = stageColor.y;
+				vertices[ vertexIndex ].b = stageColor.z;
+				vertices[ vertexIndex ].a = stageColor.w;
 				if ( stage->diffuseTextureMatrix != NULL ) {
 					const int ( *matrix )[ 3 ] = stage->diffuseTextureMatrix->matrix;
 					vertices[ vertexIndex ].s =
-						evaluated[ matrix[ 0 ][ 0 ] ] * source.st.x +
-						evaluated[ matrix[ 0 ][ 1 ] ] * source.st.y +
-						evaluated[ matrix[ 0 ][ 2 ] ];
+						evaluatedScratch[ matrix[ 0 ][ 0 ] ] * source.st.x +
+						evaluatedScratch[ matrix[ 0 ][ 1 ] ] * source.st.y +
+						evaluatedScratch[ matrix[ 0 ][ 2 ] ];
 					vertices[ vertexIndex ].t =
-						evaluated[ matrix[ 1 ][ 0 ] ] * source.st.x +
-						evaluated[ matrix[ 1 ][ 1 ] ] * source.st.y +
-						evaluated[ matrix[ 1 ][ 2 ] ];
+						evaluatedScratch[ matrix[ 1 ][ 0 ] ] * source.st.x +
+						evaluatedScratch[ matrix[ 1 ][ 1 ] ] * source.st.y +
+						evaluatedScratch[ matrix[ 1 ][ 2 ] ];
 				}
 			}
+			const int blendIndex = GuiBlendIndex( stage->drawStateBits );
 			// The trivialMakeAlpha* programs turn the texel's brightness into alpha
 			// (the compass ring, the menu sheets); drawn as plain textures, their
 			// black backgrounds cover what lies under them (#189).
@@ -944,80 +971,69 @@ void sdGuiModel::SubmitFrameVulkan() {
 			if ( mask != NULL && mask->defaulted ) {
 				WarnGuiMaskFallback( mask, "the mask image is missing" );
 			} else if ( mask != NULL ) {
-				sdVulkanGuiMaskVertex maskedVertices[ idWinding2D::MAX_POINTS ];
-				for ( int vertexIndex = 0; vertexIndex < primitive.numVerts; ++vertexIndex ) {
-					maskedVertices[ vertexIndex ].x = vertices[ vertexIndex ].x;
-					maskedVertices[ vertexIndex ].y = vertices[ vertexIndex ].y;
-					maskedVertices[ vertexIndex ].s = vertices[ vertexIndex ].s;
-					maskedVertices[ vertexIndex ].t = vertices[ vertexIndex ].t;
-					maskedVertices[ vertexIndex ].maskS = primitive.verts[ vertexIndex ].maskST.x;
-					maskedVertices[ vertexIndex ].maskT = primitive.verts[ vertexIndex ].maskST.y;
-				}
-				flushBatch();
-				if ( vulkanBackend.DrawGuiMaskedFan( image, mask, maskedVertices,
-					primitive.numVerts, stageColor.ToFloatPtr(), stage->drawStateBits ) ) {
+				if ( vulkanBackend.HasGuiMaskSupport( mask, stage->drawStateBits ) ) {
+					selectBatch( sdVulkanGuiBatchKey( image, mask, blendIndex, false ) );
+					for ( int triangle = 1; triangle + 1 < primitive.numVerts; ++triangle ) {
+						const int fanIndexes[ 3 ] = { 0, triangle, triangle + 1 };
+						for ( int corner = 0; corner < 3; ++corner ) {
+							const int srcIndex = fanIndexes[ corner ];
+							const sdVulkanGuiVertex& source = vertices[ srcIndex ];
+							sdVulkanGuiMaskVertex vertex;
+							vertex.x = source.x;
+							vertex.y = source.y;
+							vertex.s = source.s;
+							vertex.t = source.t;
+							vertex.maskS = primitive.verts[ srcIndex ].maskST.x;
+							vertex.maskT = primitive.verts[ srcIndex ].maskST.y;
+							vertex.r = source.r;
+							vertex.g = source.g;
+							vertex.b = source.b;
+							vertex.a = source.a;
+							batchedMaskVertices.Append( vertex );
+						}
+					}
 					continue;
 				}
-				if ( !cvarSystem->GetCVarBool( "r_vkSkipGui" ) ) {
-					WarnGuiMaskFallback( mask, "no mask pipeline or descriptor" );
-				}
+				WarnGuiMaskFallback( mask, "no mask pipeline or descriptor" );
 			}
-			if ( ( stage->drawStateBits & 0xFF ) == 0x65 && !makeAlpha ) {
-				selectBatchImage( image );
-				for ( int triangle = 1; triangle + 1 < primitive.numVerts; ++triangle ) {
-					const int fanIndexes[ 3 ] = { 0, triangle, triangle + 1 };
-					for ( int corner = 0; corner < 3; ++corner ) {
-						const sdVulkanGuiVertex& source = vertices[ fanIndexes[ corner ] ];
-						sdVulkanToolVertex vertex;
-						vertex.x = source.x * xToClip - 1.0f;
-						vertex.y = 1.0f - source.y * ( 2.0f / 480.0f );
-						vertex.z = 0.0f;
-						vertex.w = 1.0f;
-						vertex.s = source.s;
-						vertex.t = source.t;
-						vertex.r = stageColor.x;
-						vertex.g = stageColor.y;
-						vertex.b = stageColor.z;
-						vertex.a = stageColor.w;
-						batchedVertices.Append( vertex );
-					}
+			// Batch all unmasked GUI draws across every blend mode and makeAlpha (#475).
+			selectBatch( sdVulkanGuiBatchKey( image, NULL, blendIndex, makeAlpha ) );
+			for ( int triangle = 1; triangle + 1 < primitive.numVerts; ++triangle ) {
+				const int fanIndexes[ 3 ] = { 0, triangle, triangle + 1 };
+				for ( int corner = 0; corner < 3; ++corner ) {
+					batchedGuiVertices.Append( vertices[ fanIndexes[ corner ] ] );
 				}
-			} else {
-				flushBatch();
-				vulkanBackend.DrawGuiFan( image, vertices, primitive.numVerts,
-					stageColor.ToFloatPtr(), stage->drawStateBits, makeAlpha );
 			}
 		}
 	};
 
 	auto submitText = [&]( int textIndex ) {
+		const int alphaBlendIndex = GuiBlendIndex( 0x65 );
 		for ( int i = textQuadStart[ textIndex ]; i < textQuadStart[ textIndex + 1 ]; i++ ) {
 			const guiTextQuad_t& quad = textQuads[ i ];
-			selectBatchImage( quad.image );
+			selectBatch( sdVulkanGuiBatchKey( quad.image, NULL, alphaBlendIndex, false ) );
 			const byte* rgba = reinterpret_cast< const byte* >( &quad.color );
-			const float left = quad.x0 * xToClip - 1.0f;
-			const float right = quad.x1 * xToClip - 1.0f;
-			const float top = 1.0f - quad.y0 * ( 2.0f / 480.0f );
-			const float bottom = 1.0f - quad.y1 * ( 2.0f / 480.0f );
+			const float r = rgba[ 0 ] / 255.0f;
+			const float g = rgba[ 1 ] / 255.0f;
+			const float b = rgba[ 2 ] / 255.0f;
+			const float a = rgba[ 3 ] / 255.0f;
 			const float positions[ 4 ][ 4 ] = {
-				{ left, top, quad.s0, quad.t0 }, { right, top, quad.s1, quad.t0 },
-				{ right, bottom, quad.s1, quad.t1 }, { left, bottom, quad.s0, quad.t1 }
+				{ quad.x0, quad.y0, quad.s0, quad.t0 }, { quad.x1, quad.y0, quad.s1, quad.t0 },
+				{ quad.x1, quad.y1, quad.s1, quad.t1 }, { quad.x0, quad.y1, quad.s0, quad.t1 }
 			};
 			const int corners[ 6 ] = { 0, 1, 2, 0, 2, 3 };
 			for ( int c = 0; c < 6; c++ ) {
 				const float* p = positions[ corners[ c ] ];
-				sdVulkanToolVertex vertex;
+				sdVulkanGuiVertex vertex;
 				vertex.x = p[ 0 ];
 				vertex.y = p[ 1 ];
-				vertex.z = 0.0f;
-				vertex.w = 1.0f;
 				vertex.s = p[ 2 ];
 				vertex.t = p[ 3 ];
-				vertex.r = rgba[ 0 ] / 255.0f;
-				vertex.g = rgba[ 1 ] / 255.0f;
-				vertex.b = rgba[ 2 ] / 255.0f;
-				vertex.a = rgba[ 3 ] / 255.0f;
-				batchedVertices.Append( vertex );
+				vertex.r = r;
+				vertex.g = g;
+				vertex.b = b;
+				vertex.a = a;
+				batchedGuiVertices.Append( vertex );
 			}
 		}
 	};
