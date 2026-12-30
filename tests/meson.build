@@ -372,6 +372,18 @@ vulkan_surface_stage_test = executable(
 )
 test('vulkan-surface-stage', vulkan_surface_stage_test, suite: 'unit', timeout: 30)
 
+# Vulkan raster lighting pass state deduplication and invalidation (#475)
+vulkan_lighting_pass_state_test = executable(
+  'openetqw-vulkan-lighting-pass-state-test',
+  files('VulkanLightingPassStateTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'],
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('vulkan-lighting-pass-state', vulkan_lighting_pass_state_test, suite: 'unit', timeout: 30)
+
 # Which lit interaction a device's push constants allow
 # (src/renderer/VulkanInteractionVariant.h): 160-223 bytes draw the 40-float lit
 # variant, 224 or more each map's own texture matrix, less the albedo pass (#535)
