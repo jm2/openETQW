@@ -22,6 +22,10 @@ struct sdVulkanGuiVertex {
 	float y;
 	float s;
 	float t;
+	float r;
+	float g;
+	float b;
+	float a;
 };
 
 // a GUI vertex with its mask coordinates (retail's trivialMaskImage, #379)
@@ -32,6 +36,10 @@ struct sdVulkanGuiMaskVertex {
 	float t;
 	float maskS;
 	float maskT;
+	float r;
+	float g;
+	float b;
+	float a;
 };
 
 struct sdVulkanToolVertex {
@@ -83,14 +91,17 @@ public:
 	void DestroyBuffer( const void* owner );
 	// guis/postprocess's postprocess/glow, from the frame's scene so far (#233)
 	bool DrawPostProcessGlow();
-	bool DrawGuiFan( const void* imageOwner, const sdVulkanGuiVertex* vertices,
-		int vertexCount, const float* color, int drawStateBits, bool makeAlpha = false );
-	// the image times maskOwner's image at the vertices' mask coordinates (#379)
-	bool DrawGuiMaskedFan( const void* imageOwner, const void* maskOwner,
-		const sdVulkanGuiMaskVertex* vertices, int vertexCount, const float* color,
-		int drawStateBits );
-	bool DrawGuiTriangles( const void* imageOwner,
-		const sdVulkanToolVertex* vertices, int vertexCount );
+	// Resets cached Vulkan GUI pass state before submitting a GUI frame (#475).
+	void BeginGuiSubmission();
+	// Whether masked GUI draws for maskOwner and drawStateBits can use the mask
+	// pipeline (or GUI draws are skipped via r_vkSkipGui); false falls back to unmasked.
+	bool HasGuiMaskSupport( const void* maskOwner, int drawStateBits ) const;
+	// Batched GUI triangle lists, using blendIndex from GuiBlendIndex() (#475).
+	bool DrawGuiTriangles( const void* imageOwner, const sdVulkanGuiVertex* vertices,
+		int vertexCount, int blendIndex, bool makeAlpha = false );
+	// Batched masked GUI triangle lists (retail's trivialMaskImage, #379, #475).
+	bool DrawGuiMaskedTriangles( const void* imageOwner, const void* maskOwner,
+		const sdVulkanGuiMaskVertex* vertices, int vertexCount, int blendIndex );
 	bool DrawOverlayTriangles( const void* imageOwner,
 		const sdVulkanToolVertex* vertices, int vertexCount,
 		int scissorX, int scissorY, int scissorWidth, int scissorHeight );
