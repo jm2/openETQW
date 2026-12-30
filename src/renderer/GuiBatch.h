@@ -30,11 +30,11 @@ inline int GuiBlendIndex( int drawStateBits ) {
 // Rounds a byte offset into the shared GUI vertex buffer up to a multiple of
 // vertexStride so vkCmdDraw can address vertices via firstVertex = offset / stride
 // with the vertex buffer bound once at offset 0.
-inline uint64_t GuiAlignVertexOffset( uint64_t offset, uint64_t vertexStride ) {
+inline std::uint64_t GuiAlignVertexOffset( std::uint64_t offset, std::uint64_t vertexStride ) {
 	if ( vertexStride == 0 ) {
 		return offset;
 	}
-	const uint64_t rem = offset % vertexStride;
+	const std::uint64_t rem = offset % vertexStride;
 	return rem != 0 ? offset + ( vertexStride - rem ) : offset;
 }
 
@@ -92,15 +92,16 @@ struct sdVulkanGuiDrawDelta {
 // descriptor, push-constant and vertex-buffer commands. Must be Reset()
 // whenever another pass or render-pass boundary touches the command buffer.
 struct sdVulkanGuiPassState {
-	bool		viewportScissorSet;
-	uint64_t	boundPipeline;
-	uint64_t	boundLayout;
-	uint64_t	boundSet0;
-	uint64_t	boundSet1;
-	bool		pushConstantsSet;
-	float		pushTransformX;
-	bool		pushMakeAlpha;
-	bool		vertexBufferBound;
+	bool			viewportScissorSet;
+	std::uint64_t	boundPipeline;
+	std::uint64_t	boundLayout;
+	std::uint64_t	boundSet0;
+	std::uint64_t	boundSet1;
+	bool			pushConstantsSet;
+	bool			pushHasMakeAlpha;
+	float			pushTransformX;
+	bool			pushMakeAlpha;
+	bool			vertexBufferBound;
 
 	sdVulkanGuiPassState() {
 		Reset();
@@ -113,13 +114,14 @@ struct sdVulkanGuiPassState {
 		boundSet0 = 0;
 		boundSet1 = 0;
 		pushConstantsSet = false;
+		pushHasMakeAlpha = false;
 		pushTransformX = 0.0f;
 		pushMakeAlpha = false;
 		vertexBufferBound = false;
 	}
 
-	sdVulkanGuiDrawDelta PrepareDraw( uint64_t pipeline, uint64_t layout,
-		uint64_t set0, uint64_t set1, bool hasSet1, float transformX,
+	sdVulkanGuiDrawDelta PrepareDraw( std::uint64_t pipeline, std::uint64_t layout,
+		std::uint64_t set0, std::uint64_t set1, bool hasSet1, float transformX,
 		bool makeAlpha, bool hasMakeAlpha ) {
 		sdVulkanGuiDrawDelta delta;
 		delta.bindViewportScissor = !viewportScissorSet;
@@ -136,6 +138,7 @@ struct sdVulkanGuiPassState {
 			boundSet0 = 0;
 			boundSet1 = 0;
 			pushConstantsSet = false;
+			pushHasMakeAlpha = false;
 		}
 
 		delta.bindDescriptorSet0 = ( boundSet0 != set0 );
@@ -150,12 +153,15 @@ struct sdVulkanGuiPassState {
 
 		delta.pushConstants = !pushConstantsSet ||
 			pushTransformX != transformX ||
-			( hasMakeAlpha && pushMakeAlpha != makeAlpha );
+			( hasMakeAlpha && ( !pushHasMakeAlpha || pushMakeAlpha != makeAlpha ) );
 		if ( delta.pushConstants ) {
 			pushConstantsSet = true;
 			pushTransformX = transformX;
 			if ( hasMakeAlpha ) {
+				pushHasMakeAlpha = true;
 				pushMakeAlpha = makeAlpha;
+			} else {
+				pushHasMakeAlpha = false;
 			}
 		}
 

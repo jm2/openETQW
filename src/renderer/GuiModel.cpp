@@ -835,32 +835,28 @@ void sdGuiModel::SubmitFrameVulkan() {
 	vulkanBackend.BeginGuiSubmission();
 	// Snapshot the frame clock once for all GUI material register evaluations
 	// instead of calling Sys_Milliseconds() on every primitive (#475).
-	viewDef_s guiView;
-	memset( &guiView, 0, sizeof( guiView ) );
+	viewDef_s guiView = {};
 	guiView.floatTime = Sys_Milliseconds() * 0.001f;
 
 	batchedGuiVertices.SetNum( 0, false );
 	batchedMaskVertices.SetNum( 0, false );
 	sdVulkanGuiBatchKey batchKey;
 	auto flushBatch = [&]() {
-		if ( !batchKey.IsValid() ) {
-			return;
-		}
-		if ( batchKey.IsMasked() ) {
-			if ( batchedMaskVertices.Num() > 0 ) {
-				vulkanBackend.DrawGuiMaskedTriangles( batchKey.image, batchKey.mask,
-					batchedMaskVertices.Begin(), batchedMaskVertices.Num(),
-					batchKey.blendIndex );
-			}
-			batchedMaskVertices.SetNum( 0, false );
-		} else {
-			if ( batchedGuiVertices.Num() > 0 ) {
+		if ( batchKey.IsValid() ) {
+			if ( batchKey.IsMasked() ) {
+				if ( batchedMaskVertices.Num() > 0 ) {
+					vulkanBackend.DrawGuiMaskedTriangles( batchKey.image, batchKey.mask,
+						batchedMaskVertices.Begin(), batchedMaskVertices.Num(),
+						batchKey.blendIndex );
+				}
+			} else if ( batchedGuiVertices.Num() > 0 ) {
 				vulkanBackend.DrawGuiTriangles( batchKey.image,
 					batchedGuiVertices.Begin(), batchedGuiVertices.Num(),
 					batchKey.blendIndex, batchKey.makeAlpha );
 			}
-			batchedGuiVertices.SetNum( 0, false );
 		}
+		batchedGuiVertices.SetNum( 0, false );
+		batchedMaskVertices.SetNum( 0, false );
 		batchKey = sdVulkanGuiBatchKey();
 	};
 	auto selectBatch = [&]( const sdVulkanGuiBatchKey& key ) {
@@ -1011,6 +1007,9 @@ void sdGuiModel::SubmitFrameVulkan() {
 		const int alphaBlendIndex = GuiBlendIndex( 0x65 );
 		for ( int i = textQuadStart[ textIndex ]; i < textQuadStart[ textIndex + 1 ]; i++ ) {
 			const guiTextQuad_t& quad = textQuads[ i ];
+			if ( quad.image == NULL ) {
+				continue;
+			}
 			selectBatch( sdVulkanGuiBatchKey( quad.image, NULL, alphaBlendIndex, false ) );
 			const byte* rgba = reinterpret_cast< const byte* >( &quad.color );
 			const float r = rgba[ 0 ] / 255.0f;

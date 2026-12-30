@@ -676,7 +676,7 @@ struct sdVulkanBackendState {
 	VkPipeline			toolPipeline;
 	VkPipeline			toolBlendPipeline;
 	// the tool blend pipeline at the main pass's sample count, for the overlay
-	// triangles drawn into it (GUI batches, the metrics overlay; #423)
+	// triangles drawn into it (the metrics overlay; #423)
 	VkPipeline			overlayBlendPipeline;
 	VkPipeline			toolDepthPipeline;
 	VkPipeline			toolDepthBlendPipeline;
@@ -5793,22 +5793,30 @@ void CreateGuiMaskPipelines( sdVulkanBackendState& state,
 	memcpy( shaderStages, guiInfo.pStages, sizeof( shaderStages ) );
 	shaderStages[ 0 ].module = vertexModule;
 	shaderStages[ 1 ].module = fragmentModule;
+	static_assert( sizeof( sdVulkanGuiMaskVertex ) == sizeof( float ) * 10,
+		"sdVulkanGuiMaskVertex must remain tightly packed for guimask.vert" );
 	VkVertexInputBindingDescription vertexBinding;
 	vertexBinding.binding = 0;
 	vertexBinding.stride = sizeof( sdVulkanGuiMaskVertex );
 	vertexBinding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
 	VkVertexInputAttributeDescription vertexAttributes[ 4 ];
 	memset( vertexAttributes, 0, sizeof( vertexAttributes ) );
-	for ( int i = 0; i < 3; i++ ) {
-		vertexAttributes[ i ].location = i;
-		vertexAttributes[ i ].binding = 0;
-		vertexAttributes[ i ].format = VK_FORMAT_R32G32_SFLOAT;
-		vertexAttributes[ i ].offset = sizeof( float ) * 2 * i;
-	}
+	vertexAttributes[ 0 ].location = 0;
+	vertexAttributes[ 0 ].binding = 0;
+	vertexAttributes[ 0 ].format = VK_FORMAT_R32G32_SFLOAT;
+	vertexAttributes[ 0 ].offset = static_cast< uint32_t >( offsetof( sdVulkanGuiMaskVertex, x ) );
+	vertexAttributes[ 1 ].location = 1;
+	vertexAttributes[ 1 ].binding = 0;
+	vertexAttributes[ 1 ].format = VK_FORMAT_R32G32_SFLOAT;
+	vertexAttributes[ 1 ].offset = static_cast< uint32_t >( offsetof( sdVulkanGuiMaskVertex, s ) );
+	vertexAttributes[ 2 ].location = 2;
+	vertexAttributes[ 2 ].binding = 0;
+	vertexAttributes[ 2 ].format = VK_FORMAT_R32G32_SFLOAT;
+	vertexAttributes[ 2 ].offset = static_cast< uint32_t >( offsetof( sdVulkanGuiMaskVertex, maskS ) );
 	vertexAttributes[ 3 ].location = 3;
 	vertexAttributes[ 3 ].binding = 0;
 	vertexAttributes[ 3 ].format = VK_FORMAT_R32G32B32A32_SFLOAT;
-	vertexAttributes[ 3 ].offset = sizeof( float ) * 6;
+	vertexAttributes[ 3 ].offset = static_cast< uint32_t >( offsetof( sdVulkanGuiMaskVertex, r ) );
 	VkPipelineVertexInputStateCreateInfo vertexInput = *guiInfo.pVertexInputState;
 	vertexInput.vertexBindingDescriptionCount = 1;
 	vertexInput.pVertexBindingDescriptions = &vertexBinding;
@@ -5991,6 +5999,8 @@ bool CreateGuiResources( sdVulkanBackendState& state ) {
 	shaderStages[ 1 ].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
 	shaderStages[ 1 ].module = fragmentModule;
 	shaderStages[ 1 ].pName = "main";
+	static_assert( sizeof( sdVulkanGuiVertex ) == sizeof( float ) * 8,
+		"sdVulkanGuiVertex must remain tightly packed for gui.vert" );
 	VkVertexInputBindingDescription vertexBinding;
 	vertexBinding.binding = 0;
 	vertexBinding.stride = sizeof( sdVulkanGuiVertex );
@@ -6000,15 +6010,15 @@ bool CreateGuiResources( sdVulkanBackendState& state ) {
 	vertexAttributes[ 0 ].location = 0;
 	vertexAttributes[ 0 ].binding = 0;
 	vertexAttributes[ 0 ].format = VK_FORMAT_R32G32_SFLOAT;
-	vertexAttributes[ 0 ].offset = 0;
+	vertexAttributes[ 0 ].offset = static_cast< uint32_t >( offsetof( sdVulkanGuiVertex, x ) );
 	vertexAttributes[ 1 ].location = 1;
 	vertexAttributes[ 1 ].binding = 0;
 	vertexAttributes[ 1 ].format = VK_FORMAT_R32G32_SFLOAT;
-	vertexAttributes[ 1 ].offset = sizeof( float ) * 2;
+	vertexAttributes[ 1 ].offset = static_cast< uint32_t >( offsetof( sdVulkanGuiVertex, s ) );
 	vertexAttributes[ 2 ].location = 2;
 	vertexAttributes[ 2 ].binding = 0;
 	vertexAttributes[ 2 ].format = VK_FORMAT_R32G32B32A32_SFLOAT;
-	vertexAttributes[ 2 ].offset = sizeof( float ) * 4;
+	vertexAttributes[ 2 ].offset = static_cast< uint32_t >( offsetof( sdVulkanGuiVertex, r ) );
 	VkPipelineVertexInputStateCreateInfo vertexInput;
 	memset( &vertexInput, 0, sizeof( vertexInput ) );
 	vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -8115,6 +8125,7 @@ bool sdVulkanBackend::BeginFrame( int width, int height ) {
 	frame.guiVertexOverflowWarned = false;
 	frame.guiIndexOverflowWarned = false;
 	state->guiPassState.Reset();
+	state->guiTransformX = 0.0f;
 	frame.imageUploadOffset = 0;
 	frame.imageUploadRecorded = false;
 	frame.imagesCreated = 0;
@@ -8740,6 +8751,7 @@ bool sdVulkanBackend::BeginToolWindow( void* nativeWindow, int width, int height
 	frame.guiVertexOverflowWarned = false;
 	frame.guiIndexOverflowWarned = false;
 	state->guiPassState.Reset();
+	state->guiTransformX = 0.0f;
 	VkResult acquireResult = state->AcquireNextImageKHR( state->device,
 		tool->swapchain, UINT64_MAX, frame.imageAvailable, VK_NULL_HANDLE,
 		&state->toolImageIndex );
@@ -13915,11 +13927,11 @@ bool sdVulkanBackend::DrawPostProcessGlow() {
 namespace {
 
 template< typename Handle >
-inline uint64_t VulkanHandleKey( Handle handle ) {
+inline std::uint64_t VulkanHandleKey( Handle handle ) {
 	if constexpr ( std::is_pointer< Handle >::value ) {
-		return static_cast< uint64_t >( reinterpret_cast< uintptr_t >( handle ) );
+		return static_cast< std::uint64_t >( reinterpret_cast< std::uintptr_t >( handle ) );
 	} else {
-		return static_cast< uint64_t >( handle );
+		return static_cast< std::uint64_t >( handle );
 	}
 }
 
@@ -13942,8 +13954,8 @@ bool DrawGuiTriangleList( sdVulkanBackendState& state, VkPipeline pipeline,
 	sdVulkanFrame& frame = state.frames[ state.frameIndex ];
 	const VkDeviceSize vertexBytes = static_cast< VkDeviceSize >( vertexCount ) * vertexSize;
 	const VkDeviceSize vertexOffset = static_cast< VkDeviceSize >(
-		GuiAlignVertexOffset( static_cast< uint64_t >( frame.guiVertexOffset ),
-			static_cast< uint64_t >( vertexSize ) ) );
+		GuiAlignVertexOffset( static_cast< std::uint64_t >( frame.guiVertexOffset ),
+			static_cast< std::uint64_t >( vertexSize ) ) );
 	if ( vertexOffset + vertexBytes > VULKAN_GUI_VERTEX_BYTES ) {
 		if ( !frame.guiVertexOverflowWarned ) {
 			common->Warning( "Vulkan GUI vertex stream exceeded %u MiB; remaining draws are skipped",
@@ -14118,6 +14130,18 @@ bool sdVulkanBackend::DrawOverlayTriangles( const void* imageOwner,
 		return false;
 	}
 
+	const int framebufferWidth = static_cast< int >( state->extent.width );
+	const int framebufferHeight = static_cast< int >( state->extent.height );
+	const int left = idMath::ClampInt( 0, framebufferWidth, scissorX );
+	const int top = idMath::ClampInt( 0, framebufferHeight, scissorY );
+	const int right = idMath::ClampInt( left, framebufferWidth,
+		scissorX + scissorWidth );
+	const int bottom = idMath::ClampInt( top, framebufferHeight,
+		scissorY + scissorHeight );
+	if ( right <= left || bottom <= top ) {
+		return false;
+	}
+
 	sdVulkanFrame& frame = state->frames[ state->frameIndex ];
 	const VkDeviceSize vertexBytes = static_cast< VkDeviceSize >( vertexCount ) *
 		sizeof( sdVulkanToolVertex );
@@ -14143,17 +14167,6 @@ bool sdVulkanBackend::DrawOverlayTriangles( const void* imageOwner,
 	viewport.maxDepth = 1.0f;
 	state->CmdSetViewport( frame.commandBuffer, 0, 1, &viewport );
 
-	const int framebufferWidth = static_cast< int >( state->extent.width );
-	const int framebufferHeight = static_cast< int >( state->extent.height );
-	const int left = idMath::ClampInt( 0, framebufferWidth, scissorX );
-	const int top = idMath::ClampInt( 0, framebufferHeight, scissorY );
-	const int right = idMath::ClampInt( left, framebufferWidth,
-		scissorX + scissorWidth );
-	const int bottom = idMath::ClampInt( top, framebufferHeight,
-		scissorY + scissorHeight );
-	if ( right <= left || bottom <= top ) {
-		return false;
-	}
 	VkRect2D scissor;
 	scissor.offset.x = left;
 	scissor.offset.y = top;
