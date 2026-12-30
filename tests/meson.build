@@ -345,6 +345,18 @@ gui_stage_color_test = executable(
 )
 test('gui-stage-color', gui_stage_color_test, suite: 'unit', timeout: 30)
 
+# Vulkan GUI batch keys, vertex stride alignment, and pass state tracking (#475)
+gui_batch_test = executable(
+  'openetqw-gui-batch-test',
+  files('GuiBatchTest.cpp'),
+  include_directories: engine_include_dirs + [include_directories('../src/renderer')],
+  cpp_args: common_engine_defs + ['-DID_DEDICATED'],
+  dependencies: test_deps + [zlib_dep, threads_dep],
+  link_args: test_link_args,
+  install: false,
+)
+test('gui-batch', gui_batch_test, suite: 'unit', timeout: 30)
+
 # What the Vulkan raster passes take from a surface's material stages
 # (src/renderer/VulkanSurfaceStage.h): the light, ambient and fog passes draw the
 # stage the base pass drew, or else the first stage OpenGL's interaction pass
