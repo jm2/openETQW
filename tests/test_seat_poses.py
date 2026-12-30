@@ -540,6 +540,36 @@ def main(argv):
             time.sleep(1.5)
         return False
 
+    def mark_badger(start_idx=None):
+        """Record the badger's parked pad pose for subsequent resetVehicle calls."""
+        mark = srv.mark() if start_idx is None else start_idx
+        srv.send(f"resetVehicle {BADGER} mark")
+        hit = srv.wait_for(lambda t: "RESET_VEHICLE:" in t, 5.0, mark)
+        if not hit or "marked at" not in hit[1].text:
+            raise Failed(f"could not mark {BADGER} ({hit[1].text if hit else 'timeout'})")
+
+    def reset_badger():
+        """Return the badger to its marked spawn pose. While the player is away in
+        the trojan and husky checks (~60 s), the abandoned badger can decay and
+        respawn on its pad with a new spawnId (#555): resetVehicle then answers
+        'no mark' and would silently leave every subsequent drive phase un-reset
+        until the badger wedges against a barrier. Re-mark a freshly spawned
+        badger at its pad so later drive phases reset cleanly."""
+        mark = srv.mark()
+        srv.send(f"resetVehicle {BADGER}")
+        hit = srv.wait_for(lambda t: "RESET_VEHICLE:" in t, 5.0, mark)
+        if not hit:
+            raise Failed(f"resetVehicle {BADGER} timed out")
+        reply = hit[1].text
+        if "no vehicle" in reply:
+            print(f"[seat] {BADGER} absent during resetVehicle ({reply.strip()})", flush=True)
+        elif "no mark" in reply:
+            print(f"[seat] {BADGER} lost its resetVehicle mark (respawned); re-marking at pad", flush=True)
+            mark_badger(hit[0] + 1)
+        elif " to (" not in reply:
+            raise Failed(f"unexpected resetVehicle reply: {reply.strip()}")
+        time.sleep(1.5)
+
     def phase(name, cap, drive, check_launch=True, mode=0, stalled=None, reseat=None, rerun=None):
         """One drive phase's draws, from the driver's seat in view mode `mode` (None: whatever
         seat the caller set up, unchecked). A disturbed phase is driven again once the badger
@@ -559,9 +589,7 @@ def main(argv):
                 # the badger back where the test marked it, at rest: the drive legs leave it further
                 # out every phase (it reverses slower than it drives), onto ground that can
                 # throw it (#84); resetVehicle is a cheat the test servers allow
-                # (a badger that replaced a destroyed one has no mark and stays where it is)
-                srv.send(f"resetVehicle {BADGER}")
-                time.sleep(1.5)
+                reset_badger()
             if mode is not None and not seat_in_mode(mode):
                 raise Failed(f"phase {name} at cap {cap}: could not seat the player in the driver's seat, view mode {mode}")
             begin = obs.mark()
@@ -883,7 +911,7 @@ def main(argv):
         obs.send(f"set g_unlock_vehicleSeats {LISTED}")
         seat_up()
         # where the drive phases start from: the badger parked where it spawned (#84)
-        srv.send(f"resetVehicle {BADGER} mark")
+        mark_badger()
         late_look("driver", (0, 0))
         # the gunner's seat (position 1), cycled to its chase view (mode 1, smooth_free)
         obs.send(f"set g_unlock_vehicleSeats {LISTED},badger:*:smooth_free")
