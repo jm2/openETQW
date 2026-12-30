@@ -31,20 +31,22 @@ All Linux x64 and macOS arm64 GPU/retail-data bugs in Waves 0–2, #542, #553, a
 been resolved (except #505, closed unmerged after matching retail 1.5, and #463, parked for
 a real connected display). Both the Linux x64 Phase F leg (`7823b0a` / `c9e789b6`: 159/159
 runnable PASS, 0 FAIL, 1 SKIP `cross-os`, 44/44 RT0/RT1 screenshots, release package smoke)
-and the macOS arm64 Phase F leg (`4ba7c9fc` / `8046d973` / `c9e789b6`: 154/154 runnable
-PASS, 0 FAIL, 7 platform/setup SKIP, 22/22 RT0 screenshots, MoltenVK & KosmicKrisp `160B`/`128B`
-validation, cold-cache `.app` smokes with Mesa `26.3.1` & `26.3.3`) are complete and posted
-on #529. Wave 4 macOS Mesa `26.3.3` landed in #556 (`ad5262d9`), `#555` landed in #557
-(`0482a828`), and Wave 3 `#475` CPU cuts #558 (`dd25a13f`) and #559 (`26a12e57`) landed on
-`main` (logged in #529 for final cross-platform Phase F verification). Everything remaining
-waits on Windows x64/arm64, Linux arm64, `cross-os`, unlocked-display `#475` measurements,
-or the owner.
+and the macOS arm64 Phase F leg (`4ba7c9fc` (`8046d973`) / `c9e789b6`: 154/154 runnable
+PASS, 0 FAIL, 7 platform/setup SKIP, 22/22 RT0 screenshots, active KosmicKrisp `160B`/`128B`
+validation, MoltenVK `1.4.2` in-play smoke, cold-cache `.app` smokes with Mesa `26.3.1` &
+`26.3.3`) are complete and posted on #529. Wave 4 macOS Mesa `26.3.3` landed in #556
+(`ad5262d9`), `#555` landed in #557 (`0482a828`), and Wave 3 `#475` CPU cuts #558
+(`dd25a13f`) and #559 (`26a12e57`) landed on `main` (logged in #529 for final cross-platform
+Phase F verification across all five platforms, including Linux x64 and macOS arm64).
+Everything remaining waits on Windows x64/arm64, Linux arm64, `cross-os`, final-freeze
+re-checks of #558/#559, unlocked-display `#475` measurements, a real connected display
+(#463), or the owner.
 
 | Item | Landed | What is left | Waiting on |
 |---|---|---|---|
 | game #75, game #76 | game #76 merged as `c9e789b6`. game #75 is closed | — (the engine pins it: next row) | — |
 | Engine pin and J6 | #523 (`22a2bf2b`): `tools/ci/companion.ref` is `c9e789b6`, and `bot-full-server-join` has J6. Verified on Linux x64 (5/5 fail at `545c354`, 5/5 pass at `c9e789b6`, Phase F full suite) and macOS arm64 (Phase F full suite pass) | J6 and full retail suite on Windows x64/arm64 and Linux arm64 (#529) | Phase F (other platforms) |
-| #416 | #524; verified against retail 1.5 Escape menu on Linux x64 and macOS arm64 Phase F; closed (#529) | Phase F runs on remaining platforms | Phase F (other platforms) |
+| #416 | #524; Escape menu verified against retail 1.5 on Linux x64; macOS arm64 Phase F verified `image-match`, `gui-aspect`, `bse-effects`, and 22/22 `--rt 0` screenshots (`escape-menu` skips without X11); closed (#529) | Phase F runs on remaining platforms | Phase F (other platforms) |
 | #436, #456, #392 | Closed, their waived runs in the ledger | Machine-specific checks (#436 listener, #456 4K@200% GNOME, #392 real Xorg/non-US XKB) and arm64 audio runs | Phase F / owner |
 | #317, #318 | Closed; `feat/render-portal-culling` and all four §3.6 stale branches deleted | — | — |
 | #463 | — | Parked, unchanged (`acquire-ahead`, `abandon-acquired-image`, `failed-frame-uploads` passed under offscreen in Phase F Linux x64; still needs a real connected display) | A real, connected display |
@@ -57,19 +59,19 @@ or the owner.
 | #546 | #547 (`059f35e`): Vulkan parses `renderProgram` decls without an OpenGL shader backend. Verified on Linux x64 and macOS arm64; closed | Phase F runs on remaining platforms | Phase F (other platforms) |
 | #484 | #549 (`7397bad`): `DrawText` clips only to the active clip stack, not the layout rect; HUD spare ammo reads `40 / 80` on Vulkan and OpenGL (`hud-minimap-mask` M4 verified on Linux x64 and macOS arm64). Closed | Phase F runs on remaining platforms | Phase F (other platforms) |
 | #418 | Re-tested on macOS arm64 (KosmicKrisp `26.3.3`, 0x and 4x MSAA, `2560x1440` -> High preset -> `3456x2168` fullscreen -> windowed: `alpha=[255,255]`, 0 active Vulkan validation errors, clean render); closed with owner approval | — | — |
-| #553 (found building on macOS) | #554 (`4ba7c9fc`): local `VulkanPortabilitySubset.h` ABI header for `Vulkan-Headers >= 1.4.370` (which removed `VK_KHR_portability_subset` from `vulkan_beta.h`). Verified with Homebrew `1.4.370.0`, pinned `1.4.372`, and MoltenVK `1.4.2`; closed | — | — |
+| #553 (found building on macOS) | #554 (`4ba7c9fc`): local `VulkanPortabilitySubset.h` ABI header for `Vulkan-Headers >= 1.4.370` (which removed `VK_KHR_portability_subset` from `vulkan_beta.h`). Verified with Homebrew `1.4.370.0`, pinned `1.4.372`, and MoltenVK `1.4.2` on macOS arm64; closed | Phase F runs on remaining platforms (rides final freeze) | Phase F (other platforms) |
 | #555 (found in macOS Phase F) | #557 (`0482a828`): `test_seat_poses.py` re-marks `resetVehicle` when the badger respawns during the ~60 s `trojan`/`husky` checks. Verified on macOS arm64 (`seat-poses-devmap` & `seat-poses-listen`); closed | — | — |
 | #482 | #528; verified on Linux x64 against retail 1.5 and on macOS arm64 Phase F screenshots (`canyon` hangar); closed (#529) | Phase F runs on remaining platforms | Phase F (other platforms) |
 | #493 | #548 (`f69ded2`): Vulkan foliage lighting and dynamic interaction face culling match retail (`tree-culling` C3 verified on Linux x64 and macOS arm64). Closed | Phase F runs on remaining platforms | Phase F (other platforms) |
 | #492 | #550 (`ab8048e`): MegaTexture moving-atlas mip count and OpenGL `GL_TEXTURE_MAX_LEVEL` clamp (`megatexture-mips`, `tree-culling` C4 verified on Linux x64 and macOS arm64). Closed | Phase F runs on remaining platforms | Phase F (other platforms) |
-| #475 | #558 (`dd25a13f`, Vulkan GUI batching & pass-state cache: `-66%` GUI draws/frame, `-0.55 ms` on `sewer`) and #559 (`26a12e57`, Vulkan raster lighting pass state cache: `-0.22 ms` on `sewer`) | Unlocked-display 12-map baseline & exit-criterion runs (§6), remaining CPU/GPU cuts as needed, and battle-length owner decision (§10) | Unlocked macOS display, the owner |
-| #469 | #522 (glslang `16.7.0`, macOS Vulkan-Loader `1.4.372`, SPIRV-Tools `1.4.370.0`), #545 (`a1e62f6`: SDL3 `3.4.22` Linux/macOS; Windows vcpkg SDL3 `3.5.2#1` + zlib `1.4`), and #556 (`ad5262d9`: macOS app Mesa KosmicKrisp `26.3.3`, verified by cold-cache `.app` smoke and ABBA battle measurements vs `26.3.1`). Linux x64 and macOS arm64 release packages verified on retail data | Windows x64/arm64 and Linux arm64 release package smokes | Phase F (other platforms) |
+| #475 | #558 (`dd25a13f`, Vulkan GUI batching & pass-state cache: `-66%` GUI draws/frame; locked-display `sewer` hotspot non-acquire work `dt_p50 - acquire_ms` `-0.55 ms` un-sampled / `-0.46 ms` 4-run ABBA mean) and #559 (`26a12e57`, Vulkan raster lighting pass state cache: locked-display `sewer` non-acquire work `-0.22 ms`) | Unlocked-display 12-map baseline & exit-criterion runs (§6), remaining CPU/GPU cuts as needed, battle-length owner decision (§10), and final cross-platform Phase F full-suite + screenshot re-check (#529) | Unlocked macOS display, the owner, Phase F (all platforms) |
+| #469 | #522 (glslang `16.7.0`, macOS Vulkan-Loader `1.4.372`, SPIRV-Tools `1.4.370.0`), #545 (`a1e62f6`: SDL3 `3.4.22` Linux/macOS; Windows vcpkg SDL3 `3.5.2#1` + zlib `1.4`), and #556 (`ad5262d9`: macOS app Mesa KosmicKrisp `26.3.3`, verified by cold-cache `.app` smoke and locked-display ABBA battle non-acquire work measurements vs `26.3.1`). Linux x64 and macOS arm64 release packages verified on retail data | Windows x64/arm64 and Linux arm64 release package smokes | Phase F (other platforms) |
 | #495 | #533; verified passing (`frame-poses-join` PASS in Linux x64 and macOS arm64 Phase F) and closed | Phase F runs on remaining platforms | Phase F (other platforms) |
-| #451 | Passed all three `seat-poses-*` tests in Linux x64 and macOS arm64 Phase F | Watch on remaining platforms | Phase F (other platforms) |
+| #451 | Passed all three `seat-poses-*` tests in Linux x64 and macOS arm64 Phase F (macOS primary `seat-poses-devmap` failed on unrelated `#555` badger respawn with pivot gunner L4 clean, then passed on rerun and after `#557`) | Watch on remaining platforms | Phase F (other platforms) |
 | #525 (from game #76's review) | #539; `bot-slot-reuse` verified on Linux x64 and macOS arm64 Phase F; closed (#529) | Phase F runs on remaining platforms | Phase F (other platforms) |
 | #526 (from game #76's review) | #540; `bot-listen-host-load` verified on Linux x64 and macOS arm64 Phase F; closed (#529) | Phase F runs on remaining platforms | Phase F (other platforms) |
 | #542 (found reading #541's code) | #551 (`7823b0a`): per-view `sdRayTracingViewSlot` isolation in `draw_raytracing.cpp` (`rt-multiview-isolation`, `rt-build-prewarm`, live RT validation). Closed | Phase F RT runs on Windows x64 | Phase F (other platforms) |
-| #529 | The ledger: Linux x64 (`7823b0a` / `c9e789b6`) and macOS arm64 (`4ba7c9fc` / `c9e789b6`) Phase F legs complete; #558/#559 added to ledger for final Phase F freeze | Phase F on Windows x64/arm64, Linux arm64, `cross-os`, and final frozen re-check of #558/#559 | Other platforms |
+| #529 | The ledger: Linux x64 (`7823b0a` / `c9e789b6`) and macOS arm64 (`4ba7c9fc` / `c9e789b6`) Phase F legs complete; #558/#559 added to ledger for final Phase F freeze | Phase F on Windows x64/arm64, Linux arm64, `cross-os`, and final frozen re-check of #558/#559 across all five platforms | All platforms (remaining legs + final freeze) |
 
 ### On 2026-12-27 (when this plan was written)
 
@@ -383,10 +385,11 @@ question, the option the owner chose and that option's text.
    +0.30 ms p50 / +0.58 ms p95 on Linux x64 RX 6400).
 
 *(Completed on 2026-12-29/30: all five stale branches deleted; #469 SDL3 3.4.22 and Windows
-vcpkg SDL3 3.5.2#1 / zlib 1.4 landed in #545; macOS Mesa 26.3.3 battle measurement, cold-cache
-`.app` smoke, and bump landed in #556; #418 re-tested and closed; #553/#554 and #555/#557
-landed and closed; macOS arm64 Phase F leg posted on #529; #475 cuts #558 and #559 landed.
-Remaining #469 work — Windows and Linux-arm64 package smokes — is Phase F execution.)*
+vcpkg SDL3 3.5.2#1 / zlib 1.4 landed in #545; macOS Mesa 26.3.3 locked-display ABBA battle
+measurement, cold-cache `.app` smoke, and bump landed in #556; #418 re-tested and closed;
+#553/#554 and #555/#557 landed and closed; macOS arm64 Phase F leg posted on #529; #475
+cuts #558 and #559 landed. Remaining #469 work — Windows and Linux-arm64 package smokes —
+is Phase F execution.)*
 
 ## 11. Risks
 

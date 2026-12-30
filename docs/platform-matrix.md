@@ -30,9 +30,12 @@ not GPU evidence.
 | macOS arm64 | 161 tests | 2026-12-29 | `main` `4ba7c9fc` (`8046d973`) / game `c9e789b6` | 154 OK, 0 FAIL, 7 SKIP at `debugoptimized` on Apple M1 Max / KosmicKrisp Mesa `26.3.3` (`--no-suite soak`, `-j 1`, retail 1.5 data): primary run 153 OK, 1 FAIL (`seat-poses-devmap`, passed on rerun and root-caused/fixed by #555/#557 at `0482a828`), 7 platform/setup SKIP (`determinism-heap-fill`, `cross-os`, `escape-menu`, `text-input-x11`, `menu-cursor`, `video-modes`, `rt-build-prewarm`). Also verified: Phase F `--rt 0` screenshot compare (`8046d973` vs `6e672ee`, 22/22 views visually reviewed), active `r_vkValidation 1` at `160B` and `128B` push constants, MoltenVK `1.4.2` in-play smoke, and cold-cache `.app` release packages with Mesa `26.3.1` and `26.3.3` (#529, #556) |
 
 A result stands for the commits named in its row, not for `main` today. The Linux x86_64
-row (`7823b0a` / `c9e789b6`) and macOS arm64 row (`4ba7c9fc` / `c9e789b6`, covering #553/#554
-plus #556/#557) cover all Waves 0–2 burndown fixes; subsequent `#475` performance cuts
-(#558, #559) are logged in #529 for the final cross-platform Phase F freeze. The Windows 11
+row (`7823b0a` / `c9e789b6`) covers Waves 0–2 and #542; the macOS arm64 row (`4ba7c9fc` /
+`c9e789b6`) covers Waves 0–2, #542, and #553/#554. Directly afterward, #556 (`ad5262d9`,
+macOS app Mesa `26.3.3` packaging pin) and test-only #557 (`0482a828`, `test_seat_poses.py`
+fix for #555) landed with targeted `.app` / `seat-poses` verification, while subsequent
+`#475` performance cuts (#558, #559) are logged in #529 for the final cross-platform
+Phase F freeze. The Windows 11
 x64 row (`2026-11-14`, `1cfd3f9`) covers the 0.1.0 fixes (#457, #459, #460, #462 and #464)
 and predates the later November/v0.1.2 merges and the December 2026 burndown; the Linux
 arm64 and Windows 11 arm64 rows also predate the LAN-session fixes (#363 to #412), seat
