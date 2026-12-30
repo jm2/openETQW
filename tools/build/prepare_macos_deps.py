@@ -57,9 +57,9 @@ SOURCES = {
     "SPIRV-Headers": ("https://github.com/KhronosGroup/SPIRV-Headers.git", "vulkan-sdk-1.4.370.0", "fb1379425b16e58dcbdda7be0f8604a7f5cdce78"),
     "SPIRV-Tools": ("https://github.com/KhronosGroup/SPIRV-Tools.git", "vulkan-sdk-1.4.370.0", "340b4c41f92610d914abbf3754ba2354856a580f"),
 }
-MESA_VERSION = "26.3.1"
+MESA_VERSION = "26.3.3"
 MESA_URL = f"https://archive.mesa3d.org/mesa-{MESA_VERSION}.tar.xz"
-MESA_SHA256 = "4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
+MESA_SHA256 = "36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025"
 # KisakCOD's KosmicKrisp patches (its macos_runtime_mesa.cmake): (file, pattern, replacement,
 # text that must then be present). Drop them once a Mesa release carries the fixes.
 MESA_PATCHES = (
