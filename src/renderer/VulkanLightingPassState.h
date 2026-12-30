@@ -154,10 +154,10 @@ struct sdVulkanLightingPassState {
 		d.bindPipeline = ( boundPipeline != pipeline );
 		if ( d.bindPipeline ) {
 			boundPipeline = pipeline;
-			// Shadow pipelines have static cull mode (no VK_DYNAMIC_STATE_CULL_MODE),
-			// which leaves dynamic cull mode undefined for subsequent dynamic-cull draws.
-			cullModeValid = false;
 		}
+		// Shadow pipelines have static cull mode (no VK_DYNAMIC_STATE_CULL_MODE),
+		// which leaves dynamic cull mode undefined for subsequent dynamic-cull draws.
+		cullModeValid = false;
 		if ( boundLayout != layout ) {
 			boundLayout = layout;
 			boundSet0 = 0;
@@ -220,9 +220,6 @@ struct sdVulkanLightingPassState {
 		d.bindPipeline = ( boundPipeline != pipeline );
 		if ( d.bindPipeline ) {
 			boundPipeline = pipeline;
-			if ( !hasDynamicCull ) {
-				cullModeValid = false;
-			}
 		}
 		if ( hasDynamicCull ) {
 			d.bindCullMode = !cullModeValid || boundCullMode != cullMode;

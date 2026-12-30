@@ -49,6 +49,7 @@ void Sys_KeepFullscreenComposited( void ); // sys/osx/macosx_sdl3.cpp (#385)
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <deque>
 #include <type_traits>
 #include <unordered_map>
@@ -11166,6 +11167,19 @@ static void BuildVulkanSurfaceTransform( const sdVulkanBackendState& state, cons
 	}
 }
 
+namespace {
+
+template< typename Handle >
+inline std::uint64_t VulkanLightingHandleKey( Handle handle ) {
+	if constexpr ( std::is_pointer< Handle >::value ) {
+		return static_cast< std::uint64_t >( reinterpret_cast< std::uintptr_t >( handle ) );
+	} else {
+		return static_cast< std::uint64_t >( handle );
+	}
+}
+
+}	// namespace
+
 void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* surface,
 	const viewLight_s* light, const viewDef_s* view ) {
 	if ( surface == NULL || surface->geo == NULL || surface->space == NULL || view == NULL ) {
@@ -11272,14 +11286,6 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 	BuildVulkanSurfaceTransform( state, view, surface->space, mvp, surfaceViewport );
 
 	sdVulkanFrame& frame = state.frames[ state.frameIndex ];
-	auto LightingHandleKey = []( auto handle ) -> std::uint64_t {
-		using Handle = decltype( handle );
-		if constexpr ( std::is_pointer< Handle >::value ) {
-			return static_cast< std::uint64_t >( reinterpret_cast< std::uintptr_t >( handle ) );
-		} else {
-			return static_cast< std::uint64_t >( handle );
-		}
-	};
 	// glPolygonOffset( factor, -offset ) as RB_ARB2_StencilShadowPass: the factor
 	// is the slope bias, the negated offset the constant one
 	const float biasConstant = -r_shadowPolygonOffset.GetFloat();
@@ -11292,30 +11298,30 @@ void DrawVulkanShadowSurface( sdVulkanBackendState& state, const drawSurf_s* sur
 		vkScissor.offset.x, vkScissor.offset.y,
 		vkScissor.extent.width, vkScissor.extent.height
 	};
-	const sdVulkanLightingDrawDelta delta = state.lightingPassState.PrepareShadowDraw(
+	const sdVulkanLightingDrawDelta drawDelta = state.lightingPassState.PrepareShadowDraw(
 		vp, sc, biasConstant, biasSlope,
-		LightingHandleKey( pipeline ),
-		LightingHandleKey( state.guiPipelineLayout ),
-		LightingHandleKey( vertexResource->buffer ),
+		VulkanLightingHandleKey( pipeline ),
+		VulkanLightingHandleKey( state.guiPipelineLayout ),
+		VulkanLightingHandleKey( vertexResource->buffer ),
 		static_cast< std::uint64_t >( vertexOffset ),
-		LightingHandleKey( indexResource->buffer ),
+		VulkanLightingHandleKey( indexResource->buffer ),
 		static_cast< std::uint64_t >( indexOffset ) );
-	if ( delta.bindViewport ) {
+	if ( drawDelta.bindViewport ) {
 		state.CmdSetViewport( frame.commandBuffer, 0, 1, &surfaceViewport );
 	}
-	if ( delta.bindPipeline ) {
+	if ( drawDelta.bindPipeline ) {
 		state.CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
 	}
-	if ( delta.bindScissor ) {
+	if ( drawDelta.bindScissor ) {
 		state.CmdSetScissor( frame.commandBuffer, 0, 1, &vkScissor );
 	}
-	if ( delta.bindDepthBias ) {
+	if ( drawDelta.bindDepthBias ) {
 		state.CmdSetDepthBias( frame.commandBuffer, biasConstant, 0.0f, biasSlope );
 	}
-	if ( delta.bindVertexBuffer0 ) {
+	if ( drawDelta.bindVertexBuffer0 ) {
 		state.CmdBindVertexBuffers( frame.commandBuffer, 0, 1, &vertexResource->buffer, &vertexOffset );
 	}
-	if ( delta.bindIndexBuffer ) {
+	if ( drawDelta.bindIndexBuffer ) {
 		state.CmdBindIndexBuffer( frame.commandBuffer, indexResource->buffer, indexOffset, VK_INDEX_TYPE_UINT16 );
 	}
 	float shadowConstants[ 24 ];
@@ -11961,14 +11967,6 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		weightOffset = static_cast< VkDeviceSize >( tri->weightCache->offset );
 	}
 
-	auto LightingHandleKey = []( auto handle ) -> std::uint64_t {
-		using Handle = decltype( handle );
-		if constexpr ( std::is_pointer< Handle >::value ) {
-			return static_cast< std::uint64_t >( reinterpret_cast< std::uintptr_t >( handle ) );
-		} else {
-			return static_cast< std::uint64_t >( handle );
-		}
-	};
 	// Pipelines created by CreateInteractionPipeline declare VK_DYNAMIC_STATE_CULL_MODE;
 	// skip the two static-cull world fallback pipelines used on <160-byte devices.
 	const VkPipeline initialPipeline = notLitShadowSplit ?
@@ -11994,63 +11992,63 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		vkScissor.offset.x, vkScissor.offset.y,
 		vkScissor.extent.width, vkScissor.extent.height
 	};
-	const sdVulkanLightingDrawDelta delta = state.lightingPassState.PrepareInteractionDraw(
+	const sdVulkanLightingDrawDelta drawDelta = state.lightingPassState.PrepareInteractionDraw(
 		vp, sc, 0.0f, 0.0f,
-		LightingHandleKey( initialPipeline ),
-		LightingHandleKey( pipelineLayout ),
+		VulkanLightingHandleKey( initialPipeline ),
+		VulkanLightingHandleKey( pipelineLayout ),
 		hasDynamicCull, cullMode,
-		LightingHandleKey( activeSet0 ),
+		VulkanLightingHandleKey( activeSet0 ),
 		hardwareSkinned,
-		hardwareSkinned ? LightingHandleKey( frame.jointDescriptorSet ) : 0,
+		hardwareSkinned ? VulkanLightingHandleKey( frame.jointDescriptorSet ) : 0,
 		dynamicOffset,
-		LightingHandleKey( vertexResource->buffer ),
+		VulkanLightingHandleKey( vertexResource->buffer ),
 		static_cast< std::uint64_t >( vertexOffset ),
 		hardwareSkinned,
-		hardwareSkinned ? LightingHandleKey( weightResource->buffer ) : 0,
+		hardwareSkinned ? VulkanLightingHandleKey( weightResource->buffer ) : 0,
 		static_cast< std::uint64_t >( weightOffset ),
-		LightingHandleKey( indexResource->buffer ),
+		VulkanLightingHandleKey( indexResource->buffer ),
 		static_cast< std::uint64_t >( indexOffset ) );
 
-	if ( delta.bindViewport ) {
+	if ( drawDelta.bindViewport ) {
 		state.CmdSetViewport( frame.commandBuffer, 0, 1, &surfaceViewport );
 	}
-	if ( delta.bindScissor ) {
+	if ( drawDelta.bindScissor ) {
 		state.CmdSetScissor( frame.commandBuffer, 0, 1, &vkScissor );
 	}
-	if ( delta.bindDepthBias ) {
+	if ( drawDelta.bindDepthBias ) {
 		state.CmdSetDepthBias( frame.commandBuffer, 0.0f, 0.0f, 0.0f );
 	}
-	if ( delta.bindPipeline ) {
+	if ( drawDelta.bindPipeline ) {
 		state.CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, initialPipeline );
 	}
-	if ( delta.bindCullMode ) {
+	if ( drawDelta.bindCullMode ) {
 		state.CmdSetCullMode( frame.commandBuffer, static_cast< VkCullModeFlags >( cullMode ) );
 	}
-	if ( delta.bindDescriptorSet0 ) {
+	if ( drawDelta.bindDescriptorSet0 ) {
 		state.CmdBindDescriptorSets( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
 			pipelineLayout, 0, 1, &activeSet0, 0, NULL );
 	}
 	if ( hardwareSkinned ) {
-		if ( delta.bindDescriptorSet1 ) {
+		if ( drawDelta.bindDescriptorSet1 ) {
 			state.CmdBindDescriptorSets( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
 				pipelineLayout, 1, 1, &frame.jointDescriptorSet, 1, &dynamicOffset );
 		}
-		if ( delta.bindVertexBuffer0 && delta.bindVertexBuffer1 ) {
+		if ( drawDelta.bindVertexBuffer0 && drawDelta.bindVertexBuffer1 ) {
 			const VkBuffer buffers[ 2 ] = { vertexResource->buffer, weightResource->buffer };
 			const VkDeviceSize offsets[ 2 ] = { vertexOffset, weightOffset };
 			state.CmdBindVertexBuffers( frame.commandBuffer, 0, 2, buffers, offsets );
 		} else {
-			if ( delta.bindVertexBuffer0 ) {
+			if ( drawDelta.bindVertexBuffer0 ) {
 				state.CmdBindVertexBuffers( frame.commandBuffer, 0, 1, &vertexResource->buffer, &vertexOffset );
 			}
-			if ( delta.bindVertexBuffer1 ) {
+			if ( drawDelta.bindVertexBuffer1 ) {
 				state.CmdBindVertexBuffers( frame.commandBuffer, 1, 1, &weightResource->buffer, &weightOffset );
 			}
 		}
-	} else if ( delta.bindVertexBuffer0 ) {
+	} else if ( drawDelta.bindVertexBuffer0 ) {
 		state.CmdBindVertexBuffers( frame.commandBuffer, 0, 1, &vertexResource->buffer, &vertexOffset );
 	}
-	if ( delta.bindIndexBuffer ) {
+	if ( drawDelta.bindIndexBuffer ) {
 		state.CmdBindIndexBuffer( frame.commandBuffer, indexResource->buffer, indexOffset, VK_INDEX_TYPE_UINT16 );
 	}
 	if ( notLitShadowSplit ) {
@@ -12068,7 +12066,7 @@ void DrawVulkanLightInteraction( sdVulkanBackendState& state, const drawSurf_s* 
 		// ... then, where unshadowed, the remaining ( 1 - minSpecShadowColor ) x notlit
 		if ( pipeline != initialPipeline ) {
 			state.CmdBindPipeline( frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
-			state.lightingPassState.NotifyDynamicCullPipeline( LightingHandleKey( pipeline ) );
+			state.lightingPassState.NotifyDynamicCullPipeline( VulkanLightingHandleKey( pipeline ) );
 		}
 		pushConstants[ 16 ] = 1.0f - notLitShadowColor.x;
 		pushConstants[ 17 ] = 1.0f - notLitShadowColor.y;
@@ -12801,6 +12799,7 @@ void sdVulkanBackend::DrawView( const viewDef_s* view ) {
 			// enables depth bias, so clear it for the surfaces that follow.
 			state->CmdSetDepthBias( frame.commandBuffer, 0.0f, 0.0f, 0.0f );
 			submittedPolygonOffset = 0.0f;
+			state->lightingPassState.Reset();
 			// the block binds pipelines, descriptors, buffers and dynamic state
 			// directly; the surface loop's cached submission state is stale after it
 			submittedPipeline = VK_NULL_HANDLE;
